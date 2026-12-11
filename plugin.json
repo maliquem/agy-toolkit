@@ -1,6 +1,10 @@
 {
   "name": "agy-toolkit",
   "displayName": "AGY Toolkit (Suite Completa)",
-  "version": "1.0.0",
-  "description": "Mega-plugin unificado: workflow (11 skills), abrir-windows, model-router, media-slim, inbox-and-cache-guard, dev-toolbox, recomp-lab e ripwire enxuto."
+  "version": "1.1.0",
+  "description": "Mega-plugin unificado: monitor ao vivo (MCP App), workflow (11 skills), abrir-windows, model-router, media-slim, inbox-and-cache-guard, dev-toolbox, recomp-lab e ripwire enxuto.",
+  "suggestedPrompts": [
+    "Abra o monitor ao vivo do AGY Toolkit",
+    "Mostre as estatísticas recentes do model-router"
+  ]
 }

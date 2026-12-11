@@ -108,7 +108,8 @@ export function queueStatus(args = {}) {
   const fichasDir = path.join(dir, 'fichas');
   const histPath = path.join(dir, 'historico.jsonl');
   const paused = fs.existsSync(path.join(dir, 'pausa'));
-  const recentLimit = Math.max(1, Math.min(20, Number(args.recentHistory) || 8));
+  const rawLimit = args.recentHistory;
+  const recentLimit = rawLimit === 0 ? 0 : Math.max(1, Math.min(20, Number(rawLimit) || 8));
 
   const running = [];
   const waiting = [];
@@ -157,7 +158,7 @@ export function queueStatus(args = {}) {
   }
 
   let recentHistory = [];
-  if (fs.existsSync(histPath)) {
+  if (recentLimit > 0 && fs.existsSync(histPath)) {
     try {
       const lines = fs.readFileSync(histPath, 'utf8').trim().split(/\r?\n/).filter(Boolean);
       recentHistory = lines

@@ -12,6 +12,7 @@ import {
   probeImageDims,
   replaceFileAtomic,
 } from '../lib/media.mjs';
+import { formatBytes, logActivity } from '../../shared/activity.mjs';
 
 const COMPACT_RE = /^\/compact(?:\s|$)/i;
 
@@ -170,12 +171,21 @@ export function processPreInvocation(payload = {}, config = loadConfig()) {
         }
         processed[item.name] = { size: newSt.size, mtimeMs: newSt.mtimeMs, status: 'compressed' };
         if (config.logSavings) {
+          const savedPct = Math.round(((item.st.size - newSt.size) / item.st.size) * 100);
           appendSavingsLog({
             kind: `upload_${item.cls.kind}`,
             file: item.name,
             beforeBytes: item.st.size,
             afterBytes: newSt.size,
-            savedPct: Math.round(((item.st.size - newSt.size) / item.st.size) * 100),
+            savedPct,
+          });
+          logActivity({
+            module: 'media-slim',
+            action: `upload_${item.cls.kind}`,
+            status: 'ok',
+            title: `Upload ${item.cls.kind} · ${item.name}`,
+            detail: `${formatBytes(item.st.size)} → ${formatBytes(newSt.size)} (-${savedPct}%)`,
+            savedBytes: Math.max(0, item.st.size - newSt.size),
           });
         }
         continue;

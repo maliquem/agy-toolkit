@@ -1,0 +1,1590 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>AGY Toolkit — Monitor ao Vivo</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-1: var(--color-background-primary, #111318);
+      --bg-2: var(--color-background-secondary, #171a21);
+      --bg-3: var(--color-background-tertiary, #1f242e);
+      --tx-1: var(--color-text-primary, #eef1f6);
+      --tx-2: var(--color-text-secondary, #a4aec0);
+      --tx-3: var(--color-text-tertiary, #8994a8);
+      --bd-1: var(--color-border-primary, #282e3b);
+      --bd-2: var(--color-border-secondary, #343c4d);
+      --accent: #3b82f6;
+      --accent-tx: #7db2ff;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --err: #ef4444;
+      --err-soft: rgba(239, 68, 68, 0.15);
+      --purple: #a855f7;
+      --purple-soft: rgba(168, 85, 247, 0.14);
+      --cyan: #06b6d4;
+      --cyan-soft: rgba(6, 182, 212, 0.14);
+      --radius: 10px;
+      --font: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
+      --mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
+    }
+
+    html[data-theme='light'] {
+      --bg-1: var(--color-background-primary, #f7f8fa);
+      --bg-2: var(--color-background-secondary, #ffffff);
+      --bg-3: var(--color-background-tertiary, #eef1f5);
+      --tx-1: var(--color-text-primary, #141820);
+      --tx-2: var(--color-text-secondary, #475266);
+      --tx-3: var(--color-text-tertiary, #596478);
+      --bd-1: var(--color-border-primary, #dfe4ec);
+      --bd-2: var(--color-border-secondary, #c9d2df);
+      --accent: #2563eb;
+      --accent-tx: #1d4ed8;
+      --accent-soft: rgba(37, 99, 235, 0.11);
+      --ok: #166534;
+      --ok-soft: rgba(22, 101, 52, 0.11);
+      --warn: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.12);
+      --err: #dc2626;
+      --err-soft: rgba(220, 38, 38, 0.11);
+      --purple: #7e22ce;
+      --purple-soft: rgba(126, 34, 206, 0.11);
+      --cyan: #0e7490;
+      --cyan-soft: rgba(14, 116, 144, 0.11);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg-1);
+      color: var(--tx-1);
+      font-family: var(--font);
+      font-size: 12.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100%;
+      padding: 12px;
+      gap: 12px;
+      max-width: 1360px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .brand-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--ok-soft);
+      color: var(--ok);
+      white-space: nowrap;
+    }
+    .live-pill.paused {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+    .live-pill.error {
+      background: var(--err-soft);
+      color: var(--err);
+    }
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .live-pill:not(.paused):not(.error) .dot {
+      animation: pulse 2s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      appearance: none;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-2);
+      color: var(--tx-1);
+      border-radius: 7px;
+      padding: 5px 9px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.2;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .btn:hover:not(:disabled) {
+      border-color: var(--bd-2);
+      background: var(--bg-3);
+    }
+    .btn:focus-visible,
+    .chip:focus-visible,
+    .tab:focus-visible,
+    .switch:focus-visible,
+    .search-input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .btn-danger {
+      color: var(--err);
+      border-color: color-mix(in srgb, var(--err) 40%, var(--bd-1));
+      background: var(--err-soft);
+    }
+
+    /* Toast / Error Banner */
+    .banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-2);
+    }
+    .banner.show { display: flex; }
+    .banner.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--bd-1)); color: var(--ok); background: var(--ok-soft); }
+    .banner.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--bd-1)); color: var(--warn); background: var(--warn-soft); }
+    .banner.err { border-color: color-mix(in srgb, var(--err) 45%, var(--bd-1)); color: var(--err); background: var(--err-soft); }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (min-width: 620px) {
+      .kpi-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+    .kpi {
+      background: var(--bg-2);
+      border: 1px solid var(--bd-1);
+      border-radius: var(--radius);
+      padding: 10px 11px;
+      min-width: 0;
+    }
+    .kpi-label {
+      font-size: 11px;
+      color: var(--tx-2);
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kpi-value {
+      margin-top: 3px;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kpi-sub {
+      margin-top: 2px;
+      font-size: 11px;
+      color: var(--tx-3);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Mobile / Aux-Pane Tabs */
+    .tabs {
+      display: flex;
+      gap: 4px;
+      padding: 3px;
+      background: var(--bg-2);
+      border: 1px solid var(--bd-1);
+      border-radius: 9px;
+    }
+    .tab {
+      flex: 1 1 0;
+      appearance: none;
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      color: var(--tx-2);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 8px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: color 120ms ease, background 120ms ease;
+    }
+    .tab:hover:not(.active) {
+      color: var(--tx-1);
+      background: color-mix(in srgb, var(--bg-3) 55%, transparent);
+    }
+    .tab.active {
+      background: var(--bg-3);
+      color: var(--tx-1);
+      box-shadow: inset 0 0 0 1px var(--bd-1);
+    }
+    .tab-badge {
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-tx);
+      font-variant-numeric: tabular-nums;
+    }
+    .tab-badge.warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+    }
+    .tab-badge.err {
+      background: var(--err-soft);
+      color: var(--err);
+    }
+
+    /* Main Workspace Layout */
+    .workspace {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 0;
+    }
+    .pane {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .pane.active {
+      display: flex;
+    }
+    .side-column {
+      display: contents;
+    }
+
+    /* Wide Global Layout (>=860px): 2 columns, hide mobile tabs */
+    @media (min-width: 860px) {
+      .tabs { display: none; }
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 330px;
+        align-items: stretch;
+        gap: 14px;
+      }
+      .pane { display: flex !important; }
+      .pane[data-pane='feed'] > .card {
+        height: 100%;
+      }
+      .side-column {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+      }
+    }
+
+    /* Card */
+    .card {
+      background: var(--bg-2);
+      border: 1px solid var(--bd-1);
+      border-radius: var(--radius);
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--tx-2);
+    }
+    .card-meta {
+      font-size: 11px;
+      color: var(--tx-3);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Filter Bar */
+    .filter-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .chips {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      appearance: none;
+      cursor: pointer;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-1);
+      color: var(--tx-2);
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 120ms ease;
+    }
+    .chip:hover {
+      color: var(--tx-1);
+      border-color: var(--bd-2);
+    }
+    .chip.active {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 55%, var(--bd-1));
+      color: var(--accent-tx);
+      font-weight: 600;
+    }
+    .chip-count {
+      opacity: 0.78;
+      font-variant-numeric: tabular-nums;
+    }
+    .search-input {
+      width: 100%;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-1);
+      color: var(--tx-1);
+      border-radius: 7px;
+      padding: 6px 9px;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .search-input::placeholder { color: var(--tx-3); }
+
+    /* Activity Feed */
+    .feed {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .event {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 8px 9px;
+      border-radius: 8px;
+      background: var(--bg-1);
+      border: 1px solid var(--bd-1);
+      min-width: 0;
+    }
+    .event-rail {
+      width: 3px;
+      align-self: stretch;
+      border-radius: 999px;
+      flex: 0 0 auto;
+      background: var(--accent);
+    }
+    .mod-media-slim .event-rail { background: var(--ok); }
+    .mod-model-router .event-rail { background: var(--purple); }
+    .mod-cache-guard .event-rail { background: var(--warn); }
+    .mod-inbox .event-rail { background: var(--warn); }
+    .mod-tools .event-rail { background: var(--cyan); }
+    .mod-lab .event-rail { background: var(--accent); }
+    .mod-windows .event-rail { background: var(--tx-3); }
+    .mod-toolkit .event-rail { background: var(--accent); }
+    .event.st-error .event-rail { background: var(--err); }
+
+    .event-body {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .event-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .event-title-wrap {
+      display: block;
+      min-width: 0;
+      flex: 1 1 140px;
+    }
+    .tag {
+      display: inline-block;
+      vertical-align: 1px;
+      margin-right: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      padding: 1px 6px;
+      border-radius: 5px;
+      text-transform: uppercase;
+      white-space: nowrap;
+      background: var(--accent-soft);
+      color: var(--accent-tx);
+    }
+    .mod-media-slim .tag { background: var(--ok-soft); color: var(--ok); }
+    .mod-model-router .tag { background: var(--purple-soft); color: var(--purple); }
+    .mod-cache-guard .tag, .mod-inbox .tag { background: var(--warn-soft); color: var(--warn); }
+    .mod-tools .tag { background: var(--cyan-soft); color: var(--cyan); }
+    .event.st-error .tag { background: var(--err-soft); color: var(--err); }
+
+    .event-title {
+      font-weight: 600;
+      color: var(--tx-1);
+      overflow-wrap: break-word;
+      word-break: break-word;
+    }
+    .event-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--tx-3);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .metric-pill {
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--ok-soft);
+      color: var(--ok);
+      font-weight: 600;
+    }
+    .metric-pill.ms {
+      background: var(--bg-3);
+      color: var(--tx-2);
+      font-weight: 500;
+    }
+    .event-detail {
+      font-size: 11.5px;
+      color: var(--tx-2);
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    /* Empty State */
+    .empty {
+      padding: 24px 14px;
+      text-align: center;
+      border: 1px dashed var(--bd-2);
+      border-radius: 8px;
+      color: var(--tx-2);
+    }
+    .empty-title {
+      font-weight: 600;
+      color: var(--tx-1);
+      margin-bottom: 4px;
+    }
+    .empty-sub {
+      font-size: 11.5px;
+      color: var(--tx-3);
+      max-width: 360px;
+      margin: 0 auto;
+    }
+
+    /* Toggles */
+    .toggle-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 9px;
+      background: var(--bg-1);
+      border: 1px solid var(--bd-1);
+      border-radius: 8px;
+    }
+    .toggle-info {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .toggle-name {
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--tx-1);
+    }
+    .toggle-desc {
+      font-size: 11px;
+      color: var(--tx-3);
+      overflow-wrap: anywhere;
+    }
+    .switch {
+      position: relative;
+      flex: 0 0 auto;
+      width: 38px;
+      height: 22px;
+      border-radius: 999px;
+      border: 1px solid var(--bd-2);
+      background: var(--bg-3);
+      cursor: pointer;
+      padding: 0;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .switch:hover:not(:disabled) {
+      border-color: var(--accent);
+    }
+    .switch[aria-checked='true'] {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+    .switch:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .switch-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+      transition: transform 140ms ease;
+    }
+    .switch[aria-checked='true'] .switch-thumb {
+      transform: translateX(16px);
+    }
+
+    .quick-links {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Health & Live Cards */
+    .status-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: var(--bg-1);
+      border: 1px solid var(--bd-1);
+      min-width: 0;
+    }
+    .status-left {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .status-label {
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--tx-1);
+      overflow-wrap: anywhere;
+    }
+    .status-sub {
+      font-size: 11px;
+      color: var(--tx-3);
+      overflow-wrap: anywhere;
+    }
+    .pill {
+      flex: 0 0 auto;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .pill-ok { background: var(--ok-soft); color: var(--ok); }
+    .pill-warn { background: var(--warn-soft); color: var(--warn); }
+    .pill-err { background: var(--err-soft); color: var(--err); }
+    .pill-muted { background: var(--bg-3); color: var(--tx-2); }
+
+    .health-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .health-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
+      background: var(--bg-1);
+      border: 1px solid var(--bd-1);
+      border-radius: 7px;
+      min-width: 0;
+    }
+    .health-name {
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .footer-note {
+      font-size: 11px;
+      color: var(--tx-3);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div class="brand">
+        <span class="brand-title">AGY Toolkit</span>
+        <span id="livePill" class="live-pill"><span class="dot"></span><span id="liveLabel">Conectando…</span></span>
+      </div>
+      <div class="header-actions">
+        <button id="btnPause" class="btn" type="button" title="Pausar ou retomar atualização automática">Pausar</button>
+        <button id="btnRefresh" class="btn" type="button" title="Atualizar agora">Atualizar</button>
+        <button id="btnClear" class="btn" type="button" title="Limpar feed de atividades">Limpar</button>
+      </div>
+    </header>
+
+    <div id="banner" class="banner" role="status" aria-live="polite">
+      <span id="bannerText"></span>
+    </div>
+
+    <section class="kpi-grid" aria-label="Resumo do toolkit">
+      <div class="kpi">
+        <div class="kpi-label">Mídia economizada</div>
+        <div id="kpiSaved" class="kpi-value">0 B</div>
+        <div id="kpiSavedSub" class="kpi-sub">0 otimizações</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Roteamentos</div>
+        <div id="kpiRouted" class="kpi-value">0</div>
+        <div id="kpiRoutedSub" class="kpi-sub">0 ajustados</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Guardas &amp; Inbox</div>
+        <div id="kpiAlerts" class="kpi-value">0</div>
+        <div id="kpiAlertsSub" class="kpi-sub">0 cache · 0 inbox</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Tools &amp; Lab</div>
+        <div id="kpiMcp" class="kpi-value">0</div>
+        <div id="kpiMcpSub" class="kpi-sub">chamadas locais</div>
+      </div>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="Seções do monitor">
+      <button class="tab active" role="tab" aria-selected="true" data-tab="feed" type="button">
+        Atividade <span id="tabFeedCount" class="tab-badge">0</span>
+      </button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="controls" type="button">Controles</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="health" type="button">
+        Saúde <span id="tabHealthBadge" class="tab-badge" style="display:none">!</span>
+      </button>
+    </nav>
+
+    <main class="workspace">
+      <!-- Left / Primary Pane: Live Activity Feed -->
+      <section class="pane active" data-pane="feed" aria-label="Feed de atividades">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Agindo agora</span>
+            <span id="feedMeta" class="card-meta">0 eventos</span>
+          </div>
+          <div class="filter-bar">
+            <div id="filterChips" class="chips" role="group" aria-label="Filtrar por módulo"></div>
+            <input id="searchInput" class="search-input" type="search" placeholder="Filtrar por texto, arquivo ou modelo…" aria-label="Filtrar atividades" />
+          </div>
+          <div id="feedList" class="feed"></div>
+        </div>
+      </section>
+
+      <!-- Right / Secondary Column (tabs on narrow pane, side column on global view) -->
+      <div class="side-column">
+        <section class="pane" data-pane="controls" aria-label="Controles rápidos">
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Controles rápidos</span>
+              <span class="card-meta">efeito imediato</span>
+            </div>
+            <div id="toggleList" class="toggle-list"></div>
+            <div class="quick-links">
+              <button class="btn" type="button" data-action="open_config_dir">Abrir configs</button>
+              <button class="btn" type="button" data-action="open_data_dir">Abrir logs</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="pane" data-pane="health" aria-label="Saúde e ambiente">
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Ambiente ao vivo</span>
+              <button class="btn" type="button" data-action="refresh_health" style="padding:3px 7px;font-size:11px">Rechecar</button>
+            </div>
+            <div id="liveEnv" class="status-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Inbox ai-memory</span>
+              <span id="inboxCount" class="card-meta">0 pendentes</span>
+            </div>
+            <div id="inboxList" class="status-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Binários &amp; Hooks</span>
+              <span id="healthSummary" class="card-meta">—</span>
+            </div>
+            <div id="healthGrid" class="health-grid"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="footer-note">
+      <span id="footerSource">activity.jsonl</span>
+      <span id="footerUpdated">Aguardando dados…</span>
+    </footer>
+  </div>
+
+  <script>
+    const MODULE_META = [
+      { id: 'all', label: 'Todos' },
+      { id: 'media-slim', label: 'Mídia' },
+      { id: 'model-router', label: 'Router' },
+      { id: 'cache-guard', label: 'Cache' },
+      { id: 'inbox', label: 'Inbox' },
+      { id: 'tools', label: 'Tools' },
+      { id: 'lab', label: 'Lab' },
+      { id: 'windows', label: 'Windows' },
+    ];
+
+    const state = {
+      snapshot: null,
+      activeTab: 'feed',
+      moduleFilter: 'all',
+      query: '',
+      paused: false,
+      busyToggles: new Set(),
+      clearConfirmUntil: 0,
+      pollTimer: null,
+      inFlight: false,
+      snapGen: 0,
+      lastSentHeight: 0,
+      domSig: {},
+      demoMode: new URLSearchParams(window.location.search).get('demo') || '',
+    };
+
+    let nextRpcId = 1;
+    const pendingRpc = new Map();
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function fmtBytes(n) {
+      const v = Math.max(0, Number(n) || 0);
+      if (v >= 1024 * 1024 * 1024) return `${(v / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+      if (v >= 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(1)} MB`;
+      if (v >= 1024) return `${Math.round(v / 1024)} KB`;
+      return `${Math.round(v)} B`;
+    }
+
+    function fmtRelTime(isoOrMs) {
+      const ms = typeof isoOrMs === 'number' ? (isoOrMs < 1e12 ? isoOrMs * 1000 : isoOrMs) : Date.parse(isoOrMs || '');
+      if (!Number.isFinite(ms) || ms <= 0) return '';
+      const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+      if (diffSec < 10) return 'agora';
+      if (diffSec < 60) return `há ${diffSec}s`;
+      if (diffSec < 3600) return `há ${Math.floor(diffSec / 60)}m`;
+      if (diffSec < 86400) return `há ${Math.floor(diffSec / 3600)}h`;
+      const d = new Date(ms);
+      return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+
+    function fmtClock(iso) {
+      const ms = Date.parse(iso || '');
+      if (!Number.isFinite(ms)) return '—';
+      const d = new Date(ms);
+      return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    let bannerTimer = null;
+    function showBanner(text, kind = 'ok', ttlMs = 3000) {
+      const el = $('banner');
+      $('bannerText').textContent = text;
+      el.className = `banner show ${kind}`;
+      if (bannerTimer) clearTimeout(bannerTimer);
+      if (ttlMs > 0) {
+        bannerTimer = setTimeout(() => {
+          el.className = 'banner';
+        }, ttlMs);
+      }
+    }
+
+    function setLiveStatus(mode, text) {
+      const pill = $('livePill');
+      pill.className = mode === 'ok' ? 'live-pill' : `live-pill ${mode}`;
+      $('liveLabel').textContent = text;
+    }
+
+    function sendRpc(method, params) {
+      return new Promise((resolve, reject) => {
+        const id = nextRpcId++;
+        const timer = setTimeout(() => {
+          if (pendingRpc.has(id)) {
+            pendingRpc.delete(id);
+            reject(new Error('Tempo esgotado na resposta do servidor MCP'));
+          }
+        }, 12000);
+        pendingRpc.set(id, {
+          resolve: (val) => { clearTimeout(timer); resolve(val); },
+          reject: (err) => { clearTimeout(timer); reject(err); },
+        });
+        window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+      });
+    }
+
+    function applyHostContext(ctx) {
+      if (!ctx) return;
+      if (ctx.theme === 'light' || ctx.theme === 'dark') {
+        document.documentElement.dataset.theme = ctx.theme;
+        document.documentElement.style.colorScheme = ctx.theme;
+      }
+      if (ctx.styles?.variables) {
+        for (const [k, v] of Object.entries(ctx.styles.variables)) {
+          document.documentElement.style.setProperty(k, v);
+        }
+      }
+    }
+
+    function notifyResize() {
+      if (window.parent === window) return;
+      try {
+        const shell = document.querySelector('.shell');
+        const rawH = shell ? Math.ceil(shell.getBoundingClientRect().height) : document.documentElement.scrollHeight;
+        const h = Math.min(800, Math.max(260, rawH));
+        if (h === state.lastSentHeight) return;
+        state.lastSentHeight = h;
+        window.parent.postMessage({
+          jsonrpc: '2.0',
+          method: 'ui/notifications/size-changed',
+          params: { height: h },
+        }, '*');
+      } catch {}
+    }
+
+    function buildDemoSnapshot(mode) {
+      const now = Date.now();
+      const baseHealth = [
+        { id: 'rg', label: 'ripgrep (rg)', ok: true, detail: 'Pronto' },
+        { id: 'fd', label: 'fd-find (fd)', ok: true, detail: 'Pronto' },
+        { id: 'ripwire', label: 'ripwire', ok: true, detail: 'MCP enxuto (11 tools)' },
+        { id: 'ffmpeg', label: 'ffmpeg', ok: true, detail: 'Pronto' },
+        { id: 'ai-memory', label: 'ai-memory hooks', ok: true, detail: 'Formato plano válido' },
+        { id: 'rtk', label: 'rtk config', ok: true, detail: 'ls excluído' },
+      ];
+      const baseToggles = {
+        'model-router': { id: 'model-router', enabled: true, label: 'Model Router', desc: 'Ajusta automaticamente o modelo/esforço de subagentes, swarm e sessões.' },
+        'media-slim': { id: 'media-slim', enabled: true, label: 'Media Slim', desc: 'Comprime uploads pesados e gera previews <=1280px preservando originais.' },
+        'cache-guard': { id: 'cache-guard', enabled: true, label: 'Cache Guard', desc: 'Avisa antes de perder o KV cache (>120K tokens / comandos >5 min).' },
+        inbox: { id: 'inbox', enabled: true, effectiveEnabled: true, label: 'Inbox ai-memory', desc: 'Notifica automaticamente mensagens pendentes entre projetos.' },
+      };
+
+      if (mode === 'empty') {
+        return {
+          updatedAt: new Date(now).toISOString(),
+          fromLegacy: false,
+          total: 0,
+          summary: { totalEvents: 0, savedBytes: 0, savedLabel: '0 B', mediaCount: 0, routedCount: 0, overriddenCount: 0, alertsCount: 0, inboxAlerts: 0, cacheAlerts: 0, mcpCallsCount: 0, byModule: {} },
+          events: [],
+          toggles: baseToggles,
+          queue: { usedPoints: 0, maxPoints: 4, paused: false, running: [], waiting: [] },
+          power: { activePlan: 'Equilibrado', perfActive: false, perfState: null },
+          inbox: { available: true, count: 0, items: [] },
+          health: baseHealth,
+        };
+      }
+
+      const longEvents = mode === 'long'
+        ? [
+            {
+              ts: new Date(now - 9000).toISOString(),
+              module: 'media-slim',
+              action: 'read_file_image',
+              status: 'ok',
+              title: 'Preview · captura_vulkan_gs_frame_000482_shadow_hearts_recomp_4k_ultrawide.png',
+              detail: '3840×2160 · 6.8 MB → 294 KB (-96%) preservando original em K:\\src\\Shadow Hearts Recomp\\docs\\screenshots\\golden_compare_very_long_directory_name',
+              savedBytes: 6820000,
+            },
+            {
+              ts: new Date(now - 38000).toISOString(),
+              module: 'model-router',
+              action: 'route_override',
+              status: 'ok',
+              title: 'Subagente · Vulkan GS Texture Cache & Concurrency Deep Auditor',
+              detail: 'inherit → pro (Neon High · núcleo técnico: vulkan/gs/concorrência + análise de race condition em múltiplos arquivos)',
+              meta: { overwritten: true },
+            },
+            {
+              ts: new Date(now - 95000).toISOString(),
+              module: 'cache-guard',
+              action: 'context_warn',
+              status: 'warn',
+              title: 'Alerta KV Cache · ~162K tokens',
+              detail: 'Contexto acima de 120K (cache: 151K + entrada: 11K) — delegue builds longos ou preparo-medicao.ps1 para subagente flash_lite',
+            },
+            {
+              ts: new Date(now - 180000).toISOString(),
+              module: 'lab',
+              action: 'build_and_test',
+              status: 'error',
+              title: 'lab · build_and_test',
+              detail: 'cmake --build build-dev --target ps2_gs_vulkan_backend · exit 1 (2 erros únicos em gs_vulkan_backend.cpp)',
+              durationMs: 14280,
+            },
+          ]
+        : [
+            {
+              ts: new Date(now - 14000).toISOString(),
+              module: 'media-slim',
+              action: 'read_file_image',
+              status: 'ok',
+              title: 'Preview · tela_menu_principal.png',
+              detail: '2560×1440 · 2.8 MB → 184 KB (-93%)',
+              savedBytes: 2740000,
+            },
+            {
+              ts: new Date(now - 42000).toISOString(),
+              module: 'model-router',
+              action: 'route_override',
+              status: 'ok',
+              title: 'Subagente · UI Visual Checker',
+              detail: 'inherit → flash (Hydrogen Medium · teto visual aplicado)',
+              meta: { overwritten: true },
+            },
+            {
+              ts: new Date(now - 85000).toISOString(),
+              module: 'tools',
+              action: 'fast_search',
+              status: 'ok',
+              title: 'tools · fast_search',
+              detail: 'rg "UploadTextureClut" · 14 resultado(s)',
+              durationMs: 19,
+            },
+            {
+              ts: new Date(now - 160000).toISOString(),
+              module: 'inbox',
+              action: 'inbox_alert',
+              status: 'warn',
+              title: 'Inbox · recomp/shadow-hearts',
+              detail: '1 pendente(s): "Resultado da medição ABAB no GS Vulkan"',
+            },
+            {
+              ts: new Date(now - 310000).toISOString(),
+              module: 'lab',
+              action: 'queue_status',
+              status: 'ok',
+              title: 'lab · queue_status',
+              detail: '2/4 pts · 1 rodando, 0 aguardando',
+              durationMs: 4,
+            },
+            {
+              ts: new Date(now - 520000).toISOString(),
+              module: 'windows',
+              action: 'mostrar_atalhos',
+              status: 'ok',
+              title: 'Atalhos · 1 item(ns)',
+              detail: 'conferencia_traducao_rodada2.html',
+            },
+          ];
+
+      const health = mode === 'long'
+        ? baseHealth.map((h) => (h.id === 'rtk' ? { ...h, ok: false, detail: 'ls não excluído' } : h))
+        : baseHealth;
+
+      return {
+        updatedAt: new Date(now).toISOString(),
+        fromLegacy: false,
+        total: longEvents.length,
+        summary: {
+          totalEvents: longEvents.length,
+          savedBytes: mode === 'long' ? 6820000 : 14920000,
+          savedLabel: mode === 'long' ? '6.5 MB' : '14.2 MB',
+          mediaCount: mode === 'long' ? 1 : 9,
+          routedCount: mode === 'long' ? 1 : 18,
+          overriddenCount: mode === 'long' ? 1 : 11,
+          alertsCount: mode === 'long' ? 1 : 3,
+          inboxAlerts: mode === 'long' ? 0 : 1,
+          cacheAlerts: mode === 'long' ? 1 : 2,
+          mcpCallsCount: mode === 'long' ? 1 : 27,
+          byModule: {
+            'media-slim': 1,
+            'model-router': 1,
+            'cache-guard': mode === 'long' ? 1 : 0,
+            inbox: mode === 'long' ? 0 : 1,
+            tools: mode === 'long' ? 0 : 1,
+            lab: 1,
+            windows: mode === 'long' ? 0 : 1,
+          },
+        },
+        events: longEvents,
+        toggles: baseToggles,
+        queue: {
+          usedPoints: 2,
+          maxPoints: 4,
+          paused: false,
+          running: [{ nome: 'ShadowHearts-build', peso: 2 }],
+          waiting: [],
+        },
+        power: {
+          activePlan: mode === 'long' ? 'Prisma Jogo' : 'Equilibrado',
+          perfActive: mode === 'long',
+          perfState: mode === 'long' ? { gpuLocked: true } : null,
+        },
+        inbox: {
+          available: true,
+          count: mode === 'long' ? 2 : 1,
+          items: mode === 'long'
+            ? [
+                { target: 'recomp/shadow-hearts-recomp-ps2', subject: 'Medição ABAB de frame pacing concluída com -18% p99 e zero regressão visual nos dumps', fromAgent: 'perf-worker', createdAt: now - 120000 },
+                { target: 'launcher/prisma-desktop', subject: 'Revisão de tradução PT-BR da aba de shaders pronta para conferência', fromAgent: 'ui-reviewer', createdAt: now - 600000 },
+              ]
+            : [
+                { target: 'recomp/shadow-hearts', subject: 'Resultado da medição ABAB no GS Vulkan', fromAgent: 'perf-worker', createdAt: now - 160000 },
+              ],
+        },
+        health,
+      };
+    }
+
+    function renderSnapshot(snap) {
+      if (!snap) return;
+      state.snapshot = snap;
+      const sum = snap.summary || {};
+
+      // KPIs
+      $('kpiSaved').textContent = sum.savedLabel || '0 B';
+      $('kpiSavedSub').textContent = `${sum.mediaCount || 0} otimização(ões)`;
+      $('kpiRouted').textContent = String(sum.routedCount || 0);
+      $('kpiRoutedSub').textContent = `${sum.overriddenCount || 0} ajustado(s)`;
+      $('kpiAlerts').textContent = String(sum.alertsCount || 0);
+      $('kpiAlertsSub').textContent = `${sum.cacheAlerts || 0} cache · ${sum.inboxAlerts || 0} inbox`;
+      $('kpiMcp').textContent = String(sum.mcpCallsCount || 0);
+      $('kpiMcpSub').textContent = 'tools · lab · windows';
+
+      $('tabFeedCount').textContent = String(sum.totalEvents || 0);
+      const healthFails = (snap.health || []).filter((h) => !h.ok).length;
+      const badge = $('tabHealthBadge');
+      if (healthFails > 0 || (snap.inbox?.count || 0) > 0) {
+        badge.style.display = 'inline-block';
+        badge.className = healthFails > 0 ? 'tab-badge err' : 'tab-badge warn';
+        badge.textContent = String(healthFails + (snap.inbox?.count || 0));
+      } else {
+        badge.style.display = 'none';
+        badge.className = 'tab-badge';
+      }
+
+      // Module filter chips (skip DOM rebuild if unchanged to preserve focus)
+      const byMod = sum.byModule || {};
+      const chipsSig = `${state.moduleFilter}|${sum.totalEvents || 0}|${JSON.stringify(byMod)}`;
+      if (state.domSig.chips !== chipsSig) {
+        state.domSig.chips = chipsSig;
+        $('filterChips').innerHTML = MODULE_META.map((m) => {
+          const count = m.id === 'all' ? (sum.totalEvents || 0) : (byMod[m.id] || 0);
+          const active = state.moduleFilter === m.id ? 'active' : '';
+          return `<button class="chip ${active}" type="button" data-filter="${esc(m.id)}">${esc(m.label)} <span class="chip-count">${count}</span></button>`;
+        }).join('');
+        document.querySelectorAll('[data-filter]').forEach((btn) => {
+          btn.onclick = () => {
+            const next = btn.dataset.filter || 'all';
+            const prev = state.moduleFilter;
+            state.moduleFilter = next;
+            renderSnapshot(state.snapshot);
+            if (prev !== next && !state.demoMode && ((state.snapshot?.total || 0) > (state.snapshot?.events?.length || 0) || prev !== 'all')) {
+              fetchSnapshot(false, { userTriggered: true });
+            }
+          };
+        });
+      }
+
+      // Filtered events
+      const q = state.query.trim().toLowerCase();
+      const filtered = (snap.events || []).filter((ev) => {
+        if (state.moduleFilter !== 'all' && String(ev.module || '').toLowerCase() !== state.moduleFilter) return false;
+        if (!q) return true;
+        const hay = `${ev.module} ${ev.action} ${ev.title} ${ev.detail}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      $('feedMeta').textContent = `${filtered.length} de ${sum.totalEvents || 0} evento(s)${snap.fromLegacy ? ' · histórico' : ''}`;
+
+      const feedSlice = filtered.slice(0, 80);
+      const feedSig = `${state.moduleFilter}|${q}|${feedSlice.map((e) => `${e.ts}|${e.module}|${e.title}|${e.detail}|${fmtRelTime(e.ts)}`).join('\n')}`;
+      if (state.domSig.feed !== feedSig) {
+        state.domSig.feed = feedSig;
+        const feedEl = $('feedList');
+        if (feedSlice.length === 0) {
+          const isFiltered = state.moduleFilter !== 'all' || Boolean(q);
+          feedEl.innerHTML = `
+            <div class="empty">
+              <div class="empty-title">${isFiltered ? 'Nenhum evento combina com o filtro' : 'Nenhuma ação registrada ainda'}</div>
+              <div class="empty-sub">${isFiltered
+                ? 'Limpe o filtro de módulo ou a busca para ver toda a linha do tempo.'
+                : 'Assim que um hook (Media Slim, Model Router, Cache Guard) ou tool do agy-toolkit agir, o registro aparece aqui ao vivo.'}</div>
+            </div>`;
+        } else {
+          feedEl.innerHTML = feedSlice.map((ev) => {
+            const mod = String(ev.module || 'toolkit').replace(/[^a-z0-9-]/gi, '');
+            const stCls = ev.status === 'error' ? 'st-error' : '';
+            const modLabel = MODULE_META.find((m) => m.id === mod)?.label || mod;
+            const savedTag = ev.savedBytes > 0 ? `<span class="metric-pill">-${esc(fmtBytes(ev.savedBytes))}</span>` : '';
+            const msTag = Number.isFinite(ev.durationMs) && ev.durationMs >= 0 ? `<span class="metric-pill ms">${ev.durationMs}ms</span>` : '';
+            return `
+              <article class="event mod-${esc(mod)} ${stCls}">
+                <div class="event-rail" aria-hidden="true"></div>
+                <div class="event-body">
+                  <div class="event-top">
+                    <div class="event-title-wrap">
+                      <span class="tag">${esc(modLabel)}</span>
+                      <span class="event-title">${esc(ev.title || ev.action)}</span>
+                    </div>
+                    <div class="event-meta">
+                      ${savedTag}${msTag}
+                      <span title="${esc(ev.ts || '')}">${esc(fmtRelTime(ev.ts))}</span>
+                    </div>
+                  </div>
+                  ${ev.detail ? `<div class="event-detail">${esc(ev.detail)}</div>` : ''}
+                </div>
+              </article>`;
+          }).join('');
+        }
+      }
+
+      // Toggles (update in place when possible so switch thumb transitions smoothly and keeps focus)
+      const toggles = snap.toggles || {};
+      const toggleOrder = ['model-router', 'media-slim', 'cache-guard', 'inbox'];
+      const toggleSig = JSON.stringify({ toggles, busy: [...state.busyToggles].sort() });
+      if (state.domSig.toggles !== toggleSig) {
+        state.domSig.toggles = toggleSig;
+        const listEl = $('toggleList');
+        const existingSwitches = listEl.querySelectorAll('[data-toggle]');
+        if (existingSwitches.length === toggleOrder.length) {
+          existingSwitches.forEach((sw) => {
+            const id = sw.dataset.toggle;
+            const t = toggles[id];
+            if (!t) return;
+            const disabled = state.busyToggles.has(id) || (id === 'inbox' && toggles['cache-guard'] && !toggles['cache-guard'].enabled);
+            sw.setAttribute('aria-checked', String(Boolean(t.enabled)));
+            sw.disabled = Boolean(disabled);
+          });
+        } else {
+          listEl.innerHTML = toggleOrder.map((id) => {
+            const t = toggles[id];
+            if (!t) return '';
+            const checked = Boolean(t.enabled);
+            const disabled = state.busyToggles.has(id) || (id === 'inbox' && toggles['cache-guard'] && !toggles['cache-guard'].enabled);
+            return `
+              <div class="toggle-row">
+                <div class="toggle-info">
+                  <div class="toggle-name">${esc(t.label)}</div>
+                  <div class="toggle-desc">${esc(t.desc)}</div>
+                </div>
+                <button
+                  class="switch"
+                  type="button"
+                  role="switch"
+                  aria-checked="${checked}"
+                  aria-label="${esc(t.label)}"
+                  data-toggle="${esc(id)}"
+                  ${disabled ? 'disabled' : ''}
+                ><span class="switch-thumb"></span></button>
+              </div>`;
+          }).join('');
+          listEl.querySelectorAll('[data-toggle]').forEach((sw) => {
+            sw.onclick = async () => {
+              const id = sw.dataset.toggle;
+              const nextVal = sw.getAttribute('aria-checked') !== 'true';
+              await handleToggle(id, nextVal);
+            };
+          });
+        }
+      }
+
+      // Live Environment (Queue + Power)
+      const qData = snap.queue || {};
+      const pw = snap.power || {};
+      const envSig = JSON.stringify({ qData, pw });
+      if (state.domSig.env !== envSig) {
+        state.domSig.env = envSig;
+        const runNames = (qData.running || []).map((r) => r.nome || r.name || 'tarefa').join(', ');
+        const queuePillCls = qData.paused ? 'pill-warn' : (qData.usedPoints > 0 ? 'pill-ok' : 'pill-muted');
+        const queuePillTxt = qData.paused ? 'Pausada' : `${qData.usedPoints || 0}/${qData.maxPoints || 4} pts`;
+        const queueSub = qData.running?.length
+          ? `Rodando: ${runNames}${qData.waiting?.length ? ` · ${qData.waiting.length} na fila` : ''}`
+          : 'Máquina livre para builds e testes';
+
+        const pwPillCls = pw.perfActive ? 'pill-warn' : (String(pw.activePlan || '').toLowerCase().includes('prisma') ? 'pill-ok' : 'pill-muted');
+        const pwPillTxt = pw.perfActive ? 'Medição ativa' : (pw.activePlan || '—');
+        const pwSub = pw.perfActive
+          ? `Plano: ${pw.activePlan}${pw.perfState?.gpuLocked ? ' · GPU travada no máximo' : ''}`
+          : 'Plano de energia atual do Windows';
+
+        $('liveEnv').innerHTML = `
+          <div class="status-row">
+            <div class="status-left">
+              <div class="status-label">Fila de build</div>
+              <div class="status-sub">${esc(queueSub)}</div>
+            </div>
+            <span class="pill ${queuePillCls}">${esc(queuePillTxt)}</span>
+          </div>
+          <div class="status-row">
+            <div class="status-left">
+              <div class="status-label">Energia &amp; Perf</div>
+              <div class="status-sub">${esc(pwSub)}</div>
+            </div>
+            <span class="pill ${pwPillCls}">${esc(pwPillTxt)}</span>
+          </div>`;
+      }
+
+      // Inbox
+      const inbox = snap.inbox || { available: false, count: 0, items: [] };
+      const inboxSig = JSON.stringify(inbox);
+      if (state.domSig.inbox !== inboxSig) {
+        state.domSig.inbox = inboxSig;
+        $('inboxCount').textContent = inbox.available ? `${inbox.count} pendente(s)` : 'indisponível';
+        if (!inbox.available) {
+          $('inboxList').innerHTML = `<div class="status-sub">Banco ai-memory não localizado.</div>`;
+        } else if (!inbox.items || inbox.items.length === 0) {
+          $('inboxList').innerHTML = `<div class="status-sub">Nenhuma mensagem pendente entre projetos.</div>`;
+        } else {
+          $('inboxList').innerHTML = inbox.items.slice(0, 6).map((m) => `
+            <div class="status-row">
+              <div class="status-left">
+                <div class="status-label">${esc(m.target)}</div>
+                <div class="status-sub">${esc(m.subject)}</div>
+              </div>
+              <span class="pill pill-warn">${esc(fmtRelTime(m.createdAt) || m.fromAgent)}</span>
+            </div>`).join('');
+        }
+      }
+
+      // Health grid
+      const health = snap.health || [];
+      const healthSig = JSON.stringify(health);
+      if (state.domSig.health !== healthSig) {
+        state.domSig.health = healthSig;
+        const okCount = health.filter((h) => h.ok).length;
+        $('healthSummary').textContent = `${okCount}/${health.length} OK`;
+        $('healthGrid').innerHTML = health.map((h) => `
+          <div class="health-item" title="${esc(h.detail || '')}">
+            <span class="health-name">${esc(h.label)}</span>
+            <span class="pill ${h.ok ? 'pill-ok' : 'pill-err'}">${h.ok ? 'OK' : 'Falha'}</span>
+          </div>`).join('');
+      }
+
+      // Footer
+      $('footerSource').textContent = snap.fromLegacy ? 'Histórico legado (aguardando 1º evento novo)' : 'activity.jsonl · polling 2.5s';
+      $('footerUpdated').textContent = `Atualizado às ${fmtClock(snap.updatedAt)}`;
+
+      notifyResize();
+    }
+
+    async function fetchSnapshot(forceHealth = false, { userTriggered = false } = {}) {
+      if (!userTriggered && state.inFlight) return;
+      if (state.demoMode) {
+        const snap = buildDemoSnapshot(state.demoMode);
+        setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? 'Pausado' : 'Ao vivo');
+        renderSnapshot(snap);
+        return;
+      }
+      const myGen = userTriggered ? ++state.snapGen : state.snapGen;
+      state.inFlight = true;
+      try {
+        const res = await sendRpc('tools/call', {
+          name: 'monitor_snapshot',
+          arguments: { moduleFilter: state.moduleFilter, limit: 120, forceHealth },
+        });
+        if (myGen < state.snapGen) return;
+        const snap = res?.structuredContent;
+        if (snap) {
+          setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? 'Pausado' : 'Ao vivo');
+          renderSnapshot(snap);
+        }
+      } catch (err) {
+        if (myGen < state.snapGen) return;
+        setLiveStatus('error', 'Sem conexão');
+        showBanner(`Falha ao atualizar: ${err?.message || err}`, 'err', 5000);
+      } finally {
+        state.inFlight = false;
+      }
+    }
+
+    async function handleToggle(target, enabled) {
+      // Lock sibling controls sharing inbox-and-cache-guard.json to prevent concurrent config races
+      const lockKeys = target === 'cache-guard' || target === 'inbox' ? ['cache-guard', 'inbox'] : [target];
+      for (const k of lockKeys) state.busyToggles.add(k);
+      const myGen = ++state.snapGen;
+      renderSnapshot(state.snapshot);
+      if (state.demoMode) {
+        if (state.snapshot?.toggles?.[target]) {
+          state.snapshot.toggles[target].enabled = enabled;
+        }
+        for (const k of lockKeys) state.busyToggles.delete(k);
+        showBanner(`${target} ${enabled ? 'ativado' : 'pausado'} (preview)`, 'ok');
+        renderSnapshot(state.snapshot);
+        return;
+      }
+      try {
+        const res = await sendRpc('tools/call', {
+          name: 'monitor_toggle',
+          arguments: { target, enabled, moduleFilter: state.moduleFilter },
+        });
+        if (myGen === state.snapGen && res?.structuredContent?.snapshot) {
+          renderSnapshot(res.structuredContent.snapshot);
+        } else if (myGen === state.snapGen) {
+          await fetchSnapshot(false, { userTriggered: true });
+        }
+        showBanner(`${target} ${enabled ? 'ativado' : 'pausado'}`, enabled ? 'ok' : 'warn');
+      } catch (err) {
+        showBanner(`Erro ao salvar controle: ${err?.message || err}`, 'err', 4500);
+      } finally {
+        for (const k of lockKeys) state.busyToggles.delete(k);
+        renderSnapshot(state.snapshot);
+      }
+    }
+
+    async function handleAction(action) {
+      const myGen = ++state.snapGen;
+      if (state.demoMode) {
+        if (action === 'clear_log') {
+          state.snapshot = buildDemoSnapshot('empty');
+          renderSnapshot(state.snapshot);
+        }
+        showBanner(`Ação executada: ${action}`, 'ok');
+        return;
+      }
+      try {
+        const res = await sendRpc('tools/call', {
+          name: 'monitor_action',
+          arguments: { action, moduleFilter: state.moduleFilter },
+        });
+        const sc = res?.structuredContent;
+        if (myGen === state.snapGen && sc?.snapshot) renderSnapshot(sc.snapshot);
+        if (action === 'clear_log') showBanner('Feed de atividades limpo.', 'ok');
+        else if (action === 'refresh_health') showBanner('Saúde do ambiente rechecada.', 'ok');
+        else if (sc?.path) showBanner(`Pasta aberta no Explorer: ${sc.path}`, 'ok');
+      } catch (err) {
+        showBanner(`Erro na ação: ${err?.message || err}`, 'err', 4500);
+      }
+    }
+
+    function switchTab(tab) {
+      state.activeTab = tab;
+      document.querySelectorAll('[data-tab]').forEach((b) => {
+        const on = b.dataset.tab === tab;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', String(on));
+      });
+      document.querySelectorAll('[data-pane]').forEach((p) => {
+        p.classList.toggle('active', p.dataset.pane === tab);
+      });
+      notifyResize();
+    }
+
+    function startPolling() {
+      if (state.pollTimer) clearInterval(state.pollTimer);
+      state.pollTimer = setInterval(() => {
+        if (!state.paused && document.visibilityState === 'visible') {
+          fetchSnapshot(false);
+        }
+      }, 2500);
+    }
+
+    // Wire static controls
+    document.querySelectorAll('[data-tab]').forEach((b) => {
+      b.onclick = () => switchTab(b.dataset.tab);
+    });
+    document.querySelectorAll('[data-action]').forEach((b) => {
+      b.onclick = () => handleAction(b.dataset.action);
+    });
+    $('searchInput').addEventListener('input', (e) => {
+      state.query = e.target.value || '';
+      renderSnapshot(state.snapshot);
+    });
+    $('btnPause').onclick = () => {
+      state.paused = !state.paused;
+      $('btnPause').textContent = state.paused ? 'Retomar' : 'Pausar';
+      setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? 'Pausado' : 'Ao vivo');
+      if (!state.paused) fetchSnapshot(false, { userTriggered: true });
+    };
+    $('btnRefresh').onclick = () => fetchSnapshot(true, { userTriggered: true });
+    $('btnClear').onclick = async () => {
+      const now = Date.now();
+      if (now > state.clearConfirmUntil) {
+        state.clearConfirmUntil = now + 3500;
+        $('btnClear').textContent = 'Confirmar?';
+        $('btnClear').classList.add('btn-danger');
+        setTimeout(() => {
+          if (Date.now() >= state.clearConfirmUntil) {
+            $('btnClear').textContent = 'Limpar';
+            $('btnClear').classList.remove('btn-danger');
+          }
+        }, 3600);
+        return;
+      }
+      state.clearConfirmUntil = 0;
+      $('btnClear').textContent = 'Limpar';
+      $('btnClear').classList.remove('btn-danger');
+      await handleAction('clear_log');
+    };
+
+    // MCP Apps SEP-1865 JSON-RPC bridge
+    window.addEventListener('message', (ev) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object') return;
+
+      // Host ping / teardown responses
+      if (msg.method === 'ping' && msg.id !== undefined) {
+        window.parent.postMessage({ jsonrpc: '2.0', id: msg.id, result: {} }, '*');
+        return;
+      }
+      if (msg.method === 'ui/resource-teardown') {
+        if (state.pollTimer) clearInterval(state.pollTimer);
+        if (msg.id !== undefined) {
+          window.parent.postMessage({ jsonrpc: '2.0', id: msg.id, result: {} }, '*');
+        }
+        return;
+      }
+
+      if (msg.id !== undefined && pendingRpc.has(msg.id)) {
+        const { resolve, reject } = pendingRpc.get(msg.id);
+        pendingRpc.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || 'Erro RPC'));
+        else resolve(msg.result);
+        return;
+      }
+
+      if (msg.method === 'ui/notifications/tool-result' && msg.params?.structuredContent) {
+        const sc = msg.params.structuredContent;
+        if (sc.moduleFilter && sc.moduleFilter !== state.moduleFilter) {
+          state.moduleFilter = sc.moduleFilter;
+        }
+        state.snapGen += 1;
+        setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? 'Pausado' : 'Ao vivo');
+        renderSnapshot(sc);
+      } else if (msg.method === 'ui/notifications/host-context-changed') {
+        applyHostContext(msg.params);
+      }
+    });
+
+    (async () => {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('theme') === 'light') {
+        document.documentElement.dataset.theme = 'light';
+      }
+      if (params.get('tab')) {
+        switchTab(params.get('tab'));
+      }
+
+      if (state.demoMode || window.parent === window) {
+        if (!state.demoMode) state.demoMode = 'busy';
+        renderSnapshot(buildDemoSnapshot(state.demoMode));
+        setLiveStatus('ok', 'Ao vivo');
+        return;
+      }
+
+      try {
+        const init = await sendRpc('ui/initialize', {
+          appInfo: { name: 'agy-toolkit-monitor', version: '1.0.0' },
+          appCapabilities: {},
+          protocolVersion: '2026-01-26',
+        });
+        applyHostContext(init?.hostContext);
+        window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
+        startPolling();
+        if (!state.snapshot) {
+          await fetchSnapshot(false);
+        }
+      } catch (err) {
+        setLiveStatus('error', 'Erro init');
+        showBanner(`Falha ao conectar com o host: ${err?.message || err}`, 'err', 0);
+      }
+    })();
+  </script>
+</body>
+</html>

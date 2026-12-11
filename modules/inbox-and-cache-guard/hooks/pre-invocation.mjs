@@ -9,6 +9,7 @@ import {
   writeJsonSafe,
 } from '../lib/cache_guard.mjs';
 import { checkProjectInbox, isSubagentTranscript } from '../lib/inbox.mjs';
+import { logActivity } from '../../shared/activity.mjs';
 
 const COMPACT_RE = /^\/compact(?:\s|$)/i;
 
@@ -55,6 +56,13 @@ export function processPreInvocation(payload = {}, options = {}) {
         notices.push(
           `[ai-memory inbox] Há ${inbox.pendingMessages.length} mensagem(ns) pendente(s) em ${first.workspace}/${first.project} (${topSubjects}). Use \`memory_message_pop\` para ler.`,
         );
+        logActivity({
+          module: 'inbox',
+          action: 'inbox_alert',
+          status: 'warn',
+          title: `Inbox · ${first.workspace}/${first.project}`,
+          detail: `${inbox.pendingMessages.length} pendente(s): ${topSubjects}`,
+        });
         state.lastInboxFingerprint = fingerprint;
         stateDirty = true;
       }
@@ -81,6 +89,13 @@ export function processPreInvocation(payload = {}, options = {}) {
       notices.push(
         `[cache-guard] Contexto total ~${kTok}K tokens (KV cache expira após ~5 min ocioso). Antes de rodar builds lentos ou preparo-medicao.ps1, delegue a espera a um subagente \`flash_lite\` ou rode \`/compactar\` + \`/compact\`.`,
       );
+      logActivity({
+        module: 'cache-guard',
+        action: 'context_warn',
+        status: 'warn',
+        title: `Alerta KV Cache · ~${kTok}K tokens`,
+        detail: `Contexto acima de ${Math.round(config.cacheWarnTokens / 1000)}K (cache: ${Math.round(metrics.cacheReadTokens / 1000)}K + entrada: ${Math.round(metrics.inputTokens / 1000)}K)`,
+      });
       state.lastCacheWarnBucket = bucket;
       stateDirty = true;
     }

@@ -10,6 +10,7 @@ import { rewriteAgyCliCommand, rewriteCreateConversationCommand } from '../lib/r
 import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
 const cfgNoLog = { enabled: true, minTier: 0, maxTier: 5, allowCarbonOnExplicitRequest: true, logDecisions: false };
 
 test('1. Trivial read-only & huge pasted log stay on Hydrogen Low (flash_lite)', () => {
@@ -248,7 +249,9 @@ test('12. Live stdin hook execution and MCP server stdio handshake pass', () => 
   });
   const lines = mcpOutRaw.trim().split(/\r?\n/).map((l) => JSON.parse(l));
   assert.equal(lines[0].result.serverInfo.name, 'model-router');
-  assert.equal(lines[1].result.tools.length, 3);
+  assert.equal(lines[1].result.tools.length, 7);
+  const modelVisible = lines[1].result.tools.filter((t) => !t._meta?.ui?.visibility?.every((v) => v === 'app'));
+  assert.equal(modelVisible.length, 4);
   const routeResult = JSON.parse(lines[2].result.content[0].text);
   assert.equal(routeResult.modelId, 'gemini-4-neon-high');
 });

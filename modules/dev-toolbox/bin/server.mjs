@@ -1,8 +1,37 @@
+import path from 'node:path';
 import readline from 'node:readline';
 import { binInspect } from '../lib/binary.mjs';
 import { imgContactSheet, imgInspect } from '../lib/images.mjs';
 import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
+import { logActivity } from '../../shared/activity.mjs';
+
+function summarizeToolActivity(name, args, data) {
+  if (name === 'fast_search') {
+    const hits = data?.totalReturned ?? data?.matches?.length ?? data?.files?.length ?? 0;
+    return `rg "${String(args.pattern || '').slice(0, 40)}" · ${hits} resultado(s)${data?.truncated ? ' (cap)' : ''}`;
+  }
+  if (name === 'fast_find') {
+    const count = data?.totalReturned ?? data?.files?.length ?? 0;
+    return `fd em ${path.basename(String(args.path || '')) || args.path} · ${count} item(ns)`;
+  }
+  if (name === 'img_inspect') {
+    const n = Array.isArray(data?.images) ? data.images.length : 1;
+    const pct = data?.images?.[0]?.compare?.diffPct;
+    const diff = typeof pct === 'number' ? ` · diff ${pct}%` : '';
+    return `${n} imagem(ns)${diff}`;
+  }
+  if (name === 'img_contact_sheet') {
+    return `Grade ${data?.count ?? 0} img(s) → ${path.basename(String(data?.outputPath || 'grade'))}`;
+  }
+  if (name === 'bin_inspect') {
+    return `${data?.magic || 'binário'} · ${path.basename(String(args.path || ''))}`;
+  }
+  if (name === 'read_session_clean') {
+    return `Sessão ${String(args.conversationId || '').replace(/^conversation:\/\//, '').slice(0, 8)} (${args.mode || 'summary'})`;
+  }
+  return name;
+}
 
 const TOOLS = [
   {
@@ -166,14 +195,36 @@ rl.on('line', async (line) => {
     } else if (method === 'tools/call') {
       const name = params?.name;
       const args = params?.arguments || {};
+      const started = Date.now();
       let data;
-      if (name === 'fast_search') data = fastSearch(args);
-      else if (name === 'fast_find') data = fastFind(args);
-      else if (name === 'img_inspect') data = imgInspect(args);
-      else if (name === 'img_contact_sheet') data = imgContactSheet(args);
-      else if (name === 'bin_inspect') data = binInspect(args);
-      else if (name === 'read_session_clean') data = await readSessionClean(args);
-      else throw new Error(`Tool desconhecida: ${name}`);
+      try {
+        if (name === 'fast_search') data = fastSearch(args);
+        else if (name === 'fast_find') data = fastFind(args);
+        else if (name === 'img_inspect') data = imgInspect(args);
+        else if (name === 'img_contact_sheet') data = imgContactSheet(args);
+        else if (name === 'bin_inspect') data = binInspect(args);
+        else if (name === 'read_session_clean') data = await readSessionClean(args);
+        else throw new Error(`Tool desconhecida: ${name}`);
+      } catch (err) {
+        logActivity({
+          module: 'tools',
+          action: name || 'call',
+          status: 'error',
+          title: `tools · ${name || 'erro'}`,
+          detail: String(err?.message || err),
+          durationMs: Date.now() - started,
+        });
+        throw err;
+      }
+
+      logActivity({
+        module: 'tools',
+        action: name,
+        status: 'ok',
+        title: `tools · ${name}`,
+        detail: summarizeToolActivity(name, args, data),
+        durationMs: Date.now() - started,
+      });
 
       const text = name === 'fast_search' ? JSON.stringify(data) : JSON.stringify(data, null, 2);
       writeResponse(id, {

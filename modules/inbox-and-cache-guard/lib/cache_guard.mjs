@@ -73,12 +73,17 @@ export function readLatestContextMetrics(transcriptPath) {
 
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i].trim();
-      if (!line || !line.includes('"PLANNER_RESPONSE"')) continue;
+      if (!line) continue;
+      if (!line.includes('"PLANNER_RESPONSE"') && !line.includes('"CHECKPOINT"')) continue;
       let o;
       try {
         o = JSON.parse(line);
       } catch {
         continue;
+      }
+      // After /compact, Antigravity writes a CHECKPOINT step; ignore pre-compaction turns behind it.
+      if (o.type === 'CHECKPOINT') {
+        return { totalTokens: 0, inputTokens: 0, cacheReadTokens: 0, lastTurnTsMs: 0, idleMinutes: 0 };
       }
       if (o.type === 'PLANNER_RESPONSE' && (typeof o.input_tokens === 'number' || typeof o.cache_read_tokens === 'number')) {
         const uncached = Number(o.input_tokens || 0);

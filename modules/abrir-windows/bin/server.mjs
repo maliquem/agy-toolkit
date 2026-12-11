@@ -3,6 +3,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { logActivity } from '../../shared/activity.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -61,6 +62,7 @@ function openInWindows(targetPath, modo = 'padrao') {
       stdio: 'ignore',
       windowsVerbatimArguments: true,
     });
+    child.on('error', () => {});
     child.unref();
     return { ok: true, modo: 'explorer', caminho: fullPath };
   }
@@ -146,6 +148,13 @@ function handleToolCall(name, args = {}) {
     const summary = itens
       .map((i) => `- ${i.rotulo}: ${i.caminho}${i.existe ? '' : ' (não encontrado)'}`)
       .join('\n');
+    logActivity({
+      module: 'windows',
+      action: 'mostrar_atalhos',
+      status: 'ok',
+      title: `Atalhos · ${itens.length} item(ns)`,
+      detail: itens.slice(0, 3).map((i) => i.rotulo).join(', '),
+    });
     return {
       content: [{ type: 'text', text: `Atalhos prontos:\n${summary}` }],
       structuredContent: { itens },
@@ -154,6 +163,13 @@ function handleToolCall(name, args = {}) {
 
   if (name === 'abrir_externo') {
     const res = openInWindows(args.caminho, args.modo || 'padrao');
+    logActivity({
+      module: 'windows',
+      action: 'abrir_externo',
+      status: 'ok',
+      title: `Abrir (${res.modo})`,
+      detail: path.basename(res.caminho) || res.caminho,
+    });
     return {
       content: [{ type: 'text', text: `Aberto (${res.modo}): ${res.caminho}` }],
       structuredContent: res,

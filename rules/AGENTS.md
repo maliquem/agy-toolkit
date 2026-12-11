@@ -18,7 +18,7 @@
 - **Busca, imagem, binário e sessão (`agy-toolkit_tools`):** `fast_search`/`fast_find` (`rg`/`fd`), `img_inspect`/`img_contact_sheet` (RGBA/alfa/diff/grades sem `python -c`), `bin_inspect` (hexdump/`struct`/hex/Shift-JIS/PS1-PS2) e `read_session_clean` (resgate de sessões antigas por UUID).
 - **Recomp e fila (`agy-toolkit_lab`):** `queue_status` (sem abrir painel), `build_and_test` (`fila-build.ps1` JSON enxuto), `game_smoke` (`jogo.py` + `imagem.py`, porta != 4370) e `perf_run` (`preparo-medicao.ps1` + `-Sozinho` + `medir.py`).
 - **Mapa C++/Rust (`agy-toolkit_code` — ripwire):** em repos grandes (`psxrecomp`, `Shadow Hearts`, `BoF4`, `WA2`, `Prisma`), usar `for`, `find_symbol`, `fetch_body`, `impact`, `slice` (sempre passando `path=` do repo) antes de ler arquivos >400 linhas; antes de fechar refactor, usar `edit_check`, `affected` e `quality_delta`.
-- **Roteamento de modelos (`agy-toolkit_router`):** preferir `open_session` ao abrir outra sessão programaticamente; `invoke_subagent`, `swarm add` e `agy` CLI são roteados pelo hook `PreToolUse` (incluir `[keep-model]` só em benchmark A/B manual).
+- **Roteamento e monitor (`agy-toolkit_router`):** preferir `open_session` ao abrir outra sessão programaticamente; `invoke_subagent`, `swarm add` e `agy` CLI são roteados pelo hook `PreToolUse` (incluir `[keep-model]` só em benchmark A/B manual); `abrir_monitor` abre o painel visual ao vivo do toolkit (também acessível no `+` / barra lateral).
 
 ## Subagentes, Revisão e Build
 

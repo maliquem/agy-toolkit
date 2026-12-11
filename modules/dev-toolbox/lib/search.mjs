@@ -5,10 +5,10 @@ import { execFileSync } from 'node:child_process';
 
 const binCache = new Map();
 
-export function resolveNativeBin(name) {
-  if (binCache.has(name)) return binCache.get(name);
+export function resolveNativeBin(name, { bypassCache = false } = {}) {
+  if (!bypassCache && binCache.has(name)) return binCache.get(name);
   try {
-    execFileSync(name, ['--version'], { stdio: 'ignore', timeout: 2500 });
+    execFileSync(name, ['--version'], { stdio: 'ignore', timeout: 2500, windowsHide: true });
     binCache.set(name, name);
     return name;
   } catch {

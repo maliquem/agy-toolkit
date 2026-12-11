@@ -11,6 +11,7 @@ import { processPreInvocation } from '../hooks/pre-invocation.mjs';
 import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
 const FFMPEG = resolveFfmpegBin();
 
 function makeTempDir(prefix) {

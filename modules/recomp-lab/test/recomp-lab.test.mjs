@@ -18,6 +18,7 @@ import {
 } from '../lib/runners.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
 
 test('1. queue_status reads mock queue directory (running, waiting, paused, history)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-q-'));

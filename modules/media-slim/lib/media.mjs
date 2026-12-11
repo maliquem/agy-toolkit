@@ -150,14 +150,14 @@ export function probeImageDims(filePath, ext) {
 
 let cachedFfmpegPath = null;
 
-export function resolveFfmpegBin() {
-  if (cachedFfmpegPath !== null) return cachedFfmpegPath;
+export function resolveFfmpegBin({ bypassCache = false } = {}) {
+  if (!bypassCache && cachedFfmpegPath !== null) return cachedFfmpegPath;
   if (process.env.MEDIA_SLIM_FFMPEG && fs.existsSync(process.env.MEDIA_SLIM_FFMPEG)) {
     cachedFfmpegPath = process.env.MEDIA_SLIM_FFMPEG;
     return cachedFfmpegPath;
   }
   try {
-    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 2500 });
+    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore', timeout: 2500, windowsHide: true });
     cachedFfmpegPath = 'ffmpeg';
     return cachedFfmpegPath;
   } catch {

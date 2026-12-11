@@ -14,6 +14,7 @@ import {
   pruneImageCache,
   replaceFileAtomic,
 } from '../lib/media.mjs';
+import { formatBytes, logActivity } from '../../shared/activity.mjs';
 
 function readStdinSync() {
   try {
@@ -85,6 +86,22 @@ export function processPreToolUse(payload = {}, config = loadConfig()) {
   if (fs.existsSync(skipMarkerPath)) return allow;
 
   if (fs.existsSync(cachePath)) {
+    if (config.logSavings) {
+      let cachedSize = 0;
+      try {
+        cachedSize = fs.statSync(cachePath).size;
+      } catch {
+        // ignore
+      }
+      logActivity({
+        module: 'media-slim',
+        action: 'preview_cache_hit',
+        status: 'ok',
+        title: `Cache preview · ${path.basename(resolved)}`,
+        detail: cachedSize > 0 ? `${formatBytes(st.size)} → ${formatBytes(cachedSize)} (reuso instantâneo)` : 'Reuso instantâneo de preview',
+        savedBytes: cachedSize > 0 ? Math.max(0, st.size - cachedSize) : 0,
+      });
+    }
     return {
       decision: 'allow',
       reason: `media-slim serviu preview em cache (${config.maxImageEdge}px máx) preservando original intacto`,
@@ -123,13 +140,22 @@ export function processPreToolUse(payload = {}, config = loadConfig()) {
   pruneImageCache(cacheDir);
 
   if (config.logSavings) {
+    const savedPct = Math.round(((st.size - res.size) / st.size) * 100);
     appendSavingsLog({
       kind: 'read_file_image',
       file: path.basename(resolved),
       dims: dims ? `${dims.width}x${dims.height}` : 'unknown',
       beforeBytes: st.size,
       afterBytes: res.size,
-      savedPct: Math.round(((st.size - res.size) / st.size) * 100),
+      savedPct,
+    });
+    logActivity({
+      module: 'media-slim',
+      action: 'read_file_image',
+      status: 'ok',
+      title: `Preview · ${path.basename(resolved)}`,
+      detail: `${dims ? `${dims.width}×${dims.height} · ` : ''}${formatBytes(st.size)} → ${formatBytes(res.size)} (-${savedPct}%)`,
+      savedBytes: Math.max(0, st.size - res.size),
     });
   }
 

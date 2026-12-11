@@ -6,6 +6,7 @@ Mega-plugin unificado do Antigravity (Windows) reunindo **11 skills de workflow*
 
 - **Skills (`skills/`):** `agent-desktop`, `analise`, `auditoria`, `compactar`, `desempenho`, `documento`, `inserir-iso`, `ocr`, `recomp`, `traducao`, `watcher`.
 - **Módulos (`modules/`):**
+  - `dashboard` (embutido em `agy-toolkit_router` via `abrir_monitor` + `modules/shared/activity.mjs`): painel visual nativo (MCP App no painel lateral e barra esquerda) mostrando ações ao vivo dos hooks/MCPs, economia do `media-slim`, saúde do ambiente, fila/energia, inbox do `ai-memory` e toggles rápidos.
   - `abrir-windows` (`agy-toolkit_windows`): botões no chat para abrir arquivos/HTML no app padrão ou Windows Explorer.
   - `model-router` (`agy-toolkit_router` + `PreToolUse`): roteamento dinâmico de modelo/esforço para subagentes, `swarm add`, `agy` CLI e sessões via `open_session`.
   - `media-slim` (`PreInvocation` + `PreToolUse`): compressão silenciosa em `.user_uploaded/` e cache reduzido não-destrutivo em `read_file` de imagens grandes.

@@ -12,6 +12,7 @@ import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
 
 test('1. fast_search and fast_find work natively with rg and fd', () => {
   const s = fastSearch({ pattern: 'unpackStruct', path: PLUGIN_ROOT, glob: '*.mjs' });

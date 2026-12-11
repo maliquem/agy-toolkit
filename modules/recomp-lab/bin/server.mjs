@@ -1,5 +1,27 @@
+import path from 'node:path';
 import readline from 'node:readline';
 import { buildAndTest, gameSmoke, perfRun, queueStatus } from '../lib/runners.mjs';
+import { logActivity } from '../../shared/activity.mjs';
+
+function summarizeLabActivity(name, args, data) {
+  if (name === 'queue_status') {
+    const used = data?.usedPoints ?? 0;
+    const max = data?.capacity ?? 4;
+    const run = Array.isArray(data?.running) ? data.running.length : 0;
+    const wait = Array.isArray(data?.waiting) ? data.waiting.length : 0;
+    return `${used}/${max} pts · ${run} rodando, ${wait} aguardando${data?.paused ? ' (pausada)' : ''}`;
+  }
+  if (name === 'build_and_test') {
+    return `${args.command || 'build'} · ${data?.ok ? 'passou' : `exit ${data?.exitCode ?? '?'}`}`;
+  }
+  if (name === 'game_smoke') {
+    return `${path.basename(String(args.exe || 'jogo'))} · ${data?.ok ? 'OK' : 'falhou'}`;
+  }
+  if (name === 'perf_run') {
+    return `${args.name || 'medição'} · ${data?.ok ? 'concluída' : 'falhou'}`;
+  }
+  return name;
+}
 
 const TOOLS = [
   {
@@ -131,12 +153,34 @@ rl.on('line', async (line) => {
     } else if (method === 'tools/call') {
       const name = params?.name;
       const args = params?.arguments || {};
+      const started = Date.now();
       let data;
-      if (name === 'queue_status') data = queueStatus(args);
-      else if (name === 'build_and_test') data = await buildAndTest(args);
-      else if (name === 'game_smoke') data = await gameSmoke(args);
-      else if (name === 'perf_run') data = await perfRun(args);
-      else throw new Error(`Tool desconhecida: ${name}`);
+      try {
+        if (name === 'queue_status') data = queueStatus(args);
+        else if (name === 'build_and_test') data = await buildAndTest(args);
+        else if (name === 'game_smoke') data = await gameSmoke(args);
+        else if (name === 'perf_run') data = await perfRun(args);
+        else throw new Error(`Tool desconhecida: ${name}`);
+      } catch (err) {
+        logActivity({
+          module: 'lab',
+          action: name || 'call',
+          status: 'error',
+          title: `lab · ${name || 'erro'}`,
+          detail: String(err?.message || err),
+          durationMs: Date.now() - started,
+        });
+        throw err;
+      }
+
+      logActivity({
+        module: 'lab',
+        action: name,
+        status: data?.ok === false ? 'error' : 'ok',
+        title: `lab · ${name}`,
+        detail: summarizeLabActivity(name, args, data),
+        durationMs: Date.now() - started,
+      });
 
       writeResponse(id, {
         content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],

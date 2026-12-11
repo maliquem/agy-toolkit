@@ -6,6 +6,7 @@ import {
   loadConfig,
   readLatestContextMetrics,
 } from '../lib/cache_guard.mjs';
+import { logActivity } from '../../shared/activity.mjs';
 
 function readStdinSync() {
   try {
@@ -27,6 +28,13 @@ export function processPreToolUse(payload = {}, options = {}) {
   if (metrics.totalTokens < config.longCmdMinTokens) return allow;
 
   const kTok = Math.round(metrics.totalTokens / 1000);
+  logActivity({
+    module: 'cache-guard',
+    action: 'long_cmd_warn',
+    status: 'warn',
+    title: `Comando longo em ~${kTok}K`,
+    detail: cmd.slice(0, 140),
+  });
   return {
     decision: 'allow',
     reason: `[cache-guard] Comando longo em sessão pesada (~${kTok}K tokens totais): se levar >5 min, o KV cache expira; prefira delegar esperas longas a subagente flash_lite.`,

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { appendRoutingLog, loadRouterConfig } from '../lib/catalog.mjs';
 import { classifyTask } from '../lib/classifier.mjs';
 import { rewriteAgyCliCommand, rewriteCreateConversationCommand } from '../lib/rewriter.mjs';
+import { logActivity } from '../../shared/activity.mjs';
 
 function readStdinSync() {
   try {
@@ -14,6 +15,7 @@ function readStdinSync() {
 }
 
 export function processPreToolUse(payload, config = loadRouterConfig()) {
+  if (!config?.enabled) return { decision: 'allow' };
   const toolName = String(payload?.toolCall?.name || '');
   const args = payload?.toolCall?.args || {};
   const lastUserInput = String(payload?.lastUserInput || '');
@@ -55,6 +57,14 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
         idealSessionModel: decision.modelId,
         overwritten: needsOverwrite,
         reasons: decision.reasons,
+      });
+      logActivity({
+        module: 'model-router',
+        action: needsOverwrite ? 'route_override' : 'route_keep',
+        status: 'ok',
+        title: `Subagente · ${args.Role || args.TypeName || 'task'}`,
+        detail: `${requestedModel} → ${decision.subagentModel} (${decision.label}${decision.reasons?.[0] ? ` · ${decision.reasons[0]}` : ''})`,
+        meta: { kind: 'invoke_subagent', overwritten: needsOverwrite, chosenModel: decision.subagentModel },
       });
     }
 
@@ -102,6 +112,14 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
         overwritten: needsOverwrite,
         reasons: decision.reasons,
       });
+      logActivity({
+        module: 'model-router',
+        action: needsOverwrite ? 'route_override' : 'route_keep',
+        status: 'ok',
+        title: `Swarm · ${args.name || 'worker'}`,
+        detail: `${requestedModel || '(inherit)'} → ${decision.modelId} (${decision.label})`,
+        meta: { kind: 'swarm_add', overwritten: needsOverwrite, chosenModel: decision.modelId },
+      });
     }
 
     if (!needsOverwrite) {
@@ -128,6 +146,14 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
           overwritten: true,
           reasons: cliResult.decision.reasons,
         });
+        logActivity({
+          module: 'model-router',
+          action: 'route_override',
+          status: 'ok',
+          title: 'CLI agy · sessão reescrita',
+          detail: `→ ${cliResult.decision.modelId}${cliResult.decision.reasons?.[0] ? ` (${cliResult.decision.reasons[0]})` : ''}`,
+          meta: { kind: 'agy_cli', overwritten: true, chosenModel: cliResult.decision.modelId },
+        });
       }
       return {
         decision: 'allow',
@@ -144,6 +170,14 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
           chosenModel: httpResult.decision.modelId,
           overwritten: true,
           reasons: httpResult.decision.reasons,
+        });
+        logActivity({
+          module: 'model-router',
+          action: 'route_override',
+          status: 'ok',
+          title: 'HTTP CreateConversation',
+          detail: `→ ${httpResult.decision.modelId}${httpResult.decision.reasons?.[0] ? ` (${httpResult.decision.reasons[0]})` : ''}`,
+          meta: { kind: 'create_conversation_http', overwritten: true, chosenModel: httpResult.decision.modelId },
         });
       }
       return {
