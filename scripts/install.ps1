@@ -18,12 +18,26 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $PluginsDir = Join-Path $HOME '.gemini\config\plugins'
 $TargetDir = Join-Path $PluginsDir 'agy-toolkit'
 $ClaudeScripts = Join-Path $HOME '.claude\scripts'
+$Legados = @('abrir-windows', 'workflow', 'model-router', 'media-slim', 'inbox-and-cache-guard', 'dev-toolbox', 'recomp-lab', 'ripwire')
+
+function Stop-PluginNodeProcesses([string[]]$names) {
+    $re = '\\.gemini\\config\\plugins\\(' + ($names -join '|') + ')\\'
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -match $re } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 350
+}
 
 Write-Host "[install] Sincronizando mega-plugin em $TargetDir ..."
-if (Test-Path -LiteralPath $TargetDir) {
-    Remove-Item -LiteralPath $TargetDir -Recurse -Force
-}
+Stop-PluginNodeProcesses (@('agy-toolkit') + $(if ($RemoverLegados) { $Legados } else { @() }))
+
 New-Item -ItemType Directory -Force $TargetDir | Out-Null
+foreach ($sub in @('rules', 'skills', 'modules')) {
+    $subTarget = Join-Path $TargetDir $sub
+    if (Test-Path -LiteralPath $subTarget) {
+        try { Remove-Item -LiteralPath $subTarget -Recurse -Force -ErrorAction Stop } catch {}
+    }
+}
 
 foreach ($item in @('plugin.json', 'hooks.json', 'mcp_config.json', 'rules', 'skills', 'modules')) {
     $src = Join-Path $RepoRoot $item
@@ -38,15 +52,7 @@ Copy-Item -LiteralPath (Join-Path $RepoRoot 'scripts\preparo-medicao.ps1') -Dest
 Write-Host "[install] preparo-medicao.ps1 sincronizado em $ClaudeScripts"
 
 if ($RemoverLegados) {
-    $legados = @('abrir-windows', 'workflow', 'model-router', 'media-slim', 'inbox-and-cache-guard', 'dev-toolbox', 'recomp-lab', 'ripwire')
-    # Encerra processos node.exe de MCPs legados para liberar locks de pasta no Windows
-    $reLeg = '\\.gemini\\config\\plugins\\(' + ($legados -join '|') + ')\\'
-    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match $reLeg } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    Start-Sleep -Milliseconds 300
-
-    foreach ($old in $legados) {
+    foreach ($old in $Legados) {
         $p = Join-Path $PluginsDir $old
         if (Test-Path -LiteralPath $p) {
             try {
