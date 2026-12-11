@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "windows": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/modules/abrir-windows/bin/server.mjs"]
+    },
+    "router": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/modules/model-router/bin/server.mjs"]
+    },
+    "tools": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/modules/dev-toolbox/bin/server.mjs"]
+    },
+    "lab": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/modules/recomp-lab/bin/server.mjs"]
+    },
+    "code": {
+      "command": "K:\\src\\ripwire-0.6.10-windows-x64\\ripwire.exe",
+      "args": [
+        "--mcp",
+        "--mcp-tools=for,find_symbol,find_referencing_symbols,fetch_body,impact,affected,slice,edit_check,quality_delta,doc_drift,batch"
+      ]
+    }
+  }
+}

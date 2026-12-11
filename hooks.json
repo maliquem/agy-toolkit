@@ -1,0 +1,48 @@
+{
+  "agy-toolkit": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node modules/media-slim/hooks/pre-invocation.mjs",
+        "timeout": 25
+      },
+      {
+        "type": "command",
+        "command": "node --no-warnings modules/inbox-and-cache-guard/hooks/pre-invocation.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "read_file|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node modules/media-slim/hooks/pre-tool-use.mjs",
+            "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "invoke_subagent|run_command|swarm",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node modules/model-router/hooks/pre-tool-use.mjs",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --no-warnings modules/inbox-and-cache-guard/hooks/pre-tool-use.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

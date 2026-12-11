@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "mode": "balanced",
+  "contextWarnTokens": 90000,
+  "contextWarnStepTokens": 40000,
+  "sessionWarnUncachedTokens": 400000,
+  "swapWarnUncachedTokens": 50000,
+  "duplicateReadWindowTurns": 12,
+  "commandOverwrite": true,
+  "loopWarnThreshold": 3,
+  "hardLoopLimit": 4
+}

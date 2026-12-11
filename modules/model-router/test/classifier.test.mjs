@@ -1,0 +1,334 @@
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import { classifyTask } from '../lib/classifier.mjs';
+import { rewriteAgyCliCommand, rewriteCreateConversationCommand } from '../lib/rewriter.mjs';
+import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
+
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const cfgNoLog = { enabled: true, minTier: 0, maxTier: 5, allowCarbonOnExplicitRequest: true, logDecisions: false };
+
+test('1. Trivial read-only & huge pasted log stay on Hydrogen Low (flash_lite)', () => {
+  const bigLog = '```\n' + 'INFO step ok\n'.repeat(120) + '```';
+  const res = classifyTask({
+    prompt: `Resuma os erros encontrados nesse log e liste os arquivos citados:\n${bigLog}`,
+    typeName: 'research',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(res.modelId, 'gemini-4-hydrogen-low');
+  assert.equal(res.subagentModel, 'flash_lite');
+});
+
+test('2. UI visual screenshot verification maps to Hydrogen Medium (flash)', () => {
+  const res = classifyTask({
+    prompt: 'Fotografar a tela principal nos estados vazia e cheia em janela escondida para conferir alinhamento e texto cortado.',
+    role: 'UI Visual Checker',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(res.modelId, 'gemini-4-hydrogen-medium');
+  assert.equal(res.subagentModel, 'flash');
+});
+
+test('3. Non-trivial parser/algorithm/ETE pipeline scales to Hydrogen High', () => {
+  const res = classifyTask({
+    prompt: 'Implemente o parser de binário VWF com índice de busca binária e pipeline de validação de texturas ETE em 4 arquivos.',
+    workspace: 'share',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(res.modelId, 'gemini-4-hydrogen-high');
+});
+
+test('4. Localization Bible/Glossary & watcher land on Neon Medium (pro)', () => {
+  const resBible = classifyTask({
+    prompt: 'Crie a Bíblia de Localização e Glossário garantindo tom narrativo e alto valor de prosa para os diálogos do capítulo 1.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.ok(resBible.tierIndex >= 3, `expected >= tier 3, got ${resBible.modelId}`);
+  assert.equal(resBible.subagentModel, 'pro');
+
+  const resWatcher = classifyTask({
+    prompt: 'Rode o watcher sobre o diff atual e verifique requisitos objetivos.',
+    role: 'Objective Watcher',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(resWatcher.subagentModel, 'pro');
+});
+
+test('5. Critical recomp/Vulkan/MVCC/WAL/security require Neon High (pro)', () => {
+  const recomp = classifyTask({
+    prompt: 'Investigue e corrija o deadlock no DMA do SPU2 e sincronização de shaders Vulkan no ps2recomp.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.ok(recomp.tierIndex >= 4, `expected >= Neon High, got ${recomp.modelId}`);
+  assert.equal(recomp.subagentModel, 'pro');
+
+  const mvcc = classifyTask({
+    prompt: 'Implemente engine transacional MVCC com WAL CRC32, crash recovery e snapshot isolation.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(mvcc.modelId, 'gemini-4-neon-high');
+});
+
+test('6. Full repository audit scales to Neon XHigh', () => {
+  const res = classifyTask({
+    prompt: 'Execute auditoria completa com ponytail-audit em todo o repositório buscando race condition e falhas de segurança.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(res.modelId, 'gemini-4-neon-xhigh');
+});
+
+test('7. Carbon is gated unless explicitly requested or third-retry escalated', () => {
+  const normal = classifyTask({
+    prompt: 'Refatore o sistema de filas e testes unitários.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.notEqual(normal.modelId, 'gemini-4-carbon-high');
+
+  const explicit = classifyTask({
+    prompt: 'Revisão literária final dos diálogos principais [use-carbon].',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(explicit.modelId, 'gemini-4-carbon-high');
+});
+
+test('8. Respects opt-out tags, A/B benchmark prompts, image-generator and browser default', () => {
+  assert.equal(classifyTask({ prompt: 'Recomp [keep-model]', requestedModel: 'flash', config: cfgNoLog }).skipped, true);
+  assert.equal(
+    classifyTask({
+      prompt: 'Implemente fila MVCC',
+      lastUserInput: 'Faça um teste A/B com Neon Medium e Hydrogen High',
+      config: cfgNoLog,
+    }).skipped,
+    true,
+  );
+  assert.equal(classifyTask({ prompt: 'Gere capa', typeName: 'image-generator', config: cfgNoLog }).skipped, true);
+
+  const browserRes = classifyTask({
+    prompt: 'Analise a pagina de configuracao oauth complexa no site',
+    typeName: 'browser',
+    requestedModel: 'flash',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(browserRes.subagentModel, 'flash');
+});
+
+test('9. PreToolUse overwrites mismatched invoke_subagent Model and leaves matched alone', () => {
+  const downgrade = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'research',
+          Role: 'Repo Lister',
+          Prompt: 'Listar arquivos da pasta src e contar linhas.',
+          Model: 'inherit',
+        },
+      },
+      modelName: 'gemini-4-carbon-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(downgrade.decision, 'allow');
+  assert.equal(downgrade.overwrite?.Model, 'flash_lite');
+
+  const upgrade = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'self',
+          Role: 'Concurrency Fixer',
+          Prompt: 'Corrigir race condition e deadlock no WAL CRC32 do psxrecomp.',
+          Model: 'flash_lite',
+        },
+      },
+      modelName: 'gemini-4-hydrogen-medium',
+    },
+    cfgNoLog,
+  );
+  assert.equal(upgrade.overwrite?.Model, 'pro');
+});
+
+test('10. Rewrites agy CLI and CreateConversation HTTP commands cleanly', () => {
+  const cli = rewriteAgyCliCommand('agy --model gemini-4-carbon-high -p "Listar os arquivos da pasta docs"', {
+    config: cfgNoLog,
+  });
+  assert.equal(cli.changed, true);
+  assert.match(cli.commandLine, /--model gemini-4-hydrogen-low/);
+  assert.doesNotMatch(cli.commandLine, /carbon/);
+
+  const nonSession = rewriteAgyCliCommand('agy plugin list', { config: cfgNoLog });
+  assert.equal(nonSession.changed, false);
+
+  const http = rewriteCreateConversationCommand(
+    `curl -sS http://localhost:60301/product.v1.ConversationService/CreateConversation -d '{"title":"SPU2","model":"flash_lite","prompt":[{"text":"Corrigir deadlock no SPU2 e pipeline Vulkan"}]}'`,
+    { config: cfgNoLog },
+  );
+  assert.equal(http.changed, true);
+  assert.match(http.commandLine, /"model":"gemini-4-neon-high"/);
+});
+
+test('11. Swarm PreToolUse sets model per worker brief', () => {
+  const out = processPreToolUse(
+    {
+      toolCall: {
+        name: 'swarm',
+        args: {
+          action: 'add',
+          name: 'vulkan-fix',
+          workspace: 'share',
+          brief: 'Corrigir sincronização de barreira Vulkan e shaders SPIR-V no GS.',
+        },
+      },
+    },
+    cfgNoLog,
+  );
+  assert.equal(out.decision, 'allow');
+  assert.equal(out.overwrite?.model, 'gemini-4-neon-high');
+});
+
+test('12. Live stdin hook execution and MCP server stdio handshake pass', () => {
+  const hookInput = JSON.stringify({
+    toolCall: {
+      name: 'invoke_subagent',
+      args: {
+        TypeName: 'research',
+        Role: 'Log Reader',
+        Prompt: 'Resuma esse log de build.',
+        Model: 'inherit',
+      },
+    },
+    modelName: 'gemini-4-neon-high',
+  });
+  const hookOutRaw = execFileSync('node', ['hooks/pre-tool-use.mjs'], {
+    cwd: PLUGIN_ROOT,
+    input: hookInput,
+    encoding: 'utf8',
+    env: { ...process.env, PLUGIN_DATA: path.join(os.tmpdir(), 'model-router-test-data') },
+  });
+  const hookOut = JSON.parse(hookOutRaw);
+  assert.equal(hookOut.decision, 'allow');
+  assert.equal(hookOut.overwrite?.Model, 'flash_lite');
+
+  const mcpOutRaw = execFileSync('node', ['bin/server.mjs'], {
+    cwd: PLUGIN_ROOT,
+    input:
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+      }) +
+      '\n' +
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) +
+      '\n' +
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'route_prompt', arguments: { prompt: 'Corrigir deadlock SPU2 no ps2recomp' } },
+      }) +
+      '\n',
+    encoding: 'utf8',
+  });
+  const lines = mcpOutRaw.trim().split(/\r?\n/).map((l) => JSON.parse(l));
+  assert.equal(lines[0].result.serverInfo.name, 'model-router');
+  assert.equal(lines[1].result.tools.length, 3);
+  const routeResult = JSON.parse(lines[2].result.content[0].text);
+  assert.equal(routeResult.modelId, 'gemini-4-neon-high');
+});
+
+test('13. Visual inspectors & routine research subagents never over-promote to pro', () => {
+  const inspetor1 = classifyTask({
+    role: 'Inspetor Visual Cenas Piloto VP',
+    typeName: 'self',
+    requestedModel: 'flash_lite',
+    prompt: 'Inspecione as imagens de arquitetura de cenário e confira alinhamento e bordas sem artefatos nas cenas piloto.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(inspetor1.subagentModel, 'flash');
+
+  const inspetor2 = classifyTask({
+    role: 'Inspetor Telas 2D VP',
+    typeName: 'self',
+    requestedModel: 'flash_lite',
+    prompt: 'Confira as telas 2D renderizadas no ps2recomp em VRAM e verifique se há corte ou sobreposição.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(inspetor2.subagentModel, 'flash');
+
+  const waveVerifier = classifyTask({
+    role: 'Wave 3 6x Visual Verifier',
+    typeName: 'research',
+    requestedModel: 'flash',
+    prompt: 'Verifique visualmente as capturas 6x das texturas CLUT no ps2recomp comparando original e resultado.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(waveVerifier.subagentModel, 'flash');
+
+  // Deep audit research STILL escalates to pro when explicitly requested
+  const deepAudit = classifyTask({
+    role: 'Pre-Merge Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'flash',
+    prompt: 'Execute analise do diff com ponytail-review no ps2recomp buscando deadlock e race condition.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(deepAudit.subagentModel, 'pro');
+});
+
+test('14. Regression: Portuguese write verbs, bare "analise" in research, and safe CLI/HTTP rewrites', () => {
+  // "buscar ... e corrigir" must NOT be capped as read-only!
+  const fixCrit = classifyTask({
+    prompt: 'Buscar o deadlock no WAL e corrigir o race condition no SPU2.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(fixCrit.subagentModel, 'pro');
+
+  // Routine research saying "Analise esse log" must NOT promote to pro!
+  const routineRes = classifyTask({
+    typeName: 'research',
+    prompt: 'Analise este arquivo de log e resuma os avisos.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.notEqual(routineRes.subagentModel, 'pro');
+
+  // rewriteAgyCliCommand must NOT strip --model from inside quoted prompt nor touch chained commands
+  const cliPromptFlag = rewriteAgyCliCommand(
+    'agy -p "Testar flag --model flash no CLI" && echo "--model keep"',
+    { config: cfgNoLog },
+  );
+  assert.equal(cliPromptFlag.changed, true);
+  assert.match(cliPromptFlag.commandLine, /Testar flag --model flash no CLI/);
+  assert.match(cliPromptFlag.commandLine, /&& echo "--model keep"/);
+
+  // rewriteCreateConversationCommand must NOT break on piped jq '{id}'
+  const pipedHttp = rewriteCreateConversationCommand(
+    `curl -sS http://localhost:60301/product.v1.ConversationService/CreateConversation -d '{"title":"SPU2","model":"flash_lite","prompt":[{"text":"Corrigir deadlock no SPU2 e Vulkan"}]}' | jq '{id}'`,
+    { config: cfgNoLog },
+  );
+  assert.equal(pipedHttp.changed, true);
+  assert.match(pipedHttp.commandLine, /\| jq '\{id\}'$/);
+});
+

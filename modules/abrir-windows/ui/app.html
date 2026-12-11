@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 8px;
+      background: transparent;
+      color: var(--color-text-primary, #eceef2);
+      font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+      font-size: 12.5px; line-height: 1.4;
+    }
+    .list { display: flex; flex-direction: column; gap: 6px; }
+    .item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 8px 10px;
+      background: var(--color-background-secondary, #181b22);
+      border: 1px solid var(--color-border-primary, #2a2f3a);
+      border-radius: 8px;
+    }
+    .info { min-width: 0; flex: 1 1 200px; }
+    .title { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .path {
+      font-size: 11px; color: var(--color-text-secondary, #9aa3b2);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .missing { color: #f87171; font-size: 11px; font-weight: 500; }
+    .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .btn {
+      appearance: none; cursor: pointer;
+      border: 1px solid var(--color-border-primary, #2e3440);
+      background: var(--color-background-tertiary, #222732);
+      color: var(--color-text-primary, #eceef2);
+      border-radius: 6px; padding: 4px 9px; font-size: 11.5px; font-weight: 500;
+    }
+    .btn:hover:not(:disabled) { border-color: #4b5563; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .toast { font-size: 11px; color: #4ade80; margin-left: 4px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    const root = document.getElementById('root');
+    let nextId = 1;
+    const pending = new Map();
+    let current = { itens: [] };
+    const statusMap = new Map();
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function sendRpc(method, params) {
+      return new Promise((resolve, reject) => {
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+      });
+    }
+
+    function applyHostStyles(ctx) {
+      if (ctx?.styles?.variables) {
+        for (const [k, v] of Object.entries(ctx.styles.variables)) {
+          document.documentElement.style.setProperty(k, v);
+        }
+      }
+    }
+
+    function labelPadrao(it) {
+      if (it.ext === '.html' || it.ext === '.htm') return 'Abrir no Navegador';
+      return 'Abrir no App Padrão';
+    }
+
+    function flash(key, msg) {
+      statusMap.set(key, msg);
+      render(current);
+      setTimeout(() => {
+        if (statusMap.get(key) === msg) {
+          statusMap.delete(key);
+          render(current);
+        }
+      }, 1800);
+    }
+
+    function render(data) {
+      current = data || { itens: [] };
+      const itens = current.itens || [];
+      root.innerHTML = `<div class="list">${itens.map((it, idx) => {
+        const msg = statusMap.get(idx) || '';
+        const icon = it.ehPasta ? '📁' : (it.ext === '.html' || it.ext === '.htm' ? '🌐' : '📄');
+        return `
+          <div class="item">
+            <div class="info">
+              <div class="title"><span>${icon}</span><span>${esc(it.rotulo)}</span>${!it.existe ? '<span class="missing">(não encontrado)</span>' : ''}${msg ? `<span class="toast">${esc(msg)}</span>` : ''}</div>
+              <div class="path" title="${esc(it.caminho)}">${esc(it.caminho)}</div>
+            </div>
+            <div class="actions">
+              ${!it.ehPasta ? `<button class="btn btn-primary" data-open="${idx}" data-modo="padrao" ${!it.existe ? 'disabled' : ''}>${esc(labelPadrao(it))}</button>` : ''}
+              <button class="btn ${it.ehPasta ? 'btn-primary' : ''}" data-open="${idx}" data-modo="explorer" ${!it.existe ? 'disabled' : ''}>Abrir no Explorer</button>
+              <button class="btn" data-copy="${idx}">Copiar</button>
+            </div>
+          </div>
+        `;
+      }).join('')}</div>`;
+
+      root.querySelectorAll('[data-open]').forEach((b) => {
+        b.onclick = async () => {
+          const idx = Number(b.dataset.open);
+          const modo = b.dataset.modo;
+          const it = (current.itens || [])[idx];
+          if (!it) return;
+          try {
+            await sendRpc('tools/call', { name: 'abrir_externo', arguments: { caminho: it.caminho, modo } });
+            flash(idx, modo === 'explorer' ? 'Aberto no Explorer' : 'Aberto');
+          } catch (e) {
+            flash(idx, 'Erro ao abrir');
+          }
+        };
+      });
+
+      root.querySelectorAll('[data-copy]').forEach((b) => {
+        b.onclick = async () => {
+          const idx = Number(b.dataset.copy);
+          const it = (current.itens || [])[idx];
+          if (!it) return;
+          try { await navigator.clipboard.writeText(it.caminho); } catch {}
+          flash(idx, 'Copiado!');
+        };
+      });
+    }
+
+    window.addEventListener('message', (ev) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || 'RPC error'));
+        else resolve(msg.result);
+        return;
+      }
+      if (msg.method === 'ui/notifications/tool-result' && msg.params?.structuredContent) {
+        render(msg.params.structuredContent);
+      } else if (msg.method === 'ui/notifications/host-context-changed') {
+        applyHostStyles(msg.params);
+      }
+    });
+
+    (async () => {
+      try {
+        const init = await sendRpc('ui/initialize', {
+          appInfo: { name: 'abrir-windows', version: '1.0.0' },
+          appCapabilities: {},
+          protocolVersion: '2026-01-26',
+        });
+        applyHostStyles(init?.hostContext);
+        window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
+      } catch {}
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,179 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { appendRoutingLog, loadRouterConfig } from '../lib/catalog.mjs';
+import { classifyTask } from '../lib/classifier.mjs';
+import { rewriteAgyCliCommand, rewriteCreateConversationCommand } from '../lib/rewriter.mjs';
+
+function readStdinSync() {
+  try {
+    return fs.readFileSync(0, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function processPreToolUse(payload, config = loadRouterConfig()) {
+  const toolName = String(payload?.toolCall?.name || '');
+  const args = payload?.toolCall?.args || {};
+  const lastUserInput = String(payload?.lastUserInput || '');
+  const parentModel = String(payload?.modelName || '');
+
+  if (toolName === 'invoke_subagent') {
+    const requestedModel = String(args.Model || 'inherit');
+    const decision = classifyTask({
+      prompt: args.Prompt || '',
+      role: args.Role || '',
+      typeName: args.TypeName || '',
+      workspace: args.Workspace || 'inherit',
+      requestedModel,
+      parentModel,
+      lastUserInput,
+      kind: 'subagent',
+      config,
+    });
+
+    if (decision.skipped || !decision.subagentModel) {
+      return { decision: 'allow' };
+    }
+
+    const effective = decision.effectiveRequestedSubagent;
+    const needsOverwrite =
+      !effective ||
+      requestedModel.toLowerCase() === 'inherit'
+        ? effective !== decision.subagentModel
+        : requestedModel.toLowerCase() !== decision.subagentModel;
+
+    if (config.logDecisions) {
+      appendRoutingLog({
+        kind: 'invoke_subagent',
+        role: args.Role || '',
+        typeName: args.TypeName || '',
+        requestedModel,
+        parentModel,
+        chosenModel: decision.subagentModel,
+        idealSessionModel: decision.modelId,
+        overwritten: needsOverwrite,
+        reasons: decision.reasons,
+      });
+    }
+
+    if (!needsOverwrite) {
+      return { decision: 'allow' };
+    }
+
+    return {
+      decision: 'allow',
+      reason: `model-router ajustou subagente (${args.Role || args.TypeName || 'task'}) de ${requestedModel} para ${decision.subagentModel} [${decision.label}: ${decision.reasons.join('; ')}]`,
+      overwrite: {
+        Model: decision.subagentModel,
+      },
+    };
+  }
+
+  if (toolName === 'swarm') {
+    if (String(args.action || '').toLowerCase() !== 'add') {
+      return { decision: 'allow' };
+    }
+    const promptText = [args.brief || '', ...(Array.isArray(args.tasks) ? args.tasks : [])].join('\n').trim();
+    const requestedModel = String(args.model || '');
+    const decision = classifyTask({
+      prompt: promptText,
+      role: args.name || 'swarm-worker',
+      workspace: args.workspace || 'inherit',
+      requestedModel,
+      parentModel,
+      lastUserInput,
+      kind: 'swarm',
+      config,
+    });
+
+    if (decision.skipped || !decision.modelId) {
+      return { decision: 'allow' };
+    }
+    const needsOverwrite = requestedModel.toLowerCase() !== decision.modelId.toLowerCase();
+
+    if (config.logDecisions) {
+      appendRoutingLog({
+        kind: 'swarm_add',
+        name: args.name || '',
+        requestedModel: requestedModel || '(inherit)',
+        chosenModel: decision.modelId,
+        overwritten: needsOverwrite,
+        reasons: decision.reasons,
+      });
+    }
+
+    if (!needsOverwrite) {
+      return { decision: 'allow' };
+    }
+
+    return {
+      decision: 'allow',
+      reason: `model-router definiu worker ${args.name || ''} como ${decision.modelId} (${decision.reasons.join('; ')})`,
+      overwrite: {
+        model: decision.modelId,
+      },
+    };
+  }
+
+  if (toolName === 'run_command') {
+    const cmdLine = String(args.CommandLine || '');
+    const cliResult = rewriteAgyCliCommand(cmdLine, { lastUserInput, config });
+    if (cliResult.changed) {
+      if (config.logDecisions) {
+        appendRoutingLog({
+          kind: 'agy_cli',
+          chosenModel: cliResult.decision.modelId,
+          overwritten: true,
+          reasons: cliResult.decision.reasons,
+        });
+      }
+      return {
+        decision: 'allow',
+        reason: `model-router ajustou comando agy para --model ${cliResult.decision.modelId}`,
+        overwrite: { CommandLine: cliResult.commandLine },
+      };
+    }
+
+    const httpResult = rewriteCreateConversationCommand(cmdLine, { lastUserInput, config });
+    if (httpResult.changed) {
+      if (config.logDecisions) {
+        appendRoutingLog({
+          kind: 'create_conversation_http',
+          chosenModel: httpResult.decision.modelId,
+          overwritten: true,
+          reasons: httpResult.decision.reasons,
+        });
+      }
+      return {
+        decision: 'allow',
+        reason: `model-router ajustou CreateConversation para ${httpResult.decision.modelId}`,
+        overwrite: { CommandLine: httpResult.commandLine },
+      };
+    }
+
+    return { decision: 'allow' };
+  }
+
+  return { decision: 'allow' };
+}
+
+function main() {
+  try {
+    const raw = readStdinSync();
+    const payload = raw && raw.trim() ? JSON.parse(raw) : {};
+    const out = processPreToolUse(payload);
+    process.stdout.write(JSON.stringify(out));
+  } catch {
+    process.stdout.write(JSON.stringify({ decision: 'allow' }));
+  }
+}
+
+// Run only when invoked directly as hook entrypoint
+const isMain =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase();
+if (isMain) {
+  main();
+}

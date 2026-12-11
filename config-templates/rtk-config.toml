@@ -1,0 +1,5 @@
+# RTK user configuration (Windows PowerShell safe)
+
+[hooks]
+# Exclude PowerShell built-in aliases that have no native Windows binary on PATH
+exclude_commands = ["ls"]
