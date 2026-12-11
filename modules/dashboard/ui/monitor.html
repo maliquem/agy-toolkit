@@ -653,6 +653,88 @@
       color: var(--tx-3);
       overflow-wrap: anywhere;
     }
+    .status-block {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 8px 9px;
+      border-radius: 8px;
+      background: var(--bg-1);
+      border: 1px solid var(--bd-1);
+      min-width: 0;
+    }
+    .status-block-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .queue-procs {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-top: 6px;
+      border-top: 1px solid var(--bd-1);
+    }
+    .proc-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 5px 7px;
+      border-radius: 6px;
+      background: var(--bg-2);
+      border: 1px solid var(--bd-1);
+      min-width: 0;
+    }
+    .proc-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .proc-name-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .proc-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex: 0 0 auto;
+      background: var(--ok);
+    }
+    .proc-dot.waiting {
+      background: var(--warn);
+    }
+    .proc-name {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--tx-1);
+      overflow-wrap: break-word;
+      word-break: break-word;
+      min-width: 0;
+    }
+    .proc-meta {
+      flex: 0 0 auto;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--tx-3);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .proc-cmd {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--tx-2);
+      overflow-wrap: break-word;
+      word-break: break-word;
+    }
     .pill {
       flex: 0 0 auto;
       font-size: 10.5px;
@@ -747,10 +829,10 @@
       <button class="tab active" role="tab" aria-selected="true" data-tab="feed" type="button">
         Atividade <span id="tabFeedCount" class="tab-badge">0</span>
       </button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="controls" type="button">Controles</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="health" type="button">
         Saúde <span id="tabHealthBadge" class="tab-badge" style="display:none">!</span>
       </button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="controls" type="button">Controles</button>
     </nav>
 
     <main class="workspace">
@@ -771,20 +853,6 @@
 
       <!-- Right / Secondary Column (tabs on narrow pane, side column on global view) -->
       <div class="side-column">
-        <section class="pane" data-pane="controls" aria-label="Controles rápidos">
-          <div class="card">
-            <div class="card-head">
-              <span class="card-title">Controles rápidos</span>
-              <span class="card-meta">efeito imediato</span>
-            </div>
-            <div id="toggleList" class="toggle-list"></div>
-            <div class="quick-links">
-              <button class="btn" type="button" data-action="open_config_dir">Abrir configs</button>
-              <button class="btn" type="button" data-action="open_data_dir">Abrir logs</button>
-            </div>
-          </div>
-        </section>
-
         <section class="pane" data-pane="health" aria-label="Saúde e ambiente">
           <div class="card">
             <div class="card-head">
@@ -808,6 +876,20 @@
               <span id="healthSummary" class="card-meta">—</span>
             </div>
             <div id="healthGrid" class="health-grid"></div>
+          </div>
+        </section>
+
+        <section class="pane" data-pane="controls" aria-label="Controles rápidos">
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Controles rápidos</span>
+              <span class="card-meta">efeito imediato</span>
+            </div>
+            <div id="toggleList" class="toggle-list"></div>
+            <div class="quick-links">
+              <button class="btn" type="button" data-action="open_config_dir">Abrir configs</button>
+              <button class="btn" type="button" data-action="open_data_dir">Abrir logs</button>
+            </div>
           </div>
         </section>
       </div>
@@ -1104,13 +1186,56 @@
         },
         events: longEvents,
         toggles: baseToggles,
-        queue: {
-          usedPoints: 2,
-          maxPoints: 4,
-          paused: false,
-          running: [{ nome: 'ShadowHearts-build', peso: 2 }],
-          waiting: [],
-        },
+        queue: mode === 'long'
+          ? {
+              usedPoints: 4,
+              maxPoints: 4,
+              paused: false,
+              running: [
+                {
+                  nome: 'ShadowHearts-gs-vulkan-release-build',
+                  tipo: 'Build',
+                  peso: 2,
+                  pid: 18420,
+                  cmd: 'cmake --build K:\\src\\Shadow Hearts Recomp\\build-dev --config Release --target ps2_gs_vulkan_backend',
+                  inicio: new Date(now - 95000).toISOString(),
+                },
+                {
+                  nome: 'BoF4-smoke-capture',
+                  tipo: 'Jogo',
+                  peso: 2,
+                  pid: 21044,
+                  cmd: 'python jogo.py --porta 4377 --exe bof4_recomp.exe roteiro',
+                  inicio: new Date(now - 24000).toISOString(),
+                },
+              ],
+              waiting: [
+                {
+                  nome: 'Prisma-cargo-test',
+                  tipo: 'Teste',
+                  peso: 2,
+                  pid: 22910,
+                  cmd: 'cargo test --workspace --release',
+                  inicio: new Date(now - 12000).toISOString(),
+                },
+              ],
+            }
+          : {
+              usedPoints: 2,
+              maxPoints: 4,
+              paused: false,
+              running: [
+                {
+                  nome: 'ShadowHearts-build',
+                  tipo: 'Build',
+                  peso: 2,
+                  pid: 14820,
+                  cmd: 'cmake --build build-dev --target shadow_hearts',
+                  inicio: new Date(now - 48000).toISOString(),
+                },
+              ],
+              waiting: [],
+            },
         power: {
           activePlan: mode === 'long' ? 'Prisma Jogo' : 'Equilibrado',
           perfActive: mode === 'long',
@@ -1288,15 +1413,43 @@
       // Live Environment (Queue + Power)
       const qData = snap.queue || {};
       const pw = snap.power || {};
-      const envSig = JSON.stringify({ qData, pw });
+      const runningProcs = Array.isArray(qData.running) ? qData.running : [];
+      const waitingProcs = Array.isArray(qData.waiting) ? qData.waiting : [];
+      const procTimeSig = [...runningProcs, ...waitingProcs].map((p) => fmtRelTime(p.inicio)).join('|');
+      const envSig = JSON.stringify({ qData, pw, procTimeSig });
       if (state.domSig.env !== envSig) {
         state.domSig.env = envSig;
-        const runNames = (qData.running || []).map((r) => r.nome || r.name || 'tarefa').join(', ');
         const queuePillCls = qData.paused ? 'pill-warn' : (qData.usedPoints > 0 ? 'pill-ok' : 'pill-muted');
         const queuePillTxt = qData.paused ? 'Pausada' : `${qData.usedPoints || 0}/${qData.maxPoints || 4} pts`;
-        const queueSub = qData.running?.length
-          ? `Rodando: ${runNames}${qData.waiting?.length ? ` · ${qData.waiting.length} na fila` : ''}`
+        const queueSub = runningProcs.length || waitingProcs.length
+          ? `${runningProcs.length} rodando${waitingProcs.length ? ` · ${waitingProcs.length} aguardando` : ''}`
           : 'Máquina livre para builds e testes';
+
+        const renderProcItem = (p, isWaiting) => {
+          const name = p.nome || p.name || 'processo';
+          const bits = [];
+          if (p.tipo) bits.push(p.tipo);
+          bits.push(`${p.peso || 1}pt`);
+          if (p.pid) bits.push(`PID ${p.pid}`);
+          const rel = fmtRelTime(p.inicio);
+          if (rel) bits.push(rel);
+          const cmdLine = p.cmd ? `<div class="proc-cmd" title="${esc(p.cmd)}">${esc(p.cmd)}</div>` : '';
+          return `
+            <div class="proc-item">
+              <div class="proc-top">
+                <div class="proc-name-wrap">
+                  <span class="proc-dot ${isWaiting ? 'waiting' : ''}" aria-hidden="true"></span>
+                  <span class="proc-name">${esc(name)}</span>
+                </div>
+                <span class="proc-meta">${esc(isWaiting ? `fila · ${bits.join(' · ')}` : bits.join(' · '))}</span>
+              </div>
+              ${cmdLine}
+            </div>`;
+        };
+
+        const procsHtml = runningProcs.length || waitingProcs.length
+          ? `<div class="queue-procs">${runningProcs.map((p) => renderProcItem(p, false)).join('')}${waitingProcs.map((p) => renderProcItem(p, true)).join('')}</div>`
+          : '';
 
         const pwPillCls = pw.perfActive ? 'pill-warn' : (String(pw.activePlan || '').toLowerCase().includes('prisma') ? 'pill-ok' : 'pill-muted');
         const pwPillTxt = pw.perfActive ? 'Medição ativa' : (pw.activePlan || '—');
@@ -1305,12 +1458,15 @@
           : 'Plano de energia atual do Windows';
 
         $('liveEnv').innerHTML = `
-          <div class="status-row">
-            <div class="status-left">
-              <div class="status-label">Fila de build</div>
-              <div class="status-sub">${esc(queueSub)}</div>
+          <div class="status-block">
+            <div class="status-block-head">
+              <div class="status-left">
+                <div class="status-label">Fila de build</div>
+                <div class="status-sub">${esc(queueSub)}</div>
+              </div>
+              <span class="pill ${queuePillCls}">${esc(queuePillTxt)}</span>
             </div>
-            <span class="pill ${queuePillCls}">${esc(queuePillTxt)}</span>
+            ${procsHtml}
           </div>
           <div class="status-row">
             <div class="status-left">

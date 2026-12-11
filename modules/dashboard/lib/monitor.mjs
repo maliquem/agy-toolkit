@@ -10,6 +10,7 @@ import {
   getToolkitDataDir,
   logActivity,
   readActivityEvents,
+  redactSecrets,
 } from '../../shared/activity.mjs';
 import { resolveNativeBin } from '../../dev-toolbox/lib/search.mjs';
 import { resolveFfmpegBin } from '../../media-slim/lib/media.mjs';
@@ -383,6 +384,17 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     getSystemHealth(forceHealth),
   ]);
 
+  const sanitizeProc = (p) => ({
+    id: p?.id || '',
+    nome: String(p?.nome || p?.name || 'processo').slice(0, 80),
+    tipo: String(p?.tipo || '').slice(0, 24),
+    peso: Number(p?.peso) || 1,
+    pid: Number(p?.pid) || null,
+    prioridade: Boolean(p?.prioridade),
+    cmd: redactSecrets(String(p?.cmd || '')).slice(0, 140),
+    inicio: p?.inicio || null,
+  });
+
   return {
     updatedAt: new Date().toISOString(),
     fromLegacy,
@@ -396,8 +408,8 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
       usedPoints: queue.usedPoints ?? 0,
       maxPoints: queue.capacity ?? 4,
       paused: Boolean(queue.paused),
-      running: Array.isArray(queue.running) ? queue.running : [],
-      waiting: Array.isArray(queue.waiting) ? queue.waiting : [],
+      running: Array.isArray(queue.running) ? queue.running.map(sanitizeProc) : [],
+      waiting: Array.isArray(queue.waiting) ? queue.waiting.map(sanitizeProc) : [],
     },
     power,
     inbox: getAllPendingInbox(),

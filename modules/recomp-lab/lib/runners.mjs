@@ -121,7 +121,19 @@ export function queueStatus(args = {}) {
     if (fs.existsSync(ownerFile)) {
       try {
         const parts = fs.readFileSync(ownerFile, 'utf8').trim().split('|');
-        if (isPidAlive(parts[0])) usedPoints += 2;
+        if (isPidAlive(parts[0])) {
+          usedPoints += 2;
+          running.push({
+            id: legacy,
+            nome: parts[1] || legacy,
+            tipo: 'Lock',
+            peso: 2,
+            pid: Number(parts[0]) || null,
+            prioridade: false,
+            cmd: parts.slice(2).join(' | ').slice(0, 120),
+            inicio: null,
+          });
+        }
       } catch {
         // ignore
       }
@@ -144,6 +156,7 @@ export function queueStatus(args = {}) {
         nome: o.nome,
         tipo: o.tipo,
         peso,
+        pid: Number(o.pid) || null,
         prioridade: Boolean(o.prioridade),
         cmd: String(o.cmd || '').slice(0, 120),
         inicio: o.inicio || o.criado || null,

@@ -296,3 +296,58 @@ test('5. agy-toolkit_router MCP server exposes MCP App resource, entrypoints and
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('6. dashboard snapshot exposes running/waiting queue processes with pid and secret redaction', async () => {
+  const tmp = makeTempDir('agy-qproc-');
+  const prevFila = process.env.FILA_BUILD_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  process.env.FILA_BUILD_DIR = tmp;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+  try {
+    const fichasDir = path.join(tmp, 'fichas');
+    fs.mkdirSync(fichasDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(fichasDir, '01.json'),
+      JSON.stringify({
+        id: 'f1',
+        nome: 'ShadowHearts-build',
+        tipo: 'Build',
+        peso: 2,
+        pid: process.pid,
+        estado: 'rodando',
+        cmd: 'cmake --build build-dev -DAPI_KEY=segredo123',
+        inicio: new Date().toISOString(),
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(fichasDir, '02.json'),
+      JSON.stringify({
+        id: 'f2',
+        nome: 'Prisma-test',
+        tipo: 'Teste',
+        peso: 1,
+        pid: process.pid,
+        estado: 'esperando',
+        cmd: 'cargo test',
+        criado: new Date().toISOString(),
+      }),
+      'utf8',
+    );
+
+    const snap = await getDashboardSnapshot({ limit: 10 });
+    assert.equal(snap.queue.usedPoints, 2);
+    assert.equal(snap.queue.running.length, 1);
+    assert.equal(snap.queue.waiting.length, 1);
+    assert.equal(snap.queue.running[0].nome, 'ShadowHearts-build');
+    assert.equal(snap.queue.running[0].pid, process.pid);
+    assert.ok(!snap.queue.running[0].cmd.includes('segredo123'));
+    assert.equal(snap.queue.waiting[0].nome, 'Prisma-test');
+  } finally {
+    if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
+    else process.env.FILA_BUILD_DIR = prevFila;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
