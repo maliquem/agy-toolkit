@@ -32,7 +32,7 @@ export function redactSecrets(raw) {
   s = s.replace(/\b(?:AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,})\b/g, '[REDACTED]');
   s = s.replace(/([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/gi, '$1[REDACTED]$3');
   s = s.replace(
-    /((?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd|csrf[_-]?token)\b\s*[:=]\s*["']?)([^\s"'&;,]+)/gi,
+    /((?:api[_-]?key|secret(?:[_-]?[a-z0-9_]+)?|(?:access|auth|csrf|github|gh|bearer|oauth|refresh|session|private)[_-]?token|--token|password|passwd)\b\s*[:=]\s*["']?)([^\s"'&;,]+)/gi,
     '$1[REDACTED]',
   );
   return s;

@@ -16,6 +16,7 @@ import { resolveNativeBin } from '../../dev-toolbox/lib/search.mjs';
 import { resolveFfmpegBin } from '../../media-slim/lib/media.mjs';
 import { getDefaultAiMemoryDbPath } from '../../inbox-and-cache-guard/lib/inbox.mjs';
 import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
+import { getRuntimeActivity } from './runtime.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -395,6 +396,10 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     inicio: p?.inicio || null,
   });
 
+  const sanitizedRunning = Array.isArray(queue.running) ? queue.running.map(sanitizeProc) : [];
+  const sanitizedWaiting = Array.isArray(queue.waiting) ? queue.waiting.map(sanitizeProc) : [];
+  const runtime = getRuntimeActivity({ queueItems: [...sanitizedRunning, ...sanitizedWaiting] });
+
   return {
     updatedAt: new Date().toISOString(),
     fromLegacy,
@@ -408,9 +413,11 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
       usedPoints: queue.usedPoints ?? 0,
       maxPoints: queue.capacity ?? 4,
       paused: Boolean(queue.paused),
-      running: Array.isArray(queue.running) ? queue.running.map(sanitizeProc) : [],
-      waiting: Array.isArray(queue.waiting) ? queue.waiting.map(sanitizeProc) : [],
+      running: sanitizedRunning,
+      waiting: sanitizedWaiting,
     },
+    subagents: runtime.subagents,
+    backgroundTasks: runtime.backgroundTasks,
     power,
     inbox: getAllPendingInbox(),
     health,

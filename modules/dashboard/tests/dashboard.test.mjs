@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import {
   clearActivityLog,
   formatBytes,
@@ -20,6 +21,7 @@ import {
   setToggleState,
   summarizeEvents,
 } from '../lib/monitor.mjs';
+import { extractOpenBackgroundTasks, getRuntimeActivity } from '../lib/runtime.mjs';
 import { readLatestContextMetrics } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -40,12 +42,18 @@ test('1. activity.mjs logs, redacts secrets, filters, summarizes and respects cl
     assert.equal(formatBytes(2048), '2 KB');
     assert.equal(formatBytes(2.5 * 1024 * 1024), '2.5 MB');
 
-    // Secret redaction
-    const redacted = redactSecrets('curl -H "Authorization: Bearer super_secret_tok_123" https://user:pw123@host/?api_key=abc999 AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz');
+    // Secret redaction (including AWS/GITHUB/--token without clobbering --max-tokens)
+    const redacted = redactSecrets(
+      'curl -H "Authorization: Bearer super_secret_tok_123" https://user:pw123@host/?api_key=abc999 AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz AWS_SECRET_ACCESS_KEY=aws999 GITHUB_TOKEN=gh999 --token=tok999 --max-tokens=512',
+    );
     assert.ok(!redacted.includes('super_secret_tok_123'));
     assert.ok(!redacted.includes('pw123'));
     assert.ok(!redacted.includes('abc999'));
     assert.ok(!redacted.includes('AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz'));
+    assert.ok(!redacted.includes('aws999'));
+    assert.ok(!redacted.includes('gh999'));
+    assert.ok(!redacted.includes('tok999'));
+    assert.ok(redacted.includes('--max-tokens=512'));
 
     // Backfill works when activity.jsonl does NOT exist yet
     const legacyBase = path.join(tmp, 'legacy_data');
@@ -348,6 +356,126 @@ test('6. dashboard snapshot exposes running/waiting queue processes with pid and
     else process.env.FILA_BUILD_DIR = prevFila;
     if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
     else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('7. runtime.mjs detects active subagents and non-queued background tasks from local SQLite + transcripts', () => {
+  const tmp = makeTempDir('agy-rt-');
+  const dbPath = path.join(tmp, 'conversation_summaries.db');
+  const brainDir = path.join(tmp, 'brain');
+  try {
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id text PRIMARY KEY,
+        title text NOT NULL DEFAULT '',
+        step_count integer NOT NULL DEFAULT 0,
+        last_modified_time datetime NOT NULL,
+        workspace_uris text NOT NULL DEFAULT '[]',
+        status text NOT NULL DEFAULT '',
+        agent_name text NOT NULL DEFAULT '',
+        parent_conversation_id text NOT NULL DEFAULT '',
+        not_fully_idle numeric NOT NULL DEFAULT 0,
+        killed numeric NOT NULL DEFAULT 0
+      );
+    `);
+
+    const ins = db.prepare(
+      `INSERT INTO conversation_summaries
+       (conversation_id, title, step_count, last_modified_time, workspace_uris, status, agent_name, parent_conversation_id, not_fully_idle, killed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    ins.run('parent-1', 'Estudo de Framepacing', 50, '2026-12-11 19:26:04+00:00', '["file:///k:/src/Prisma"]', 'CASCADE_RUN_STATUS_RUNNING', '', '', 1, 0);
+    ins.run('sub-active', '', 12, '2026-12-11 19:26:01+00:00', '["file:///k:/src/Prisma"]', 'CASCADE_RUN_STATUS_RUNNING', 'research', 'parent-1', 1, 0);
+    ins.run('sub-killed-file', '', 8, '2026-12-11 19:25:00+00:00', '[]', 'CASCADE_RUN_STATUS_RUNNING', 'self', 'parent-1', 1, 0);
+    ins.run('sub-idle', '', 20, '2026-12-11 19:10:00+00:00', '[]', 'CASCADE_RUN_STATUS_IDLE', 'self', 'parent-1', 0, 0);
+    db.close();
+
+    // Subagent descriptors
+    const subDir = path.join(brainDir, 'parent-1', '.system_generated', 'subagents');
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(subDir, 'sub-active.json'),
+      JSON.stringify({ conversationId: 'sub-active', subagentDescriptor: { typeName: 'research', role: 'Vulkan Auditor' }, state: 'SUBAGENT_STATE_ALIVE' }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(subDir, 'sub-killed-file.json'),
+      JSON.stringify({ conversationId: 'sub-killed-file', subagentDescriptor: { typeName: 'self', role: 'Dead Sub' }, state: 'SUBAGENT_STATE_KILLED' }),
+      'utf8',
+    );
+
+    // Subagent transcript with model
+    const subLogDir = path.join(brainDir, 'sub-active', '.system_generated', 'logs');
+    fs.mkdirSync(subLogDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(subLogDir, 'transcript.jsonl'),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-high', created_at: '2026-12-11T19:26:01Z' }) + '\n',
+      'utf8',
+    );
+
+    // Parent transcript covering all real Antigravity task lifecycles & edge cases
+    const parentLogDir = path.join(brainDir, 'parent-1', '.system_generated', 'logs');
+    fs.mkdirSync(parentLogDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(parentLogDir, 'transcript.jsonl'),
+      [
+        // 1. Pre-restart task -> cleared by shorter restart variant
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:00:00Z', content: 'Created At: 2026-12-11T16:00:00-03:00\nTool is running as a background task with task id: parent-1/task-old\nTask Description: old cmd' }),
+        JSON.stringify({ type: 'SYSTEM_MESSAGE', content: 'All your background tasks have been stopped due to server restart.' }),
+        // 2. Quoted text in GENERIC/DONE output (fast_search / node) -> MUST NOT open fake task
+        JSON.stringify({ type: 'GENERIC', status: 'DONE', created_at: '2026-12-11T19:10:00Z', content: 'Created At: 2026-12-11T16:10:00-03:00\nCompleted At: 2026-12-11T16:10:01-03:00\nmatches: ["Tool is running as a background task with task id: parent-1/task-fake"]' }),
+        // 3. Path traversal taskId -> MUST be rejected
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:11:00Z', content: 'Created At: 2026-12-11T16:11:00-03:00\nTool is running as a background task with task id: ../secret\nTask Description: bad' }),
+        // 4. Finished task (normal) + US-spelled canceled + inverted cancelled + manage_task DONE
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:12:00Z', content: 'Created At: 2026-12-11T16:12:00-03:00\nTool is running as a background task with task id: parent-1/task-done\nTask Description: done cmd' }),
+        JSON.stringify({ type: 'SYSTEM_MESSAGE', content: 'Task id "parent-1/task-done" finished with result:\nCommand exited with code 0.' }),
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:13:00Z', content: 'Created At: 2026-12-11T16:13:00-03:00\nTool is running as a background task with task id: parent-1/task-can1\nTask Description: can1' }),
+        JSON.stringify({ type: 'GENERIC', status: 'DONE', content: 'Task "parent-1/task-can1" cancelled.' }),
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:14:00Z', content: 'Created At: 2026-12-11T16:14:00-03:00\nTool is running as a background task with task id: parent-1/task-can2\nTask Description: can2' }),
+        JSON.stringify({ type: 'SYSTEM_MESSAGE', content: 'Task id "parent-1/task-can2" was canceled with result:' }),
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:15:00Z', content: 'Created At: 2026-12-11T16:15:00-03:00\nTool is running as a background task with task id: parent-1/task-stat\nTask Description: stat' }),
+        JSON.stringify({ type: 'GENERIC', status: 'DONE', content: 'Task: parent-1/task-stat\nStatus: DONE' }),
+        // 5. One-shot Timer closes on wakeup; Cron stays open after firing (even if mentioning fila-build)
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:16:00Z', content: 'Created At: 2026-12-11T16:16:00-03:00\nTool is running as a background task with task id: parent-1/task-timer\nTask Description: Timer: 30s check' }),
+        JSON.stringify({ type: 'SYSTEM_MESSAGE', content: '[Message] sender=parent-1/task-timer content=check now' }),
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:17:00Z', content: 'Created At: 2026-12-11T16:17:00-03:00\nTool is running as a background task with task id: parent-1/task-cron\nTask Description: Cron: */5 * * * * vigiar fila-build.ps1' }),
+        JSON.stringify({ type: 'SYSTEM_MESSAGE', content: '[Message] sender=parent-1/task-cron content=tick' }),
+        // 6. Multiline command calling fila-build.ps1 on line 2 -> excluded from non-queued list
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:00Z', content: 'Created At: 2026-12-11T16:25:00-03:00\nTool is running as a background task with task id: parent-1/task-queue\nTask Description: pwsh -Command "\n  fila-build.ps1 cargo test\n"\nTask logs are available at: x.log' }),
+        // 7. Recovered long task started before tail via "still running" notice
+        JSON.stringify({ type: 'SYSTEM_MESSAGE', created_at: '2026-12-11T19:25:15Z', content: '[Message] sender=parent-1/task-long content=Background command is still running after 60s: python trace.py' }),
+        // 8. Normal open non-queued task with secret
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:30Z', content: 'Created At: 2026-12-11T16:25:30-03:00\nTool is running as a background task with task id: parent-1/task-live\nTask Description: python capture.py --api_key=secreto999\nTask logs are available at: live.log' }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+
+    const openRaw = extractOpenBackgroundTasks(fs.readFileSync(path.join(parentLogDir, 'transcript.jsonl'), 'utf8'), 'parent-1');
+    assert.deepEqual(
+      openRaw.map((t) => t.taskId).sort(),
+      ['task-cron', 'task-live', 'task-long', 'task-queue'],
+    );
+
+    const rt = getRuntimeActivity({ dbPath, brainDir, queueItems: [] });
+    assert.equal(rt.subagents.available, true);
+    assert.equal(rt.subagents.count, 1);
+    assert.equal(rt.subagents.items[0].role, 'Vulkan Auditor');
+    assert.equal(rt.subagents.items[0].model, 'Neon High');
+    assert.equal(rt.subagents.items[0].parentTitle, 'Estudo de Framepacing');
+    assert.equal(rt.subagents.items[0].running, true);
+
+    assert.equal(rt.backgroundTasks.available, true);
+    assert.equal(rt.backgroundTasks.count, 3); // task-queue excluded, task-cron/task-long/task-live kept!
+    const liveTask = rt.backgroundTasks.items.find((t) => t.taskId === 'task-live');
+    const cronTask = rt.backgroundTasks.items.find((t) => t.taskId === 'task-cron');
+    const longTask = rt.backgroundTasks.items.find((t) => t.taskId === 'task-long');
+    assert.ok(liveTask && cronTask && longTask);
+    assert.equal(cronTask.kind, 'schedule');
+    assert.equal(liveTask.sessionTitle, 'Estudo de Framepacing');
+    assert.ok(!liveTask.description.includes('secreto999'));
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

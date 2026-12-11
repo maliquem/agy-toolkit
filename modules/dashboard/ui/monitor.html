@@ -24,10 +24,10 @@
       --warn-soft: rgba(245, 158, 11, 0.15);
       --err: #ef4444;
       --err-soft: rgba(239, 68, 68, 0.15);
-      --purple: #a855f7;
-      --purple-soft: rgba(168, 85, 247, 0.14);
-      --cyan: #06b6d4;
-      --cyan-soft: rgba(6, 182, 212, 0.14);
+      --purple: #c084fc;
+      --purple-soft: rgba(192, 132, 252, 0.14);
+      --cyan: #22d3ee;
+      --cyan-soft: rgba(34, 211, 238, 0.14);
       --radius: 10px;
       --font: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
       --mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
@@ -47,14 +47,14 @@
       --accent-soft: rgba(37, 99, 235, 0.11);
       --ok: #166534;
       --ok-soft: rgba(22, 101, 52, 0.11);
-      --warn: #b45309;
-      --warn-soft: rgba(180, 83, 9, 0.12);
+      --warn: #92400e;
+      --warn-soft: rgba(146, 64, 14, 0.11);
       --err: #dc2626;
       --err-soft: rgba(220, 38, 38, 0.11);
       --purple: #7e22ce;
       --purple-soft: rgba(126, 34, 206, 0.11);
-      --cyan: #0e7490;
-      --cyan-soft: rgba(14, 116, 144, 0.11);
+      --cyan: #155e75;
+      --cyan-soft: rgba(21, 94, 117, 0.11);
     }
 
     * { box-sizing: border-box; }
@@ -712,6 +712,12 @@
     .proc-dot.waiting {
       background: var(--warn);
     }
+    .proc-dot.subagent {
+      background: var(--purple);
+    }
+    .proc-dot.bgtask {
+      background: var(--cyan);
+    }
     .proc-name {
       font-size: 11.5px;
       font-weight: 600;
@@ -735,6 +741,13 @@
       overflow-wrap: break-word;
       word-break: break-word;
     }
+    .proc-log {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--tx-3);
+      overflow-wrap: break-word;
+      word-break: break-word;
+    }
     .pill {
       flex: 0 0 auto;
       font-size: 10.5px;
@@ -747,6 +760,8 @@
     .pill-ok { background: var(--ok-soft); color: var(--ok); }
     .pill-warn { background: var(--warn-soft); color: var(--warn); }
     .pill-err { background: var(--err-soft); color: var(--err); }
+    .pill-purple { background: var(--purple-soft); color: var(--purple); }
+    .pill-cyan { background: var(--cyan-soft); color: var(--cyan); }
     .pill-muted { background: var(--bg-3); color: var(--tx-2); }
 
     .health-grid {
@@ -1056,6 +1071,8 @@
           events: [],
           toggles: baseToggles,
           queue: { usedPoints: 0, maxPoints: 4, paused: false, running: [], waiting: [] },
+          subagents: { available: true, count: 0, items: [] },
+          backgroundTasks: { available: true, count: 0, items: [] },
           power: { activePlan: 'Equilibrado', perfActive: false, perfState: null },
           inbox: { available: true, count: 0, items: [] },
           health: baseHealth,
@@ -1236,6 +1253,89 @@
               ],
               waiting: [],
             },
+        subagents: mode === 'long'
+          ? {
+              available: true,
+              count: 2,
+              items: [
+                {
+                  id: '8a1b5bb9-7185-44c3-a46f-c33ca9789b3a',
+                  shortId: '8a1b5bb9',
+                  role: 'Vulkan GS Texture Cache & Concurrency Auditor',
+                  typeName: 'research',
+                  model: 'Neon High',
+                  parentTitle: 'Estudo de Framepacing para o Prisma',
+                  running: true,
+                  updatedAt: new Date(now - 18000).toISOString(),
+                },
+                {
+                  id: '0652ece2-73dc-4877-8e35-d879c6c35e11',
+                  shortId: '0652ece2',
+                  role: 'UI Visual Inspector v2',
+                  typeName: 'self',
+                  model: 'Hydrogen Med',
+                  parentTitle: 'Geral',
+                  running: false,
+                  updatedAt: new Date(now - 64000).toISOString(),
+                },
+              ],
+            }
+          : {
+              available: true,
+              count: 1,
+              items: [
+                {
+                  id: '8a1b5bb9-7185-44c3-a46f-c33ca9789b3a',
+                  shortId: '8a1b5bb9',
+                  role: 'UI Visual Inspector',
+                  typeName: 'self',
+                  model: 'Hydrogen Med',
+                  parentTitle: 'Geral',
+                  running: true,
+                  updatedAt: new Date(now - 15000).toISOString(),
+                },
+              ],
+            },
+        backgroundTasks: mode === 'long'
+          ? {
+              available: true,
+              count: 2,
+              items: [
+                {
+                  taskId: 'task-1858',
+                  fullId: 'a5079b1c/task-1858',
+                  kind: 'cmd',
+                  sessionTitle: 'Estudo de Framepacing para o Prisma',
+                  description: 'python scripts/capture_etw_presentmon_trace.py --duration 120 --out K:\\src\\Prisma\\traces\\framepacing_session_04.csv',
+                  lastLine: 'Capturando amostras ETW... 64/120s',
+                  startedAt: new Date(now - 64000).toISOString(),
+                },
+                {
+                  taskId: 'task-1902',
+                  fullId: 'a5079b1c/task-1902',
+                  kind: 'schedule',
+                  sessionTitle: 'Geral',
+                  description: 'Timer de verificação de build remoto (a cada 5m)',
+                  lastLine: '',
+                  startedAt: new Date(now - 180000).toISOString(),
+                },
+              ],
+            }
+          : {
+              available: true,
+              count: 1,
+              items: [
+                {
+                  taskId: 'task-1858',
+                  fullId: 'a5079b1c/task-1858',
+                  kind: 'cmd',
+                  sessionTitle: 'Geral',
+                  description: 'node --test modules/dashboard/tests/dashboard.test.mjs',
+                  lastLine: 'Running 6 tests...',
+                  startedAt: new Date(now - 22000).toISOString(),
+                },
+              ],
+            },
         power: {
           activePlan: mode === 'long' ? 'Prisma Jogo' : 'Equilibrado',
           perfActive: mode === 'long',
@@ -1410,13 +1510,22 @@
         }
       }
 
-      // Live Environment (Queue + Power)
+      // Live Environment (Queue + Subagents + Background Tasks + Power)
       const qData = snap.queue || {};
+      const subsData = snap.subagents || { available: false, count: 0, items: [] };
+      const bgData = snap.backgroundTasks || { available: false, count: 0, items: [] };
       const pw = snap.power || {};
       const runningProcs = Array.isArray(qData.running) ? qData.running : [];
       const waitingProcs = Array.isArray(qData.waiting) ? qData.waiting : [];
-      const procTimeSig = [...runningProcs, ...waitingProcs].map((p) => fmtRelTime(p.inicio)).join('|');
-      const envSig = JSON.stringify({ qData, pw, procTimeSig });
+      const subItems = Array.isArray(subsData.items) ? subsData.items : [];
+      const bgItems = Array.isArray(bgData.items) ? bgData.items : [];
+      const liveTimeSig = [
+        ...runningProcs.map((p) => fmtRelTime(p.inicio)),
+        ...waitingProcs.map((p) => fmtRelTime(p.inicio)),
+        ...subItems.map((s) => fmtRelTime(s.updatedAt)),
+        ...bgItems.map((t) => fmtRelTime(t.startedAt)),
+      ].join('|');
+      const envSig = JSON.stringify({ qData, subsData, bgData, pw, liveTimeSig });
       if (state.domSig.env !== envSig) {
         state.domSig.env = envSig;
         const queuePillCls = qData.paused ? 'pill-warn' : (qData.usedPoints > 0 ? 'pill-ok' : 'pill-muted');
@@ -1451,6 +1560,68 @@
           ? `<div class="queue-procs">${runningProcs.map((p) => renderProcItem(p, false)).join('')}${waitingProcs.map((p) => renderProcItem(p, true)).join('')}</div>`
           : '';
 
+        const subTotalCount = Number.isFinite(subsData.count) ? subsData.count : subItems.length;
+        const subRunningCount = subItems.filter((s) => s.running).length;
+        const subPillCls = subTotalCount > 0 ? 'pill-purple' : 'pill-muted';
+        const subPillTxt = `${subTotalCount} ativo(s)`;
+        const subSub = !subsData.available
+          ? 'Histórico local indisponível'
+          : subTotalCount === 0
+            ? 'Nenhum subagente em execução'
+            : `${subRunningCount} rodando${subTotalCount > subRunningCount ? ` · ${subTotalCount - subRunningCount} aguardando` : ''}`;
+        const subsHtml = subItems.length
+          ? `<div class="queue-procs">${subItems.map((s) => {
+              const bits = [];
+              if (s.typeName) bits.push(s.typeName);
+              if (s.model) bits.push(s.model);
+              const rel = fmtRelTime(s.updatedAt);
+              if (rel) bits.push(rel);
+              return `
+                <div class="proc-item">
+                  <div class="proc-top">
+                    <div class="proc-name-wrap">
+                      <span class="proc-dot ${s.running ? 'subagent' : 'waiting'}" aria-hidden="true"></span>
+                      <span class="proc-name">${esc(s.role || 'Subagente')}</span>
+                    </div>
+                    <span class="proc-meta">${esc(bits.join(' · '))}</span>
+                  </div>
+                  ${s.parentTitle ? `<div class="proc-cmd">Sessão: ${esc(s.parentTitle)}</div>` : ''}
+                </div>`;
+            }).join('')}</div>`
+          : '';
+
+        const bgTotalCount = Number.isFinite(bgData.count) ? bgData.count : bgItems.length;
+        const bgPillCls = bgTotalCount > 0 ? 'pill-cyan' : 'pill-muted';
+        const bgPillTxt = `${bgTotalCount} ativa(s)`;
+        const bgSub = !bgData.available
+          ? 'Histórico local indisponível'
+          : bgTotalCount === 0
+            ? 'Nenhuma task fora da fila rodando'
+            : `${bgTotalCount} tarefa(s) fora da fila`;
+        const bgHtml = bgItems.length
+          ? `<div class="queue-procs">${bgItems.map((t) => {
+              const bits = [];
+              if (t.kind) bits.push(t.kind);
+              const rel = fmtRelTime(t.startedAt);
+              if (rel) bits.push(rel);
+              const titleText = t.sessionTitle ? `${t.taskId} · ${t.sessionTitle}` : t.taskId;
+              const desc = t.description || t.lastLine || '';
+              const showLog = t.lastLine && t.lastLine !== desc;
+              return `
+                <div class="proc-item">
+                  <div class="proc-top">
+                    <div class="proc-name-wrap">
+                      <span class="proc-dot bgtask" aria-hidden="true"></span>
+                      <span class="proc-name">${esc(titleText)}</span>
+                    </div>
+                    <span class="proc-meta">${esc(bits.join(' · '))}</span>
+                  </div>
+                  ${desc ? `<div class="proc-cmd" title="${esc(desc)}">${esc(desc)}</div>` : ''}
+                  ${showLog ? `<div class="proc-log" title="${esc(t.lastLine)}">↳ ${esc(t.lastLine)}</div>` : ''}
+                </div>`;
+            }).join('')}</div>`
+          : '';
+
         const pwPillCls = pw.perfActive ? 'pill-warn' : (String(pw.activePlan || '').toLowerCase().includes('prisma') ? 'pill-ok' : 'pill-muted');
         const pwPillTxt = pw.perfActive ? 'Medição ativa' : (pw.activePlan || '—');
         const pwSub = pw.perfActive
@@ -1467,6 +1638,26 @@
               <span class="pill ${queuePillCls}">${esc(queuePillTxt)}</span>
             </div>
             ${procsHtml}
+          </div>
+          <div class="status-block">
+            <div class="status-block-head">
+              <div class="status-left">
+                <div class="status-label">Subagentes ativos</div>
+                <div class="status-sub">${esc(subSub)}</div>
+              </div>
+              <span class="pill ${subPillCls}">${esc(subPillTxt)}</span>
+            </div>
+            ${subsHtml}
+          </div>
+          <div class="status-block">
+            <div class="status-block-head">
+              <div class="status-left">
+                <div class="status-label">Background tasks</div>
+                <div class="status-sub">${esc(bgSub)}</div>
+              </div>
+              <span class="pill ${bgPillCls}">${esc(bgPillTxt)}</span>
+            </div>
+            ${bgHtml}
           </div>
           <div class="status-row">
             <div class="status-left">
