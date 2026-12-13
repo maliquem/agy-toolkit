@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
   clearActivityLog,
@@ -12,13 +13,32 @@ import {
   readActivityEvents,
   redactSecrets,
 } from '../../shared/activity.mjs';
+import {
+  getConfigDir,
+  loadToolkitSettings,
+  normalizeLanguageSetting,
+  readJsonObjSafe,
+  readJsonObjStrictForWrite,
+  resolveLanguage,
+  saveToolkitSettings,
+  stripBom,
+  writeJsonAtomic,
+} from '../../shared/settings.mjs';
+import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
 import { resolveNativeBin } from '../../dev-toolbox/lib/search.mjs';
-import { resolveFfmpegBin } from '../../media-slim/lib/media.mjs';
+import { DEFAULT_CONFIG as MEDIA_DEFAULTS, resolveFfmpegBin } from '../../media-slim/lib/media.mjs';
+import { DEFAULT_USER_CONFIG as ROUTER_DEFAULTS } from '../../model-router/lib/catalog.mjs';
+import { DEFAULT_CONFIG as CACHE_DEFAULTS } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
 import { getDefaultAiMemoryDbPath } from '../../inbox-and-cache-guard/lib/inbox.mjs';
 import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
 import { getRuntimeActivity } from './runtime.mjs';
 
+export { getConfigDir };
+
 const execFileAsync = promisify(execFile);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PLUGIN_ROOT = path.resolve(__dirname, '..', '..', '..');
 
 const HEALTH_CACHE_MS = 30_000;
 const POWER_CACHE_MS = 15_000;
@@ -28,47 +48,6 @@ let cachedHealthAt = 0;
 let cachedPower = null;
 let cachedPowerAt = 0;
 
-export function getConfigDir() {
-  if (process.env.AGY_TOOLKIT_CONFIG_DIR) return process.env.AGY_TOOLKIT_CONFIG_DIR;
-  return path.join(os.homedir(), '.gemini', 'config');
-}
-
-function stripBom(text) {
-  return String(text || '').replace(/^\uFEFF/, '');
-}
-
-function readJsonObjSafe(filePath) {
-  try {
-    if (!fs.existsSync(filePath)) return {};
-    const parsed = JSON.parse(stripBom(fs.readFileSync(filePath, 'utf8')));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function readJsonObjStrictForWrite(filePath) {
-  if (!fs.existsSync(filePath)) return {};
-  const raw = stripBom(fs.readFileSync(filePath, 'utf8'));
-  const parsed = JSON.parse(raw);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`Configuração inválida em ${path.basename(filePath)} (esperado objeto JSON).`);
-  }
-  return parsed;
-}
-
-function writeJsonAtomic(filePath, obj) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
-  try {
-    fs.renameSync(tmp, filePath);
-  } catch {
-    fs.copyFileSync(tmp, filePath);
-    fs.rmSync(tmp, { force: true });
-  }
-}
-
 export const TOGGLE_SPECS = Object.freeze({
   'model-router': {
     file: 'model-router.json',
@@ -76,6 +55,7 @@ export const TOGGLE_SPECS = Object.freeze({
     defaultVal: true,
     label: 'Model Router',
     desc: 'Ajusta automaticamente o modelo/esforço de subagentes, swarm e sessões.',
+    descEn: 'Automatically selects optimal model & effort for subagents, swarm, and sessions.',
   },
   'media-slim': {
     file: 'media-slim.json',
@@ -83,6 +63,7 @@ export const TOGGLE_SPECS = Object.freeze({
     defaultVal: true,
     label: 'Media Slim',
     desc: 'Comprime uploads pesados e gera previews <=1280px preservando originais.',
+    descEn: 'Compresses heavy uploads and creates <=1280px previews while keeping originals intact.',
   },
   'cache-guard': {
     file: 'inbox-and-cache-guard.json',
@@ -90,6 +71,7 @@ export const TOGGLE_SPECS = Object.freeze({
     defaultVal: true,
     label: 'Cache Guard',
     desc: 'Avisa antes de perder o KV cache (>120K tokens / comandos >5 min).',
+    descEn: 'Warns before KV cache expiration (>120K tokens / blocking commands >5 min).',
   },
   inbox: {
     file: 'inbox-and-cache-guard.json',
@@ -97,6 +79,7 @@ export const TOGGLE_SPECS = Object.freeze({
     defaultVal: true,
     label: 'Inbox ai-memory',
     desc: 'Notifica automaticamente mensagens pendentes entre projetos.',
+    descEn: 'Automatically notifies pending cross-project agent messages.',
   },
 });
 
@@ -117,6 +100,7 @@ export function getToggleStates() {
       enabled: val,
       label: spec.label,
       desc: spec.desc,
+      descEn: spec.descEn,
       file: spec.file,
     };
   }
@@ -127,10 +111,10 @@ export function getToggleStates() {
 
 export function setToggleState(target, enabled) {
   if (typeof target !== 'string' || !Object.hasOwn(TOGGLE_SPECS, target)) {
-    throw new Error(`Controle desconhecido: ${String(target)}`);
+    throw new Error(`Controle desconhecido / Unknown control: ${String(target)}`);
   }
   if (typeof enabled !== 'boolean') {
-    throw new Error(`Valor inválido para ${target}: esperado boolean.`);
+    throw new Error(`Valor inválido para ${target}: esperado boolean (expected boolean).`);
   }
   const spec = TOGGLE_SPECS[target];
   const cfgPath = path.join(getConfigDir(), spec.file);
@@ -138,15 +122,136 @@ export function setToggleState(target, enabled) {
   current[spec.key] = enabled;
   writeJsonAtomic(cfgPath, current);
 
+  const lang = resolveLanguage();
   logActivity({
     module: 'toolkit',
     action: 'toggle',
     status: enabled ? 'ok' : 'warn',
-    title: `${spec.label} · ${enabled ? 'ativado' : 'pausado'}`,
-    detail: `Atualizado em ${spec.file} (${spec.key}=${enabled})`,
+    title:
+      lang === 'en'
+        ? `${spec.label} · ${enabled ? 'enabled' : 'paused'}`
+        : `${spec.label} · ${enabled ? 'ativado' : 'pausado'}`,
+    detail:
+      lang === 'en'
+        ? `Updated in ${spec.file} (${spec.key}=${enabled})`
+        : `Atualizado em ${spec.file} (${spec.key}=${enabled})`,
   });
 
   return getToggleStates();
+}
+
+export const QUICK_SETTING_SPECS = Object.freeze({
+  cacheWarnTokens: {
+    file: 'inbox-and-cache-guard.json',
+    key: 'cacheWarnTokens',
+    type: 'int',
+    min: 40_000,
+    max: 500_000,
+    defaultVal: CACHE_DEFAULTS.cacheWarnTokens,
+  },
+  maxImageEdge: {
+    file: 'media-slim.json',
+    key: 'maxImageEdge',
+    type: 'int',
+    min: 512,
+    max: 4096,
+    defaultVal: MEDIA_DEFAULTS.maxImageEdge,
+  },
+  maxTier: {
+    file: 'model-router.json',
+    key: 'maxTier',
+    type: 'int',
+    min: 0,
+    max: 6,
+    defaultVal: ROUTER_DEFAULTS.maxTier,
+  },
+  allowCarbonOnExplicitRequest: {
+    file: 'model-router.json',
+    key: 'allowCarbonOnExplicitRequest',
+    type: 'bool',
+    defaultVal: ROUTER_DEFAULTS.allowCarbonOnExplicitRequest,
+  },
+});
+
+export function getQuickSettings() {
+  const cfgDir = getConfigDir();
+  const cacheCfg = readJsonObjSafe(path.join(cfgDir, 'inbox-and-cache-guard.json'));
+  const mediaCfg = readJsonObjSafe(path.join(cfgDir, 'media-slim.json'));
+  const routerCfg = readJsonObjSafe(path.join(cfgDir, 'model-router.json'));
+  const tk = loadToolkitSettings();
+
+  const numOr = (val, def, min, max) => {
+    const n = Number(val);
+    return Number.isInteger(n) && n >= min && n <= max ? n : def;
+  };
+
+  return {
+    language: tk.language,
+    resolvedLanguage: resolveLanguage(),
+    cacheWarnTokens: numOr(cacheCfg.cacheWarnTokens, CACHE_DEFAULTS.cacheWarnTokens, 40_000, 500_000),
+    maxImageEdge: numOr(mediaCfg.maxImageEdge, MEDIA_DEFAULTS.maxImageEdge, 512, 4096),
+    maxTier: numOr(routerCfg.maxTier, ROUTER_DEFAULTS.maxTier, 0, 6),
+    allowCarbonOnExplicitRequest:
+      typeof routerCfg.allowCarbonOnExplicitRequest === 'boolean'
+        ? routerCfg.allowCarbonOnExplicitRequest
+        : ROUTER_DEFAULTS.allowCarbonOnExplicitRequest,
+  };
+}
+
+export function setQuickSetting(key, rawValue) {
+  if (key === 'language') {
+    const norm = normalizeLanguageSetting(rawValue);
+    if (!norm) throw new Error(`Invalid language: ${String(rawValue)}`);
+    saveToolkitSettings({ language: norm });
+    logActivity({
+      module: 'toolkit',
+      action: 'setting',
+      status: 'ok',
+      title: `Language · ${norm}`,
+      detail: `agy-toolkit.json (language=${norm})`,
+    });
+    return getQuickSettings();
+  }
+
+  if (typeof key !== 'string' || !Object.hasOwn(QUICK_SETTING_SPECS, key)) {
+    throw new Error(`Unknown setting: ${String(key)}`);
+  }
+  const spec = QUICK_SETTING_SPECS[key];
+  let cleanVal;
+  if (spec.type === 'int') {
+    const n = Number(rawValue);
+    if (!Number.isInteger(n) || n < spec.min || n > spec.max) {
+      throw new Error(`Invalid value for ${key}: expected integer ${spec.min}..${spec.max}.`);
+    }
+    cleanVal = n;
+  } else {
+    if (typeof rawValue !== 'boolean') {
+      throw new Error(`Invalid value for ${key}: expected boolean.`);
+    }
+    cleanVal = rawValue;
+  }
+
+  const cfgPath = path.join(getConfigDir(), spec.file);
+  const current = readJsonObjStrictForWrite(cfgPath);
+  const prevVal = current[spec.key];
+  current[spec.key] = cleanVal;
+  // Keep longCmdMinTokens aligned with cacheWarnTokens when it wasn't customized independently
+  if (key === 'cacheWarnTokens') {
+    if (current.longCmdMinTokens === undefined || current.longCmdMinTokens === prevVal || current.longCmdMinTokens === CACHE_DEFAULTS.longCmdMinTokens) {
+      current.longCmdMinTokens = cleanVal;
+    }
+  }
+  writeJsonAtomic(cfgPath, current);
+
+  logActivity({
+    module: 'toolkit',
+    action: 'setting',
+    status: 'ok',
+    title: `${key} · ${cleanVal}`,
+    detail: `${spec.file} (${spec.key}=${cleanVal})`,
+  });
+
+  return getQuickSettings();
 }
 
 export function getPreparoStatePath() {
@@ -176,7 +281,7 @@ export async function getPowerAndPerfStatus(force = false) {
     return { ...cachedPower, perfActive, perfState };
   }
 
-  let activePlan = 'Desconhecido';
+  let activePlan = '';
   let activeGuid = '';
   if (process.platform === 'win32') {
     try {
@@ -190,7 +295,7 @@ export async function getPowerAndPerfStatus(force = false) {
       if (guidMatch) activeGuid = guidMatch[1];
       if (nameMatch) activePlan = nameMatch[1].trim();
     } catch {
-      activePlan = 'Indisponível';
+      activePlan = '';
     }
   } else {
     activePlan = process.platform;
@@ -231,7 +336,7 @@ export function getAllPendingInbox(dbPath = getDefaultAiMemoryDbPath()) {
       count: rows.length,
       items: rows.map((r) => ({
         target: `${r.workspace}/${r.project}`,
-        subject: String(r.subject || '(sem assunto)').slice(0, 120),
+        subject: String(r.subject || '(no subject)').slice(0, 120),
         fromAgent: String(r.fromAgent || 'agent'),
         createdAt: Number(r.createdAt || 0),
       })),
@@ -247,27 +352,37 @@ export function getAllPendingInbox(dbPath = getDefaultAiMemoryDbPath()) {
   }
 }
 
-async function checkRipwireBinAsync() {
-  const known = 'K:\\src\\ripwire-0.6.10-windows-x64\\ripwire.exe';
-  if (fs.existsSync(known)) return known;
+async function checkPythonPillowAsync() {
   try {
-    await execFileAsync('ripwire', ['--version'], { timeout: 2000, windowsHide: true });
-    return 'ripwire';
-  } catch {
-    return '';
+    const { stdout } = await execFileAsync(
+      'python',
+      ['-I', '-c', 'import PIL; print(getattr(PIL, "__version__", "ok"))'],
+      { encoding: 'utf8', timeout: 2500, windowsHide: true },
+    );
+    const ver = String(stdout || '').trim();
+    return { ok: true, detailCode: 'pillow_ready', detail: ver ? `Pillow ${ver}` : 'Pillow ready' };
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      return { ok: false, detailCode: 'python_missing', detail: 'Python not found' };
+    }
+    return { ok: false, detailCode: 'pillow_missing', detail: 'Pillow not installed' };
   }
 }
 
 function checkAiMemoryHooks() {
   const hooksPath = path.join(getConfigDir(), 'hooks.json');
   try {
-    if (!fs.existsSync(hooksPath)) return { ok: false, detail: 'hooks.json ausente' };
+    if (!fs.existsSync(hooksPath)) return { ok: false, detailCode: 'hooks_missing', detail: 'hooks.json ausente' };
     const raw = JSON.parse(stripBom(fs.readFileSync(hooksPath, 'utf8')));
     const ss = raw?.['ai-memory']?.SessionStart;
     const isFlat = Array.isArray(ss) && ss.some((e) => e && e.type === 'command');
-    return { ok: isFlat, detail: isFlat ? 'Formato plano válido' : 'SessionStart inválido' };
+    return {
+      ok: isFlat,
+      detailCode: isFlat ? 'hooks_valid' : 'hooks_invalid',
+      detail: isFlat ? 'Formato plano válido' : 'SessionStart inválido',
+    };
   } catch {
-    return { ok: false, detail: 'JSON inválido' };
+    return { ok: false, detailCode: 'hooks_bad_json', detail: 'JSON inválido' };
   }
 }
 
@@ -275,12 +390,16 @@ function checkRtkConfig() {
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   const tomlPath = path.join(appData, 'rtk', 'config.toml');
   try {
-    if (!fs.existsSync(tomlPath)) return { ok: false, detail: 'config.toml ausente' };
+    if (!fs.existsSync(tomlPath)) return { ok: false, detailCode: 'rtk_missing', detail: 'config.toml ausente' };
     const text = fs.readFileSync(tomlPath, 'utf8');
     const excludesLs = /exclude_commands\s*=\s*\[[^\]]*["']ls["']/i.test(text);
-    return { ok: excludesLs, detail: excludesLs ? 'ls excluído' : 'ls não excluído' };
+    return {
+      ok: excludesLs,
+      detailCode: excludesLs ? 'rtk_ok' : 'rtk_ls_missing',
+      detail: excludesLs ? 'ls excluído' : 'ls não excluído',
+    };
   } catch {
-    return { ok: false, detail: 'Erro ao ler' };
+    return { ok: false, detailCode: 'rtk_read_err', detail: 'Erro ao ler' };
   }
 }
 
@@ -293,20 +412,129 @@ export async function getSystemHealth(force = false) {
   const rg = resolveNativeBin('rg', { bypassCache: force });
   const fd = resolveNativeBin('fd', { bypassCache: force });
   const ffmpeg = resolveFfmpegBin({ bypassCache: force });
-  const ripwire = await checkRipwireBinAsync();
+  const ripwire = resolveRipwireBin({ bypassCache: force });
+  const pillow = await checkPythonPillowAsync();
   const aiMem = checkAiMemoryHooks();
   const rtk = checkRtkConfig();
 
   cachedHealth = [
-    { id: 'rg', label: 'ripgrep (rg)', ok: Boolean(rg), detail: rg ? 'Pronto' : 'Não encontrado' },
-    { id: 'fd', label: 'fd-find (fd)', ok: Boolean(fd), detail: fd ? 'Pronto' : 'Não encontrado' },
-    { id: 'ripwire', label: 'ripwire', ok: Boolean(ripwire), detail: ripwire ? 'MCP enxuto (11 tools)' : 'Ausente' },
-    { id: 'ffmpeg', label: 'ffmpeg', ok: Boolean(ffmpeg), detail: ffmpeg ? 'Pronto' : 'Não encontrado' },
-    { id: 'ai-memory', label: 'ai-memory hooks', ok: aiMem.ok, detail: aiMem.detail },
-    { id: 'rtk', label: 'rtk config', ok: rtk.ok, detail: rtk.detail },
+    { id: 'rg', label: 'ripgrep (rg)', ok: Boolean(rg), detailCode: rg ? 'ready' : 'missing', detail: rg ? 'Pronto' : 'Não encontrado' },
+    { id: 'fd', label: 'fd-find (fd)', ok: Boolean(fd), detailCode: fd ? 'ready' : 'missing', detail: fd ? 'Pronto' : 'Não encontrado' },
+    { id: 'ripwire', label: 'ripwire', ok: Boolean(ripwire), detailCode: ripwire ? 'ripwire_ready' : 'missing', detail: ripwire ? 'MCP enxuto (11 tools)' : 'Ausente' },
+    { id: 'ffmpeg', label: 'ffmpeg', ok: Boolean(ffmpeg), detailCode: ffmpeg ? 'ready' : 'missing', detail: ffmpeg ? 'Pronto' : 'Não encontrado' },
+    { id: 'pillow', label: 'Python + Pillow', ok: pillow.ok, detailCode: pillow.detailCode, detail: pillow.detail },
+    { id: 'ai-memory', label: 'ai-memory hooks', ok: aiMem.ok, detailCode: aiMem.detailCode, detail: aiMem.detail },
+    { id: 'rtk', label: 'rtk config', ok: rtk.ok, detailCode: rtk.detailCode, detail: rtk.detail },
   ];
   cachedHealthAt = now;
   return cachedHealth;
+}
+
+export function resolveInstallScriptPath() {
+  const cand = path.resolve(PLUGIN_ROOT, 'scripts', 'install.ps1');
+  if (fs.existsSync(cand)) return cand;
+  return '';
+}
+
+export function getOnboardingInfo(health = [], settings = loadToolkitSettings(), resolvedLang = resolveLanguage()) {
+  const missing = health.filter((h) => !h.ok);
+  const scriptPath = resolveInstallScriptPath();
+  const langArg = resolvedLang === 'pt-BR' ? 'pt' : 'en';
+  const command = scriptPath
+    ? `pwsh -NoProfile -File "${scriptPath}" -InstallDepsOnly -Lang ${langArg}`
+    : `pwsh -NoProfile -File scripts/install.ps1 -InstallDepsOnly -Lang ${langArg}`;
+  return {
+    missingCount: missing.length,
+    missingIds: missing.map((m) => m.id),
+    missingLabels: missing.map((m) => m.label),
+    scriptAvailable: Boolean(scriptPath),
+    scriptPath,
+    command,
+    dismissed: Boolean(settings.dismissedOnboarding),
+  };
+}
+
+export function launchDepsInstaller(langPref) {
+  const scriptPath = resolveInstallScriptPath();
+  if (!scriptPath) {
+    throw new Error('scripts/install.ps1 not found inside agy-toolkit plugin directory.');
+  }
+  // Ensure resolved path stays strictly inside PLUGIN_ROOT
+  const normRoot = path.resolve(PLUGIN_ROOT).toLowerCase();
+  const normScript = path.resolve(scriptPath).toLowerCase();
+  if (!normScript.startsWith(normRoot + path.sep)) {
+    throw new Error('Invalid installer script path.');
+  }
+  const lang = resolveLanguage(langPref) === 'pt-BR' ? 'pt' : 'en';
+  if (process.platform !== 'win32') {
+    return { launched: false, scriptPath, command: `pwsh -NoProfile -File "${scriptPath}" -InstallDepsOnly -Lang ${lang}` };
+  }
+
+  // Launch visible interactive PowerShell window so user can monitor install & approve prompts
+  const psArgs = ['-NoProfile', '-NoExit', '-File', scriptPath, '-InstallDepsOnly', '-Lang', lang];
+  const shellExe = 'pwsh.exe';
+  try {
+    const child = spawn('cmd.exe', ['/c', 'start', '""', shellExe, ...psArgs], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.on('error', () => {
+      // Fallback to Windows PowerShell if pwsh is not on PATH
+      const fb = spawn('cmd.exe', ['/c', 'start', '""', 'powershell.exe', ...psArgs], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      fb.on('error', () => {});
+      fb.unref();
+    });
+    child.unref();
+  } catch {
+    return { launched: false, scriptPath, command: `pwsh -NoProfile -File "${scriptPath}" -InstallDepsOnly -Lang ${lang}` };
+  }
+
+  logActivity({
+    module: 'toolkit',
+    action: 'install_deps',
+    status: 'ok',
+    title: lang === 'en' ? 'Dependency installer launched' : 'Instalador de dependências aberto',
+    detail: `install.ps1 -InstallDepsOnly -Lang ${lang}`,
+  });
+
+  return { launched: true, scriptPath, lang };
+}
+
+export function buildDiagnosticsText(snap) {
+  let version = '1.2.0';
+  try {
+    const pkg = readJsonObjSafe(path.join(PLUGIN_ROOT, 'plugin.json'));
+    if (pkg.version) version = String(pkg.version);
+  } catch {
+    // ignore
+  }
+  const healthLines = (snap.health || []).map((h) => `  - ${h.label}: ${h.ok ? 'OK' : 'FAIL'} (${h.detail || h.detailCode || ''})`);
+  const toggleLines = Object.values(snap.toggles || {}).map((t) => `  - ${t.label}: ${t.enabled ? 'ON' : 'OFF'}`);
+  const recentIssues = (snap.events || [])
+    .filter((e) => e.status === 'error' || e.status === 'warn')
+    .slice(0, 5)
+    .map((e) => `  - [${e.ts || ''}] ${e.module}/${e.action}: ${redactSecrets(e.title || '')} — ${redactSecrets(e.detail || '')}`);
+
+  const lines = [
+    `AGY Toolkit Diagnostics`,
+    `Version: ${version} | Node: ${process.version} | OS: ${process.platform} ${os.release()} (${os.arch()})`,
+    `Language: ${snap.language} (setting: ${snap.languageSetting})`,
+    `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}, allowCarbon=${snap.settings?.allowCarbonOnExplicitRequest}`,
+    `Queue: ${snap.queue?.usedPoints ?? 0}/${snap.queue?.maxPoints ?? 4} pts (paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0})`,
+    `Power: ${snap.power?.activePlan || 'unknown'} (perfActive=${Boolean(snap.power?.perfActive)})`,
+    `Toggles:`,
+    ...toggleLines,
+    `Health:`,
+    ...healthLines,
+    `Recent warnings/errors (${recentIssues.length}):`,
+    ...(recentIssues.length ? recentIssues : ['  - none']),
+  ];
+  return redactSecrets(lines.join('\n'));
 }
 
 export function summarizeEvents(allEvents = []) {
@@ -387,7 +615,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
 
   const sanitizeProc = (p) => ({
     id: p?.id || '',
-    nome: String(p?.nome || p?.name || 'processo').slice(0, 80),
+    nome: String(p?.nome || p?.name || 'process').slice(0, 80),
     tipo: String(p?.tipo || '').slice(0, 24),
     peso: Number(p?.peso) || 1,
     pid: Number(p?.pid) || null,
@@ -399,16 +627,22 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
   const sanitizedRunning = Array.isArray(queue.running) ? queue.running.map(sanitizeProc) : [];
   const sanitizedWaiting = Array.isArray(queue.waiting) ? queue.waiting.map(sanitizeProc) : [];
   const runtime = getRuntimeActivity({ queueItems: [...sanitizedRunning, ...sanitizedWaiting] });
+  const toolkitSettings = loadToolkitSettings();
+  const resolvedLang = resolveLanguage();
 
   return {
     updatedAt: new Date().toISOString(),
     fromLegacy,
+    language: resolvedLang,
+    languageSetting: toolkitSettings.language,
     moduleFilter: normFilter,
     total,
     filteredTotal,
     summary: summarizeEvents(allEvents),
     events,
     toggles: togglesOverride || getToggleStates(),
+    settings: getQuickSettings(),
+    onboarding: getOnboardingInfo(health, toolkitSettings, resolvedLang),
     queue: {
       usedPoints: queue.usedPoints ?? 0,
       maxPoints: queue.capacity ?? 4,
@@ -427,7 +661,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
 function openDirInExplorer(dirPath) {
   const full = path.resolve(dirPath);
   if (full.includes('"') || full.includes('\0')) {
-    throw new Error('Caminho inválido para abrir no Explorer.');
+    throw new Error('Invalid path for Explorer.');
   }
   fs.mkdirSync(full, { recursive: true });
   if (process.platform === 'win32') {
@@ -444,7 +678,8 @@ function openDirInExplorer(dirPath) {
   return full;
 }
 
-export async function runDashboardAction(action, { moduleFilter = 'all' } = {}) {
+export async function runDashboardAction(action, opts = {}) {
+  const moduleFilter = opts.moduleFilter || 'all';
   if (action === 'clear_log') {
     const ok = clearActivityLog();
     return { ok, action, snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }) };
@@ -460,5 +695,41 @@ export async function runDashboardAction(action, { moduleFilter = 'all' } = {}) 
     const opened = openDirInExplorer(getToolkitDataDir());
     return { ok: true, action, path: opened };
   }
-  throw new Error(`Ação desconhecida: ${action}`);
+  if (action === 'set_language') {
+    const settings = setQuickSetting('language', opts.language ?? opts.value);
+    return {
+      ok: true,
+      action,
+      settings,
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+    };
+  }
+  if (action === 'set_setting') {
+    const settings = setQuickSetting(opts.key, opts.value);
+    return {
+      ok: true,
+      action,
+      settings,
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+    };
+  }
+  if (action === 'dismiss_onboarding') {
+    const dismissed = opts.dismissed === undefined ? true : Boolean(opts.dismissed);
+    saveToolkitSettings({ dismissedOnboarding: dismissed });
+    return {
+      ok: true,
+      action,
+      dismissed,
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+    };
+  }
+  if (action === 'install_deps') {
+    const launch = launchDepsInstaller(opts.language);
+    return { ok: true, action, ...launch };
+  }
+  if (action === 'diagnostics') {
+    const snap = await getDashboardSnapshot({ moduleFilter: 'all', limit: 120, forceHealth: true });
+    return { ok: true, action, text: buildDiagnosticsText(snap), snapshot: snap };
+  }
+  throw new Error(`Ação desconhecida / Unknown action: ${action}`);
 }

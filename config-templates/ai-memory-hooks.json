@@ -3,13 +3,13 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "C:\\Users\\jael1\\AppData\\Local\\Programs\\ai-memory\\ai-memory.exe --data-dir C:\\Users\\jael1\\AppData\\Local\\ai-memory hook --event session-start --agent antigravity-cli --server-url http://127.0.0.1:49374"
+        "command": "${LOCALAPPDATA}\\Programs\\ai-memory\\ai-memory.exe --data-dir ${LOCALAPPDATA}\\ai-memory hook --event session-start --agent antigravity-cli --server-url http://127.0.0.1:49374"
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "C:\\Users\\jael1\\AppData\\Local\\Programs\\ai-memory\\ai-memory.exe --data-dir C:\\Users\\jael1\\AppData\\Local\\ai-memory hook --event stop --agent antigravity-cli --server-url http://127.0.0.1:49374"
+        "command": "${LOCALAPPDATA}\\Programs\\ai-memory\\ai-memory.exe --data-dir ${LOCALAPPDATA}\\ai-memory hook --event stop --agent antigravity-cli --server-url http://127.0.0.1:49374"
       }
     ]
   }

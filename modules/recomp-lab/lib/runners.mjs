@@ -4,6 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 
+export function getScriptsDir() {
+  return process.env.RECOMP_LAB_SCRIPTS_DIR || path.join(os.homedir(), '.claude', 'scripts');
+}
+export function getFilaScript() { return path.join(getScriptsDir(), 'fila-build.ps1'); }
+export function getJogoScript() { return path.join(getScriptsDir(), 'jogo.py'); }
+export function getImagemScript() { return path.join(getScriptsDir(), 'imagem.py'); }
+export function getMedirScript() { return path.join(getScriptsDir(), 'medir.py'); }
+export function getPreparoScript() { return path.join(getScriptsDir(), 'preparo-medicao.ps1'); }
+
 const SCRIPTS_DIR = path.join(os.homedir(), '.claude', 'scripts');
 export const FILA_SCRIPT = path.join(SCRIPTS_DIR, 'fila-build.ps1');
 export const JOGO_SCRIPT = path.join(SCRIPTS_DIR, 'jogo.py');
@@ -273,7 +282,7 @@ function parseFiniteNum(val, fallback, field, min, max) {
 export function buildFilaCommandArgs({ name, ambiente = 'auto', peso, tipo, sozinho = false, resumo = true, command, args = [] }) {
   const cmd = String(command || '').trim();
   if (!cmd) throw new Error('O campo `command` (executável ou comando principal) é obrigatório.');
-  const pwshArgs = ['-NoProfile', '-File', FILA_SCRIPT, '-Nome', String(name || 'recomp-lab')];
+  const pwshArgs = ['-NoProfile', '-File', getFilaScript(), '-Nome', String(name || 'recomp-lab')];
   if (resumo) pwshArgs.push('-Resumo');
   if (ambiente) pwshArgs.push('-Ambiente', String(ambiente));
   if (tipo) pwshArgs.push('-Tipo', String(tipo));
@@ -287,8 +296,69 @@ export function buildFilaCommandArgs({ name, ambiente = 'auto', peso, tipo, sozi
   return pwshArgs;
 }
 
+function parseDirectBuildOutput(rawText) {
+  const lines = String(rawText || '').split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
+  const errors = [];
+  const warnings = [];
+  const seenErr = new Set();
+  const seenWarn = new Set();
+  for (const line of lines) {
+    const clipped = line.slice(0, 260);
+    if (/\b(?:error|fatal|failed|exception|assertionerror|panic)\b|^\s*not ok\b/i.test(line)) {
+      if (!seenErr.has(clipped) && errors.length < 20) {
+        seenErr.add(clipped);
+        errors.push(clipped);
+      }
+    } else if (/\bwarn(?:ing)?\b/i.test(line)) {
+      const wClip = line.slice(0, 220);
+      if (!seenWarn.has(wClip) && warnings.length < 10) {
+        seenWarn.add(wClip);
+        warnings.push(wClip);
+      }
+    }
+  }
+  return { totalLines: lines.length, errors, warnings, tail: lines.slice(-25).map((l) => l.slice(0, 260)) };
+}
+
+async function runBuildDirect(cmd, cmdArgs, cwd, timeoutMs) {
+  const run = await runSpawnAsync(cmd, cmdArgs, { cwd, timeout: timeoutMs });
+  const combined = [run.stdout, run.stderr].filter(Boolean).join('\n');
+  const logDir = path.join(os.tmpdir(), 'recomp-lab-logs');
+  fs.mkdirSync(logDir, { recursive: true });
+  const logPath = path.join(logDir, `build-${crypto.randomUUID().slice(0, 8)}.log`);
+  fs.writeFileSync(logPath, combined, 'utf8');
+  const parsed = parseDirectBuildOutput(combined);
+  const errors = [...parsed.errors];
+  if (!run.ok && errors.length === 0) {
+    if (run.errorMessage) errors.push(run.errorMessage);
+    else if (parsed.tail.length) errors.push(...parsed.tail.slice(-5));
+  }
+  return {
+    ok: run.ok,
+    exitCode: run.exitCode,
+    timedOut: run.timedOut,
+    elapsedSec: run.elapsedSec,
+    cwd,
+    viaFila: false,
+    totalLines: parsed.totalLines,
+    logPath,
+    errors,
+    warnings: parsed.warnings,
+    tail: parsed.tail.slice(-20),
+  };
+}
+
 export async function buildAndTest(args = {}) {
   const cwd = assertAbsDir(args.cwd, 'cwd');
+  const cmd = String(args.command || '').trim();
+  if (!cmd) throw new Error('O campo `command` (executável ou comando principal) é obrigatório.');
+  const cmdArgs = Array.isArray(args.args) ? args.args.map(String) : [];
+  const timeoutMs = parseFiniteNum(args.timeoutSec, 600, 'timeoutSec', 5, 3600) * 1000;
+
+  if (!fs.existsSync(getFilaScript())) {
+    return runBuildDirect(cmd, cmdArgs, cwd, timeoutMs);
+  }
+
   const pwshArgs = buildFilaCommandArgs({
     name: args.name || path.basename(cwd),
     ambiente: args.ambiente ?? 'auto',
@@ -296,11 +366,10 @@ export async function buildAndTest(args = {}) {
     tipo: args.tipo,
     sozinho: Boolean(args.sozinho),
     resumo: true,
-    command: args.command,
-    args: Array.isArray(args.args) ? args.args : [],
+    command: cmd,
+    args: cmdArgs,
   });
 
-  const timeoutMs = parseFiniteNum(args.timeoutSec, 600, 'timeoutSec', 5, 3600) * 1000;
   const run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs });
   const combined = [run.stdout, run.stderr].filter(Boolean).join('\n');
   const parsed = parseFilaResumo(combined);
@@ -317,6 +386,7 @@ export async function buildAndTest(args = {}) {
     timedOut: run.timedOut,
     elapsedSec: run.elapsedSec,
     cwd,
+    viaFila: true,
     totalLines: parsed.totalLines,
     logPath: parsed.logPath || null,
     errors,
@@ -362,7 +432,7 @@ export function buildGameSmokeArgs(args = {}, { checkExists = false } = {}) {
     throw new Error('Informe ao menos um passo em `steps` (ex: ["esperar 120", "foto out.png"]).');
   }
 
-  const pyArgs = ['-I', JOGO_SCRIPT, '--porta', String(porta), 'roteiro', exe, ...steps];
+  const pyArgs = ['-I', getJogoScript(), '--porta', String(porta), 'roteiro', exe, ...steps];
   if (args.som) pyArgs.push('--som');
   if (args.renderer) pyArgs.push('--renderer', String(args.renderer));
   if (args.savesDir) pyArgs.push('--saves', assertAbsDir(args.savesDir, 'savesDir'));
@@ -391,7 +461,7 @@ export async function gameSmoke(args = {}) {
 
   // Clean up orphaned game instance if timed out or errored
   if (!run.ok) {
-    await runSpawnAsync('python', ['-I', JOGO_SCRIPT, '--porta', String(porta), 'fechar'], { cwd, timeout: 10_000 });
+    await runSpawnAsync('python', ['-I', getJogoScript(), '--porta', String(porta), 'fechar'], { cwd, timeout: 10_000 });
   }
 
   const tail = [run.stdout, run.stderr].filter(Boolean).join('\n').trim().split(/\r?\n/).slice(-20);
@@ -405,7 +475,7 @@ export async function gameSmoke(args = {}) {
 
   if (captureExists) {
     const prevOut = path.join(os.tmpdir(), `recomp-smoke-${crypto.randomUUID().slice(0, 8)}.png`);
-    const red = await runSpawnAsync('python', ['-I', IMAGEM_SCRIPT, 'reduzir', capturePath, prevOut, '--max', String(previewMax)], {
+    const red = await runSpawnAsync('python', ['-I', getImagemScript(), 'reduzir', capturePath, prevOut, '--max', String(previewMax)], {
       cwd,
       timeout: 15_000,
     });
@@ -416,7 +486,7 @@ export async function gameSmoke(args = {}) {
       const diffOut = path.join(os.tmpdir(), `recomp-diff-${crypto.randomUUID().slice(0, 8)}.png`);
       const cmp = await runSpawnAsync(
         'python',
-        ['-I', IMAGEM_SCRIPT, 'comparar', capturePath, golden, '--tol', String(diffTol), '--limiar', String(diffLimPct), '--dif', diffOut],
+        ['-I', getImagemScript(), 'comparar', capturePath, golden, '--tol', String(diffTol), '--limiar', String(diffLimPct), '--dif', diffOut],
         { cwd, timeout: 15_000 },
       );
       goldenCompare = {
@@ -450,7 +520,7 @@ export async function gameSmoke(args = {}) {
 export function buildPerfInvocationArgs(args = {}, jsonPath) {
   const n = Math.trunc(parseFiniteNum(args.n, 10, 'n', 1, 200));
   const aquecer = Math.trunc(parseFiniteNum(args.aquecer, 1, 'aquecer', 0, 50));
-  const medirArgs = ['-I', MEDIR_SCRIPT, '-n', String(n), '--aquecer', String(aquecer), '--json', jsonPath];
+  const medirArgs = ['-I', getMedirScript(), '-n', String(n), '--aquecer', String(aquecer), '--json', jsonPath];
   if (args.regex) medirArgs.push('--regex', String(args.regex));
   if (args.pegar) medirArgs.push('--pegar', String(args.pegar));
   if (args.maiorMelhor) medirArgs.push('--maior-melhor');
@@ -467,7 +537,7 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
   const filaArgs = [
     '-NoProfile',
     '-File',
-    FILA_SCRIPT,
+    getFilaScript(),
     '-Nome',
     String(args.name || 'perf-run'),
     '-Sozinho',
@@ -485,7 +555,7 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
   const preparoArgs = [
     '-NoProfile',
     '-File',
-    PREPARO_SCRIPT,
+    getPreparoScript(),
     '-Acao',
     'executar',
     '-JanelaSegundos',
@@ -512,7 +582,7 @@ export async function perfRun(args = {}) {
 
   // Guarantee Windows power plan / GPU clock restoration if preflighted process timed out or crashed
   if (preflightUsed && (!run.ok || run.timedOut)) {
-    await runSpawnAsync('pwsh', ['-NoProfile', '-File', PREPARO_SCRIPT, '-Acao', 'restaurar'], { cwd, timeout: 15_000 });
+    await runSpawnAsync('pwsh', ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'restaurar'], { cwd, timeout: 15_000 });
   }
 
   let measured = null;

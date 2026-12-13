@@ -1,4 +1,5 @@
 import { TIERS, inferSubagentTierFromModelName, loadRouterConfig } from './catalog.mjs';
+import { resolveLanguage } from '../../shared/settings.mjs';
 
 export function normalizeText(raw) {
   return String(raw || '')
@@ -27,23 +28,41 @@ function countMatches(text, re) {
 }
 
 const OPT_OUT_PROMPT_RE = /\[(keep-model|no-route|manual-model)\]/i;
-const CARBON_OVERRIDE_RE = /\[(use-carbon|force-carbon)\]|usar?\s+carbon|prosa\s+maxima\s+carbon/i;
+const CARBON_OVERRIDE_RE =
+  /\[(use-carbon|force-carbon)\]|(?:usar?|use|force)\s+carbon|(?:prosa\s+maxima|maximum\s+(?:literary\s+)?prose)\s+carbon/i;
 
 // Signals that the user in the parent chat explicitly ordered a fixed-model A/B comparison.
 const BENCHMARK_USER_RE =
-  /\b(teste\s*a\/?b|comparar?\s+modelos?|rod[ae]r?\s+com\s+(?:o\s+)?(?:modelo\s+)?(?:neon|hydrogen|carbon|flash|pro)|tabela\s+(?:completa\s+)?das\s+\d+\s+sessoes|setar\s+o\s+modelo)\b/;
+  /\b(teste\s*a\/?b|a\/?b\s+test|comparar?\s+modelos?|compare\s+models?|model\s+(?:comparison|benchmark)|benchmark\s+models?|rod[ae]r?\s+com\s+(?:o\s+)?(?:modelo\s+)?(?:neon|hydrogen|carbon|flash|pro)|run\s+with\s+(?:the\s+)?(?:model\s+)?(?:neon|hydrogen|carbon|flash|pro)|tabela\s+(?:completa\s+)?das\s+\d+\s+sessoes|setar\s+o\s+modelo|set\s+the\s+model)\b/;
 
-export function shouldSkipRouting({ prompt, typeName, lastUserInput }) {
+function msg(lang, pt, en) {
+  return lang === 'en' ? en : pt;
+}
+
+export function shouldSkipRouting({ prompt, typeName, lastUserInput, lang = resolveLanguage() }) {
   const t = String(typeName || '').toLowerCase();
   if (t === 'image-generator') {
-    return { skip: true, reason: 'Subagente image-generator gerencia seu próprio backend' };
+    return {
+      skip: true,
+      reason: msg(lang, 'Subagente image-generator gerencia seu próprio backend', 'image-generator manages its own backend'),
+    };
   }
   if (OPT_OUT_PROMPT_RE.test(String(prompt || ''))) {
-    return { skip: true, reason: 'Marcador explícito [keep-model]/[no-route] no prompt' };
+    return {
+      skip: true,
+      reason: msg(lang, 'Marcador explícito [keep-model]/[no-route] no prompt', 'Explicit [keep-model]/[no-route] tag in prompt'),
+    };
   }
   const normUser = normalizeText(lastUserInput);
   if (normUser && BENCHMARK_USER_RE.test(normUser)) {
-    return { skip: true, reason: 'Conversa pai em modo benchmark/modelo explícito da usuária' };
+    return {
+      skip: true,
+      reason: msg(
+        lang,
+        'Conversa pai em modo benchmark/modelo explícito da usuária',
+        'Parent session in explicit model / A/B benchmark mode',
+      ),
+    };
   }
   return { skip: false, reason: '' };
 }
@@ -53,6 +72,7 @@ export function shouldSkipRouting({ prompt, typeName, lastUserInput }) {
  */
 export function classifyTask(input = {}) {
   const cfg = input.config || loadRouterConfig();
+  const lang = input.lang || resolveLanguage();
   const rawPrompt = String(input.prompt || '');
   const rawRole = String(input.role || '');
   const typeName = String(input.typeName || '').toLowerCase();
@@ -65,11 +85,14 @@ export function classifyTask(input = {}) {
     prompt: rawPrompt,
     typeName,
     lastUserInput: input.lastUserInput,
+    lang,
   });
   if (!cfg.enabled || skipCheck.skip) {
     return {
       skipped: true,
-      skipReason: !cfg.enabled ? 'model-router desativado na configuração' : skipCheck.reason,
+      skipReason: !cfg.enabled
+        ? msg(lang, 'model-router desativado na configuração', 'model-router disabled in config')
+        : skipCheck.reason,
       tierIndex: null,
       modelId: requestedModel || null,
       subagentModel: inferSubagentTierFromModelName(requestedModel) || null,
@@ -92,7 +115,13 @@ export function classifyTask(input = {}) {
       subagentModel: chosenTier.subagentModel,
       label: chosenTier.label,
       score: 2,
-      reasons: ['Subagente browser segue padrão flash/flash_lite sem escalar para pro'],
+      reasons: [
+        msg(
+          lang,
+          'Subagente browser segue padrão flash/flash_lite sem escalar para pro',
+          'Browser subagent follows flash/flash_lite default without escalating to pro',
+        ),
+      ],
     };
   }
 
@@ -109,11 +138,11 @@ export function classifyTask(input = {}) {
 
   // 1. Subagent Type & Workspace Context
   const deepAuditOrRootCause = hasAny(combined, [
-    /(?:\/analise\b|\b(?:auditoria|ponytail-audit|ponytail-review|pre-?merge\s+review|review\s+(?:do|the)\s+diff|analise\s+(?:de\s+codigo|do\s+diff|profunda|completa|ponytail)|security\s+audit|deadlock|race\s+condition|data\s+race|memory\s+corruption|use-?after-?free|root\s+cause|causa\s+raiz|heisenbug)\b)/,
+    /(?:\/analise\b|\b(?:auditoria|ponytail-audit|ponytail-review|pre-?merge\s+review|post-?commit\s+review|clean\s+code\s+reviewer|revisao\s+(?:pos-?commit|pre-?merge|do\s+diff)|code\s+review\s+(?:of\s+)?(?:the\s+)?diff|review\s+(?:do|the)\s+diff|deep\s+(?:code\s+)?(?:review|audit)|analise\s+(?:de\s+codigo|do\s+diff|profunda|completa|ponytail)|security\s+audit|deadlock|race\s+condition|data\s+race|memory\s+corruption|use-?after-?free|root\s+cause|causa\s+raiz|heisenbug)\b)/,
   ]);
   if (typeName === 'research') {
     score -= 1;
-    reasons.push('type=research (somente leitura)');
+    reasons.push(msg(lang, 'type=research (somente leitura)', 'type=research (read-only)'));
     if (!deepAuditOrRootCause) {
       hardCeilingTier = Math.min(hardCeilingTier, 2); // Keep routine read-only research on flash/flash_lite
     }
@@ -121,68 +150,74 @@ export function classifyTask(input = {}) {
   if (workspace === 'share' || workspace === 'branch') {
     score += 1;
     floorTier = Math.max(floorTier, 1);
-    reasons.push(`workspace=${workspace} (escrita isolada/implementação)`);
+    reasons.push(
+      msg(
+        lang,
+        `workspace=${workspace} (escrita isolada/implementação)`,
+        `workspace=${workspace} (isolated implementation)`,
+      ),
+    );
   }
 
   // 2. Trivial / Read-only / Mechanical Signals
   const readOnlyLookup = hasAny(combined, [
-    /\b(listar|list\s+files|status|resumir|resuma|summarize|summary|grep|ripgrep|buscar|search|encontrar|locate|find\s+where|contar|count|check\s+if|verificar\s+se|checar\s+(?:se|porta)|tail|log\s+output|log\s+de\s+build|build\s+log|ler\s+(?:as\s+)?linhas|extract\s+snippet|extrair\s+trecho|git\s+(?:status|log|branch)|changelog|versao|version)\b/,
+    /\b(listar|list\s+(?:all\s+)?files|show\s+(?:status|logs?|files?)|status|resumir|resuma|summarize|summary|grep|ripgrep|buscar|search|encontrar|locate|find\s+where|contar|count|check\s+if|verificar\s+se|checar\s+(?:se|porta)|tail|log\s+output|log\s+de\s+build|build\s+log|inspect\s+logs?|ler\s+(?:as\s+)?linhas|read\s+(?:the\s+)?lines|extract\s+snippet|extrair\s+trecho|git\s+(?:status|log|branch)|changelog|versao|version)\b/,
   ]);
   const sanitizedForWriteIntent = combined.replace(
     /\b(?:(?:log|erro|falha|saida|output|status|resumo)\s+(?:de\s+|do\s+)?build|build\s+(?:log|output|error|status|failure))\b/g,
     ' ',
   );
   const writeIntent = hasAny(sanitizedForWriteIntent, [
-    /\b(?:(?:implement|corrig|refator|otimiz|optimiz|arquitet|architect|revis|audit|migr|integr|reescrev|redesenh)\w*|criar|crie|create|build|construir|fix|debug|review|rewrite|escrever\s+(?:codigo|testes|script)|edit|editar|patch)\b/,
+    /\b(?:(?:implement|corrig|refator|otimiz|optimiz|arquitet|architect|revis|audit|migr|integr|reescrev|redesenh)\w*|criar|crie|create|build|construir|fix|debug|review|rewrite|escrever\s+(?:codigo|testes|script)|write\s+(?:code|tests?|script)|edit|editar|patch)\b/,
   ]);
 
   if (readOnlyLookup && !writeIntent) {
     score -= 3;
     ceilingTier = Math.min(ceilingTier, 1); // Never waste Neon/Carbon on pure inspection/log summaries
     hardCeilingTier = Math.min(hardCeilingTier, 1);
-    reasons.push('tarefa somente leitura / inspeção / resumo');
+    reasons.push(msg(lang, 'tarefa somente leitura / inspeção / resumo', 'read-only / lookup / summary task'));
   }
 
   const trivialFix = hasAny(combined, [
-    /\b(typo|erro\s+de\s+digitacao|renomear\s+(?:variavel|arquivo|simbolo)|rename\s+(?:variable|file)|formatar|indentacao|comentario|one-?line|uma\s+linha)\b/,
+    /\b(typo|spelling|erro\s+de\s+digitacao|renomear\s+(?:variavel|arquivo|simbolo)|rename\s+(?:variable|file|symbol)|formatar|formatting|indentacao|indentation|whitespace|comentario|comment\s+only|one-?line|uma\s+linha)\b/,
   ]);
   if (trivialFix && !hasAny(combined, [/\b(multi|todos\s+os\s+arquivos|across\s+the)\b/])) {
     score -= 2;
     ceilingTier = Math.min(ceilingTier, 1);
-    reasons.push('ajuste mecânico trivial');
+    reasons.push(msg(lang, 'ajuste mecânico trivial', 'trivial mechanical fix'));
   }
 
   // 3. UI / Image / Screenshot Visual Inspection (Hydrogen Medium/High — never pro)
   const uiVisualCheck = hasAny(combined, [
-    /\b(fotografar|screenshot|print\s+da\s+tela|agent-desktop|janela\s+escondida|hidden\s+window|alinhamento|overlapping|sobreposicao|texto\s+cortado|estado\s+vazio|hover\/foco|inspetor\s+(?:visual|telas|de\s+telas|cenas|\d+)|qa\s+visual|visual\s+(?:qa|verifier|check|audit|inspect)|auditor\s+visual|verificador\s+visual|verificacao\s+visual|conferencia\s+visual|telas\s+2d|raw\s+vs\s+composto)\b/,
+    /\b(fotografar|take\s+screenshots?|screenshots?|print\s+da\s+tela|agent-desktop|janela\s+escondida|hidden\s+window|alinhamento|check\s+alignment|overlapping|sobreposicao|texto\s+cortado|clipped\s+text|cut-?off\s+text|estado\s+vazio|empty\s+state|hover\/foco|hover\/focus|inspetor\s+(?:visual|telas|de\s+telas|cenas|\d+)|qa\s+visual|visual\s+(?:qa|verifier|check|audit|inspect(?:ion)?|verification|review)|auditor\s+visual|verificador\s+visual|verificacao\s+visual|conferencia\s+visual|telas\s+2d|2d\s+screens?|raw\s+vs\s+composto)\b/,
   ]);
   const codeRewriteIntent = hasAny(combined, [
-    /\b(?:(?:implement|refator|reescrev|redesenh)\w*|rewrite|corrig\w*\s+(?:codigo|shader|vulkan|deadlock)|patch\s+c\+\+)\b/,
+    /\b(?:(?:implement|refator|reescrev|redesenh)\w*|rewrite|corrig\w*\s+(?:codigo|shader|vulkan|deadlock)|fix\s+(?:code|shader|vulkan|deadlock)|patch\s+c\+\+)\b/,
   ]);
   if (uiVisualCheck && !codeRewriteIntent) {
     floorTier = Math.max(floorTier, 1);
     ceilingTier = Math.min(ceilingTier, 2);
     hardCeilingTier = Math.min(hardCeilingTier, 2);
-    reasons.push('verificação/inspeção visual (teto flash)');
+    reasons.push(msg(lang, 'verificação/inspeção visual (teto flash)', 'visual inspection / UI QA (flash cap)'));
   }
 
   // 4. Standard Feature / Testing / Refactoring Signals
-  if (hasAny(combined, [/\b(unit\s+test|teste\s+unitario|integration\s+test|teste\s+de\s+integracao|playwright|smoke\s+test|e2e)\b/])) {
+  if (hasAny(combined, [/\b(unit\s+tests?|teste\s+unitario|integration\s+tests?|teste\s+de\s+integracao|playwright|smoke\s+test|e2e)\b/])) {
     score += 1;
     floorTier = Math.max(floorTier, 1);
-    reasons.push('criação/execução de testes');
+    reasons.push(msg(lang, 'criação/execução de testes', 'test authoring / execution'));
   }
 
   if (hasAny(combined, [/\b(algoritmo|algorithm|parser|tokenizer|binary\s+search|index|cache|pipeline|state\s+machine|webhook|plugin|mcp\s+server|cli\s+tool|ocr|ete\s+textur|outpaint|colab)\b/])) {
     score += 2;
     floorTier = Math.max(floorTier, 2); // Hydrogen High+
-    reasons.push('lógica/pipeline não trivial');
+    reasons.push(msg(lang, 'lógica/pipeline não trivial', 'non-trivial logic / pipeline'));
   }
 
-  if (hasAny(combined, [/\b(multi-?arquivo|multi-?file|varios\s+arquivos|across\s+modules|refatoracao|refactor|api\s+design|cross-?module|entre\s+modulos)\b/])) {
+  if (hasAny(combined, [/\b(multi-?arquivo|multi-?file|varios\s+arquivos|multiple\s+files|across\s+modules|refatoracao|refactor|api\s+design|cross-?module|entre\s+modulos)\b/])) {
     score += 2;
     floorTier = Math.max(floorTier, 2);
-    reasons.push('escopo multi-arquivo/módulos');
+    reasons.push(msg(lang, 'escopo multi-arquivo/módulos', 'multi-file / cross-module scope'));
   }
 
   // 5. High-Criticality Domains -> Floor Neon Medium / Neon High
@@ -193,75 +228,83 @@ export function classifyTask(input = {}) {
   if (extremeSystems) {
     score += 5;
     floorTier = Math.max(floorTier, 4); // Neon High
-    reasons.push('domínio crítico (recomp/GPU/concorrência/persistência/segfault)');
+    reasons.push(
+      msg(
+        lang,
+        'domínio crítico (recomp/GPU/concorrência/persistência/segfault)',
+        'critical systems domain (recomp/GPU/concurrency/storage/UB)',
+      ),
+    );
   }
 
   const securityOrArch = hasAny(combined, [
-    /\b(security\s+audit|vulnerabilidade|oauth|jwt\b|csrf|xss|sql\s*injection|sqli|privilege\s+escalation|sandbox\s+escape|crypto|criptografia|hmac)\b/,
+    /\b(security\s+audit|vulnerabilidade|vulnerability|oauth|jwt\b|csrf|xss|sql\s*injection|sqli|privilege\s+escalation|sandbox\s+escape|crypto|criptografia|cryptography|hmac)\b/,
     /\b(arquitetura|architecture|redesign|redesenh\w*|migrar\s+sistema|system\s+migration|rewrite\s+from\s+scratch|protocol\s+design)\b/,
   ]);
   if (securityOrArch) {
     score += 3;
     floorTier = Math.max(floorTier, 3); // At least Neon Medium (higher with more signals)
-    reasons.push('arquitetura ou segurança/criptografia');
+    reasons.push(msg(lang, 'arquitetura ou segurança/criptografia', 'architecture or security/cryptography'));
   }
 
-  const isoReinsert = hasAny(combined, [/\b(inserir-iso|ponteiro\s+(?:de\s+)?texto|patch\s+(?:xdelta|ppf)|repack\s+iso)\b/]);
+  const isoReinsert = hasAny(combined, [
+    /\b(inserir-iso|ponteiro\s+(?:de\s+)?texto|text\s+pointers?|pointer\s+table|patch\s+(?:xdelta|ppf)|repack\s+iso|iso\s+reinsertion|reinsert\s+(?:text|translation))\b/,
+  ]);
   if (isoReinsert && !uiVisualCheck) {
     score += 3;
     floorTier = Math.max(floorTier, 3);
-    reasons.push('inserção binária/texto em ISO/recomp');
+    reasons.push(msg(lang, 'inserção binária/texto em ISO/recomp', 'binary/text reinsertion in ISO/recomp'));
   } else if (hasAny(combined, [/\b(vwf|clut)\b/]) && !uiVisualCheck) {
     score += 1;
     floorTier = Math.max(floorTier, 2);
-    reasons.push('formatação/quantização VWF/CLUT');
+    reasons.push(msg(lang, 'formatação/quantização VWF/CLUT', 'VWF/CLUT layout or quantization'));
   }
 
   // 6. Workflow Skills & Review Calibration
-  if (hasAny(combined, [/\b(auditoria|ponytail-audit|full\s+repo\s+audit|todo\s+o\s+repositorio|whole\s+(?:repo|codebase))\b/])) {
+  if (hasAny(combined, [/\b(auditoria|ponytail-audit|full\s+repo(?:sitory)?\s+audit|todo\s+o\s+repositorio|whole\s+(?:repo|codebase)|entire\s+codebase\s+audit)\b/])) {
     score += 6;
     floorTier = Math.max(floorTier, 5); // Neon XHigh
-    reasons.push('auditoria completa de repositório');
-  } else if (hasAny(combined, [/(?:\/analise\b|\b(?:ponytail-review|pre-?merge\s+review|review\s+(?:do|the)\s+diff|analise\s+(?:de\s+codigo|do\s+diff|profunda|completa|ponytail))\b)/])) {
+    reasons.push(msg(lang, 'auditoria completa de repositório', 'full repository audit'));
+  } else if (hasAny(combined, [/(?:\/analise\b|\b(?:ponytail-review|pre-?merge\s+review|post-?commit\s+review|clean\s+code\s+reviewer|revisao\s+(?:pos-?commit|pre-?merge|do\s+diff)|code\s+review\s+(?:of\s+)?(?:the\s+)?diff|review\s+(?:do|the)\s+diff|deep\s+(?:code\s+)?review|analise\s+(?:de\s+codigo|do\s+diff|profunda|completa|ponytail))\b)/])) {
     score += 4;
     floorTier = Math.max(floorTier, 4); // Neon High
-    reasons.push('revisão profunda (analise/ponytail-review)');
+    reasons.push(msg(lang, 'revisão profunda (analise/ponytail-review)', 'deep pre-merge review'));
   } else if (hasAny(combined, [/\b(watcher)\b/])) {
     score += 2;
     floorTier = Math.max(floorTier, 3); // Neon Medium (maps to pro for subagents)
-    reasons.push('verificação objetiva watcher');
+    reasons.push(msg(lang, 'verificação objetiva watcher', 'objective watcher verification'));
   }
 
-  if (hasAny(combined, [/\b(desempenho|cpu\/gpu|frametime|profiling|bottleneck|hitches)\b/])) {
+  if (hasAny(combined, [/\b(desempenho|performance\s+(?:study|profiling|optimization)|cpu\/gpu|frametime|frame\s*pacing|profiling|bottleneck|hitches)\b/])) {
     score += 3;
     floorTier = Math.max(floorTier, 4); // Neon High
-    reasons.push('estudo/otimização de desempenho');
+    reasons.push(msg(lang, 'estudo/otimização de desempenho', 'performance study / optimization'));
   }
 
   // Localization / Editorial Prose
   const proseWork = hasAny(combined, [
-    /\b(biblia\s+de\s+localizacao|glossario|revisao\s+de\s+traducao|alto\s+valor\s+de\s+prosa|narrativa|localizacao\s+literaria|consenso\s+de\s+traducao|traduzir\s+dialogos)\b/,
+    /\b(biblia\s+de\s+localizacao|localization\s+bible|glossario|glossary|revisao\s+de\s+traducao|translation\s+review|alto\s+valor\s+de\s+prosa|high\s+prose|narrativa|narrative\s+prose|localizacao\s+literaria|literary\s+localization|editorial\s+review|consenso\s+de\s+traducao|traduzir\s+dialogos|translate\s+dialog(?:ue)?s?)\b/,
   ]);
   if (proseWork) {
     score += 3;
     floorTier = Math.max(floorTier, 3); // Neon Medium+
-    reasons.push('prosa narrativa / localização / glossário');
+    reasons.push(msg(lang, 'prosa narrativa / localização / glossário', 'narrative prose / localization / glossary'));
   }
 
   // 7. Debugging Root-Cause & Retry Escalation
   if (hasAny(combined, [/\b(root\s+cause|causa\s+raiz|intermitente|intermittent|sem\s+pista|misterio|sutil|subtle\s+bug|edge\s+cases?)\b/])) {
     score += 2;
     floorTier = Math.max(floorTier, 3);
-    reasons.push('depuração de causa raiz / edge cases');
+    reasons.push(msg(lang, 'depuração de causa raiz / edge cases', 'root-cause / edge-case debugging'));
   }
 
   const retryEscalation = hasAny(combined, [
-    /\b(falhou\s+novamente|segunda\s+tentativa|retry|continua\s+(?:falhando|quebrado)|nao\s+funcionou|neon\s+falhou|escalar)\b/,
+    /\b(falhou\s+novamente|failed\s+again|segunda\s+tentativa|second\s+attempt|retry|continua\s+(?:falhando|quebrado)|still\s+(?:failing|broken)|nao\s+funcionou|didn'?t\s+work|did\s+not\s+work|neon\s+falhou|neon\s+failed|escalar|escalat(?:e|ion))\b/,
   ]);
   if (retryEscalation) {
     score += 2;
     floorTier = Math.max(floorTier, 4);
-    reasons.push('escalonamento após falha anterior');
+    reasons.push(msg(lang, 'escalonamento após falha anterior', 'escalation after previous failure'));
   }
 
   // 8. Constraint & Acceptance Criteria Density
@@ -270,10 +313,16 @@ export function classifyTask(input = {}) {
   if (reqBullets >= 5 || wordCount >= 180) {
     score += 2;
     floorTier = Math.max(floorTier, 2);
-    reasons.push(`alta densidade de requisitos (${reqBullets} itens, ${wordCount} palavras)`);
+    reasons.push(
+      msg(
+        lang,
+        `alta densidade de requisitos (${reqBullets} itens, ${wordCount} palavras)`,
+        `high requirement density (${reqBullets} items, ${wordCount} words)`,
+      ),
+    );
   } else if (reqBullets >= 2 || wordCount >= 65) {
     score += 1;
-    reasons.push(`escopo detalhado (${wordCount} palavras)`);
+    reasons.push(msg(lang, `escopo detalhado (${wordCount} palavras)`, `detailed scope (${wordCount} words)`));
   }
 
   // 9. Explicit Carbon Override/Escalation Gate
@@ -281,11 +330,14 @@ export function classifyTask(input = {}) {
   if (cfg.allowCarbonOnExplicitRequest && CARBON_OVERRIDE_RE.test(normPrompt)) {
     maxAllowed = 6;
     floorTier = 6;
-    reasons.push('pedido explícito de Carbon');
-  } else if (retryEscalation && hasAny(combined, [/\b(neon\s+(?:x?high\s+)?falhou|tentativa\s+3)\b/])) {
+    reasons.push(msg(lang, 'pedido explícito de Carbon', 'explicit Carbon request'));
+  } else if (
+    retryEscalation &&
+    hasAny(combined, [/\b(neon\s+(?:x?high\s+)?(?:falhou|failed)|tentativa\s+3|attempt\s+3|third\s+attempt)\b/])
+  ) {
     maxAllowed = 6;
     floorTier = Math.max(floorTier, 6);
-    reasons.push('escalonamento para Carbon após falha em Neon');
+    reasons.push(msg(lang, 'escalonamento para Carbon após falha em Neon', 'escalated to Carbon after Neon failure'));
   }
 
   // Map aggregate score -> tier index cleanly
@@ -326,6 +378,6 @@ export function classifyTask(input = {}) {
     floorTier,
     ceilingTier,
     effectiveRequestedSubagent,
-    reasons: reasons.length ? reasons : ['escopo padrão equilibrado'],
+    reasons: reasons.length ? reasons : [msg(lang, 'escopo padrão equilibrado', 'balanced default scope')],
   };
 }

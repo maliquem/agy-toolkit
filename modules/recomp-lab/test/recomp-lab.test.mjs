@@ -7,6 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
+  FILA_SCRIPT,
+  MEDIR_SCRIPT,
   buildAndTest,
   buildGameSmokeArgs,
   buildPerfInvocationArgs,
@@ -95,17 +97,62 @@ test('3. game_smoke refuses port 4370, handles foto --modo, and runSpawnAsync ki
   assert.equal(tRes.exitCode, 124);
 });
 
-test('4. build_and_test and perf_run execute live via isolated fila-build.ps1 + medir.py', async () => {
+test('4. build_and_test and perf_run execute live via isolated fila-build.ps1 + medir.py (with clean-PC fallback stubs)', async () => {
   const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-live-'));
   const prevDir = process.env.FILA_BUILD_DIR;
+  const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
   process.env.FILA_BUILD_DIR = tmpFila;
   try {
+    // Use real ~/.claude/scripts if installed; otherwise spin up isolated stubs so tests pass on clean PCs too
+    const hasRealScripts = fs.existsSync(FILA_SCRIPT) && fs.existsSync(MEDIR_SCRIPT);
+    if (!hasRealScripts) {
+      const stubDir = path.join(tmpFila, 'stub-scripts');
+      fs.mkdirSync(stubDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(stubDir, 'fila-build.ps1'),
+        [
+          '$resumo = $false; $i = 0',
+          'while ($i -lt $args.Count) {',
+          '  $a = [string]$args[$i]',
+          '  if ($a -in @("-Nome", "-Ambiente", "-Tipo", "-Peso")) { $i += 2; continue }',
+          '  if ($a -eq "-Resumo") { $resumo = $true; $i += 1; continue }',
+          '  if ($a -eq "-Sozinho") { $i += 1; continue }',
+          '  break',
+          '}',
+          '$exe = [string]$args[$i]',
+          '$cmdArgs = if ($i + 1 -lt $args.Count) { @($args[($i + 1)..($args.Count - 1)]) } else { @() }',
+          '$out = & $exe @cmdArgs 2>&1; $code = $LASTEXITCODE',
+          '$logPath = Join-Path $env:FILA_BUILD_DIR "stub.log"',
+          '($out | Out-String) | Set-Content -LiteralPath $logPath -Encoding utf8',
+          'if ($resumo) {',
+          '  Write-Output "fila-build: código $code, 1 linhas; log inteiro: $logPath"',
+          '  Write-Output "-- últimas linhas:"',
+          '  $out | ForEach-Object { Write-Output $_ }',
+          '} else { $out | ForEach-Object { Write-Output $_ } }',
+          'exit $code',
+        ].join('\n'),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(stubDir, 'medir.py'),
+        [
+          'import json, sys',
+          'args = sys.argv[1:]',
+          'jpath = args[args.index("--json") + 1]',
+          'with open(jpath, "w", encoding="utf-8") as f:',
+          '    json.dump({"A": {"mediana": 60}, "B": {"mediana": 60}, "comparacao": {"veredito": "dentro do ruído"}}, f)',
+        ].join('\n'),
+        'utf8',
+      );
+      process.env.RECOMP_LAB_SCRIPTS_DIR = stubDir;
+    }
+
     // Verify preflight wrapper is default when skipPreflight is omitted
     const wrapped = buildPerfInvocationArgs({ cmdA: 'echo 1', cmdB: 'echo 2' }, path.join(tmpFila, 'm.json'));
     assert.equal(wrapped.preflightUsed, true);
     assert.ok(wrapped.argv.some((a) => a.includes('preparo-medicao.ps1')));
 
-    // Live build_and_test through real fila-build.ps1
+    // Live build_and_test through fila-build.ps1
     const buildRes = await buildAndTest({
       cwd: PLUGIN_ROOT,
       name: 'lab-selftest',
@@ -118,7 +165,7 @@ test('4. build_and_test and perf_run execute live via isolated fila-build.ps1 + 
     assert.equal(buildRes.exitCode, 0);
     assert.ok(buildRes.logPath && fs.existsSync(buildRes.logPath));
 
-    // Live perf_run through real fila-build.ps1 -Sozinho + medir.py (skipPreflight=true for fast unit test)
+    // Live perf_run through fila-build.ps1 -Sozinho + medir.py (skipPreflight=true for fast unit test)
     const pyCmd = 'python -I -c "print(\'fps 60.0\')"';
     const perfRes = await perfRun({
       cwd: PLUGIN_ROOT,
@@ -139,6 +186,8 @@ test('4. build_and_test and perf_run execute live via isolated fila-build.ps1 + 
   } finally {
     if (prevDir === undefined) delete process.env.FILA_BUILD_DIR;
     else process.env.FILA_BUILD_DIR = prevDir;
+    if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
+    else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
     fs.rmSync(tmpFila, { recursive: true, force: true });
   }
 });
@@ -170,4 +219,44 @@ test('5. MCP stdio handshake, tools/list, and queue_status call succeed', () => 
   assert.equal(msgs[1].result.tools.length, 4);
   const q = JSON.parse(msgs[2].result.content[0].text);
   assert.equal(q.capacity, 4);
+});
+
+test('6. build_and_test falls back to direct execution with summarized log when fila-build.ps1 is absent', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila-'));
+  const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
+  process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
+  let okLog = '';
+  let failLog = '';
+  try {
+    const okRes = await buildAndTest({
+      cwd: PLUGIN_ROOT,
+      command: 'node',
+      args: ['-e', 'console.log("direct-ok"); console.warn("warning: mild notice");'],
+      timeoutSec: 30,
+    });
+    okLog = okRes.logPath || '';
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.viaFila, false);
+    assert.equal(okRes.exitCode, 0);
+    assert.equal(okRes.warnings.length, 1);
+    assert.ok(okLog && fs.existsSync(okLog));
+
+    const failRes = await buildAndTest({
+      cwd: PLUGIN_ROOT,
+      command: 'node',
+      args: ['-e', 'console.error("fatal error: boom"); process.exit(2);'],
+      timeoutSec: 30,
+    });
+    failLog = failRes.logPath || '';
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.viaFila, false);
+    assert.equal(failRes.exitCode, 2);
+    assert.ok(failRes.errors.some((e) => e.includes('fatal error: boom')));
+  } finally {
+    if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
+    else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    if (okLog) fs.rmSync(okLog, { force: true });
+    if (failLog) fs.rmSync(failLog, { force: true });
+  }
 });

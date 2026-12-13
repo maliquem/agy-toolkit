@@ -1,50 +1,110 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <style>
-    :root { color-scheme: light dark; }
+    :root {
+      color-scheme: light dark;
+      --bg-item: var(--color-background-secondary, #181b22);
+      --bd-item: var(--color-border-primary, #2a2f3a);
+      --tx-1: var(--color-text-primary, #eceef2);
+      --tx-2: var(--color-text-secondary, #9aa3b2);
+      --bg-btn: var(--color-background-tertiary, #222732);
+      --bd-btn: var(--color-border-primary, #2e3440);
+    }
+    html[data-theme='light'] {
+      color-scheme: light;
+      --bg-item: var(--color-background-secondary, #ffffff);
+      --bd-item: var(--color-border-primary, #dfe4ec);
+      --tx-1: var(--color-text-primary, #141820);
+      --tx-2: var(--color-text-secondary, #475266);
+      --bg-btn: var(--color-background-tertiary, #eef1f5);
+      --bd-btn: var(--color-border-primary, #cbd5e1);
+    }
     * { box-sizing: border-box; }
     body {
       margin: 0; padding: 8px;
       background: transparent;
-      color: var(--color-text-primary, #eceef2);
-      font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+      color: var(--tx-1);
+      font-family: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
       font-size: 12.5px; line-height: 1.4;
     }
     .list { display: flex; flex-direction: column; gap: 6px; }
     .item {
       display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
       padding: 8px 10px;
-      background: var(--color-background-secondary, #181b22);
-      border: 1px solid var(--color-border-primary, #2a2f3a);
+      background: var(--bg-item);
+      border: 1px solid var(--bd-item);
       border-radius: 8px;
     }
     .info { min-width: 0; flex: 1 1 200px; }
-    .title { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .title { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .path {
-      font-size: 11px; color: var(--color-text-secondary, #9aa3b2);
+      font-size: 11px; color: var(--tx-2);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .missing { color: #f87171; font-size: 11px; font-weight: 500; }
     .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .btn {
       appearance: none; cursor: pointer;
-      border: 1px solid var(--color-border-primary, #2e3440);
-      background: var(--color-background-tertiary, #222732);
-      color: var(--color-text-primary, #eceef2);
+      border: 1px solid var(--bd-btn);
+      background: var(--bg-btn);
+      color: var(--tx-1);
       border-radius: 6px; padding: 4px 9px; font-size: 11.5px; font-weight: 500;
+      font-family: inherit;
     }
-    .btn:hover:not(:disabled) { border-color: #4b5563; }
+    .btn:hover:not(:disabled) { border-color: #64748b; }
+    .btn:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-    .toast { font-size: 11px; color: #4ade80; margin-left: 4px; }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+    .toast { font-size: 11px; color: #22c55e; margin-left: 4px; font-weight: 500; }
   </style>
 </head>
 <body>
   <div id="root"></div>
   <script>
+    const I18N = {
+      'pt-BR': {
+        openBrowser: 'Abrir no Navegador',
+        openDefault: 'Abrir no App Padrão',
+        openExplorer: 'Abrir no Explorer',
+        copy: 'Copiar',
+        notFound: '(não encontrado)',
+        openedExplorer: 'Aberto no Explorer',
+        opened: 'Aberto',
+        openErr: 'Erro ao abrir',
+        copied: 'Copiado!',
+      },
+      en: {
+        openBrowser: 'Open in Browser',
+        openDefault: 'Open in Default App',
+        openExplorer: 'Open in Explorer',
+        copy: 'Copy',
+        notFound: '(not found)',
+        openedExplorer: 'Opened in Explorer',
+        opened: 'Opened',
+        openErr: 'Failed to open',
+        copied: 'Copied!',
+      },
+    };
+
+    const urlParams = new URLSearchParams(window.location.search);
+    function normalizeLang(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (s === 'pt' || s.startsWith('pt-') || s.startsWith('pt_')) return 'pt-BR';
+      if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+      return '';
+    }
+
+    let currentLang = normalizeLang(urlParams.get('lang')) || (String(navigator.language || '').toLowerCase().startsWith('pt') ? 'pt-BR' : 'en');
+    document.documentElement.lang = currentLang;
+
+    function t(key) {
+      return (I18N[currentLang] || I18N.en)[key] || key;
+    }
+
     const root = document.getElementById('root');
     let nextId = 1;
     const pending = new Map();
@@ -64,6 +124,10 @@
     }
 
     function applyHostStyles(ctx) {
+      if (ctx?.theme === 'light' || ctx?.theme === 'dark') {
+        document.documentElement.dataset.theme = ctx.theme;
+        document.documentElement.style.colorScheme = ctx.theme;
+      }
       if (ctx?.styles?.variables) {
         for (const [k, v] of Object.entries(ctx.styles.variables)) {
           document.documentElement.style.setProperty(k, v);
@@ -72,8 +136,8 @@
     }
 
     function labelPadrao(it) {
-      if (it.ext === '.html' || it.ext === '.htm') return 'Abrir no Navegador';
-      return 'Abrir no App Padrão';
+      if (it.ext === '.html' || it.ext === '.htm') return t('openBrowser');
+      return t('openDefault');
     }
 
     function flash(key, msg) {
@@ -89,6 +153,11 @@
 
     function render(data) {
       current = data || { itens: [] };
+      const dataLang = normalizeLang(current.lang);
+      if (dataLang && !normalizeLang(urlParams.get('lang'))) {
+        currentLang = dataLang;
+        document.documentElement.lang = currentLang;
+      }
       const itens = current.itens || [];
       root.innerHTML = `<div class="list">${itens.map((it, idx) => {
         const msg = statusMap.get(idx) || '';
@@ -96,13 +165,13 @@
         return `
           <div class="item">
             <div class="info">
-              <div class="title"><span>${icon}</span><span>${esc(it.rotulo)}</span>${!it.existe ? '<span class="missing">(não encontrado)</span>' : ''}${msg ? `<span class="toast">${esc(msg)}</span>` : ''}</div>
+              <div class="title"><span>${icon}</span><span>${esc(it.rotulo)}</span>${!it.existe ? `<span class="missing">${esc(t('notFound'))}</span>` : ''}${msg ? `<span class="toast">${esc(msg)}</span>` : ''}</div>
               <div class="path" title="${esc(it.caminho)}">${esc(it.caminho)}</div>
             </div>
             <div class="actions">
               ${!it.ehPasta ? `<button class="btn btn-primary" data-open="${idx}" data-modo="padrao" ${!it.existe ? 'disabled' : ''}>${esc(labelPadrao(it))}</button>` : ''}
-              <button class="btn ${it.ehPasta ? 'btn-primary' : ''}" data-open="${idx}" data-modo="explorer" ${!it.existe ? 'disabled' : ''}>Abrir no Explorer</button>
-              <button class="btn" data-copy="${idx}">Copiar</button>
+              <button class="btn ${it.ehPasta ? 'btn-primary' : ''}" data-open="${idx}" data-modo="explorer" ${!it.existe ? 'disabled' : ''}>${esc(t('openExplorer'))}</button>
+              <button class="btn" data-copy="${idx}">${esc(t('copy'))}</button>
             </div>
           </div>
         `;
@@ -114,11 +183,15 @@
           const modo = b.dataset.modo;
           const it = (current.itens || [])[idx];
           if (!it) return;
+          if (urlParams.get('demo')) {
+            flash(idx, modo === 'explorer' ? t('openedExplorer') : t('opened'));
+            return;
+          }
           try {
             await sendRpc('tools/call', { name: 'abrir_externo', arguments: { caminho: it.caminho, modo } });
-            flash(idx, modo === 'explorer' ? 'Aberto no Explorer' : 'Aberto');
+            flash(idx, modo === 'explorer' ? t('openedExplorer') : t('opened'));
           } catch (e) {
-            flash(idx, 'Erro ao abrir');
+            flash(idx, t('openErr'));
           }
         };
       });
@@ -129,7 +202,7 @@
           const it = (current.itens || [])[idx];
           if (!it) return;
           try { await navigator.clipboard.writeText(it.caminho); } catch {}
-          flash(idx, 'Copiado!');
+          flash(idx, t('copied'));
         };
       });
     }
@@ -152,9 +225,24 @@
     });
 
     (async () => {
+      if (urlParams.get('theme') === 'light') {
+        document.documentElement.dataset.theme = 'light';
+        document.documentElement.style.colorScheme = 'light';
+      }
+      if (urlParams.get('demo') || window.parent === window) {
+        render({
+          lang: currentLang,
+          itens: [
+            { caminho: 'C:\\Projects\\reports\\translation_review.html', rotulo: 'translation_review.html', existe: true, ehPasta: false, ext: '.html' },
+            { caminho: 'C:\\Projects\\assets\\textures_hd', rotulo: 'textures_hd', existe: true, ehPasta: true, ext: '' },
+            { caminho: 'C:\\Projects\\missing_file_with_long_name_01.png', rotulo: 'missing_file_with_long_name_01.png', existe: false, ehPasta: false, ext: '.png' },
+          ],
+        });
+        return;
+      }
       try {
         const init = await sendRpc('ui/initialize', {
-          appInfo: { name: 'abrir-windows', version: '1.0.0' },
+          appInfo: { name: 'abrir-windows', version: '1.2.0' },
           appCapabilities: {},
           protocolVersion: '2026-01-26',
         });

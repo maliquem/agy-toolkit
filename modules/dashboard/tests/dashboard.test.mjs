@@ -14,13 +14,19 @@ import {
   redactSecrets,
 } from '../../shared/activity.mjs';
 import {
+  buildDiagnosticsText,
   getDashboardSnapshot,
   getPowerAndPerfStatus,
+  getQuickSettings,
+  getSystemHealth,
   getToggleStates,
   runDashboardAction,
+  setQuickSetting,
   setToggleState,
   summarizeEvents,
 } from '../lib/monitor.mjs';
+import { loadToolkitSettings, resolveLanguage, saveToolkitSettings } from '../../shared/settings.mjs';
+import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
 import { extractOpenBackgroundTasks, getRuntimeActivity } from '../lib/runtime.mjs';
 import { readLatestContextMetrics } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
 
@@ -475,6 +481,121 @@ test('7. runtime.mjs detects active subagents and non-queued background tasks fr
     assert.equal(cronTask.kind, 'schedule');
     assert.equal(liveTask.sessionTitle, 'Estudo de Framepacing');
     assert.ok(!liveTask.description.includes('secreto999'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss, and redacted diagnostics work end-to-end', async () => {
+  const tmp = makeTempDir('agy-set-');
+  const prevCfg = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  process.env.AGY_TOOLKIT_CONFIG_DIR = tmp;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+
+  try {
+    // Language setting & persistence
+    saveToolkitSettings({ language: 'en' });
+    assert.equal(loadToolkitSettings().language, 'en');
+    assert.equal(resolveLanguage(), 'en');
+
+    const langRes = await runDashboardAction('set_language', { language: 'pt-BR' });
+    assert.equal(langRes.ok, true);
+    assert.equal(langRes.snapshot.language, 'pt-BR');
+    assert.equal(langRes.snapshot.languageSetting, 'pt-BR');
+
+    // Quick settings validate bounds and preserve unrelated keys
+    fs.writeFileSync(path.join(tmp, 'media-slim.json'), JSON.stringify({ enabled: true, keepMe: 42 }), 'utf8');
+    setQuickSetting('maxImageEdge', 1024);
+    const savedMedia = JSON.parse(fs.readFileSync(path.join(tmp, 'media-slim.json'), 'utf8'));
+    assert.equal(savedMedia.maxImageEdge, 1024);
+    assert.equal(savedMedia.keepMe, 42);
+
+    setQuickSetting('cacheWarnTokens', 160000);
+    const savedCache = JSON.parse(fs.readFileSync(path.join(tmp, 'inbox-and-cache-guard.json'), 'utf8'));
+    assert.equal(savedCache.cacheWarnTokens, 160000);
+    assert.equal(savedCache.longCmdMinTokens, 160000);
+
+    setQuickSetting('maxTier', 4);
+    assert.equal(getQuickSettings().maxTier, 4);
+
+    assert.throws(() => setQuickSetting('maxTier', 99), /Invalid value/);
+    assert.throws(() => setQuickSetting('unknownKey', 1), /Unknown setting/);
+
+    // Onboarding dismiss persists
+    const dis = await runDashboardAction('dismiss_onboarding', { dismissed: true });
+    assert.equal(dis.snapshot.onboarding.dismissed, true);
+
+    // Health checks include Python + Pillow (7 checks total)
+    const health = await getSystemHealth(true);
+    assert.equal(health.length, 7);
+    assert.ok(health.some((h) => h.id === 'pillow'), 'health must check Python + Pillow');
+    assert.ok(health.every((h) => typeof h.detailCode === 'string' && h.detailCode.length > 0));
+
+    // Diagnostics report redacts secrets
+    logActivity({
+      module: 'tools',
+      action: 'test',
+      status: 'error',
+      title: 'Failed with api_key=SUPER_SECRET_XYZ',
+      detail: 'Bearer tok_secret_987654321',
+    });
+    const diagRes = await runDashboardAction('diagnostics');
+    assert.equal(diagRes.ok, true);
+    assert.match(diagRes.text, /AGY Toolkit Diagnostics/);
+    assert.match(diagRes.text, /Python \+ Pillow/);
+    assert.ok(!diagRes.text.includes('SUPER_SECRET_XYZ'));
+    assert.ok(!diagRes.text.includes('tok_secret_987654321'));
+    assert.ok(buildDiagnosticsText(diagRes.snapshot).includes('Quick Settings:'));
+  } finally {
+    if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('9. portable ripwire-launcher and bilingual abrir-windows MCP aliases work cleanly', () => {
+  const ripwireBin = resolveRipwireBin({ bypassCache: true });
+  if (ripwireBin) {
+    const launcher = path.resolve(__dirname, '..', '..', 'shared', 'ripwire-launcher.mjs');
+    const ver = spawnSync(process.execPath, [launcher, '--version'], { encoding: 'utf8', timeout: 8000 });
+    assert.equal(ver.status, 0, ver.stderr);
+    assert.match(ver.stdout, /ripwire/i);
+  }
+
+  const tmp = makeTempDir('agy-win-');
+  try {
+    const sampleFile = path.join(tmp, 'report.html');
+    fs.writeFileSync(sampleFile, '<h1>Hi</h1>', 'utf8');
+    fs.writeFileSync(path.join(tmp, 'agy-toolkit.json'), JSON.stringify({ language: 'en' }), 'utf8');
+
+    const winServer = path.resolve(__dirname, '..', '..', 'abrir-windows', 'bin', 'server.mjs');
+    const input =
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }) +
+      '\n' +
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'mostrar_atalhos', arguments: { items: [{ path: sampleFile, label: 'Report EN' }] } },
+      }) +
+      '\n';
+    const proc = spawnSync(process.execPath, [winServer], {
+      input,
+      encoding: 'utf8',
+      timeout: 10000,
+      env: { ...process.env, AGY_TOOLKIT_CONFIG_DIR: tmp, AGY_TOOLKIT_DISABLE_ACTIVITY: '1' },
+    });
+    assert.equal(proc.status, 0, proc.stderr);
+    const msgs = proc.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    const res = msgs[1].result;
+    assert.equal(res.structuredContent.lang, 'en');
+    assert.equal(res.structuredContent.itens.length, 1);
+    assert.equal(res.structuredContent.itens[0].rotulo, 'Report EN');
+    assert.equal(res.structuredContent.itens[0].existe, true);
+    assert.match(res.content[0].text, /Shortcuts ready/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

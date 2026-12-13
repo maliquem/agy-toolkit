@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="pt-BR" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>AGY Toolkit — Monitor ao Vivo</title>
+  <title>AGY Toolkit — Live Monitor</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -34,6 +34,7 @@
     }
 
     html[data-theme='light'] {
+      color-scheme: light;
       --bg-1: var(--color-background-primary, #f7f8fa);
       --bg-2: var(--color-background-secondary, #ffffff);
       --bg-3: var(--color-background-tertiary, #eef1f5);
@@ -113,14 +114,8 @@
       color: var(--ok);
       white-space: nowrap;
     }
-    .live-pill.paused {
-      background: var(--warn-soft);
-      color: var(--warn);
-    }
-    .live-pill.error {
-      background: var(--err-soft);
-      color: var(--err);
-    }
+    .live-pill.paused { background: var(--warn-soft); color: var(--warn); }
+    .live-pill.error { background: var(--err-soft); color: var(--err); }
     .dot {
       width: 6px;
       height: 6px;
@@ -141,6 +136,35 @@
       gap: 6px;
       flex-wrap: wrap;
     }
+    .lang-switch {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-2);
+      gap: 2px;
+    }
+    .lang-btn {
+      appearance: none;
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      color: var(--tx-2);
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 3px 6px;
+      border-radius: 5px;
+      line-height: 1.2;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .lang-btn:hover { color: var(--tx-1); }
+    .lang-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent-tx);
+    }
+
     .btn {
       appearance: none;
       cursor: pointer;
@@ -157,28 +181,39 @@
       font-weight: 500;
       line-height: 1.2;
       transition: border-color 120ms ease, background 120ms ease;
+      white-space: nowrap;
     }
     .btn:hover:not(:disabled) {
       border-color: var(--bd-2);
       background: var(--bg-3);
     }
     .btn:focus-visible,
+    .lang-btn:focus-visible,
     .chip:focus-visible,
     .tab:focus-visible,
     .switch:focus-visible,
+    .setting-select:focus-visible,
     .search-input:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
-    .btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--accent) 88%, #000);
+      border-color: color-mix(in srgb, var(--accent) 88%, #000);
     }
     .btn-danger {
       color: var(--err);
       border-color: color-mix(in srgb, var(--err) 40%, var(--bd-1));
       background: var(--err-soft);
     }
+    .btn-sm { padding: 3px 7px; font-size: 11px; }
 
     /* Toast / Error Banner */
     .banner {
@@ -197,6 +232,42 @@
     .banner.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--bd-1)); color: var(--warn); background: var(--warn-soft); }
     .banner.err { border-color: color-mix(in srgb, var(--err) 45%, var(--bd-1)); color: var(--err); background: var(--err-soft); }
 
+    /* First-Run / Missing Dependencies Setup Banner */
+    .setup-card {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: var(--radius);
+      border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--bd-1));
+      background: var(--warn-soft);
+    }
+    .setup-card.show { display: flex; }
+    .setup-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .setup-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--tx-1);
+    }
+    .setup-sub {
+      margin-top: 2px;
+      font-size: 11.5px;
+      color: var(--tx-2);
+      overflow-wrap: anywhere;
+    }
+    .setup-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
     /* KPI Grid */
     .kpi-grid {
       display: grid;
@@ -204,9 +275,7 @@
       gap: 8px;
     }
     @media (min-width: 620px) {
-      .kpi-grid {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-      }
+      .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
     .kpi {
       background: var(--bg-2);
@@ -287,14 +356,8 @@
       color: var(--accent-tx);
       font-variant-numeric: tabular-nums;
     }
-    .tab-badge.warn {
-      background: var(--warn-soft);
-      color: var(--warn);
-    }
-    .tab-badge.err {
-      background: var(--err-soft);
-      color: var(--err);
-    }
+    .tab-badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .tab-badge.err { background: var(--err-soft); color: var(--err); }
 
     /* Main Workspace Layout */
     .workspace {
@@ -309,26 +372,19 @@
       gap: 10px;
       min-width: 0;
     }
-    .pane.active {
-      display: flex;
-    }
-    .side-column {
-      display: contents;
-    }
+    .pane.active { display: flex; }
+    .side-column { display: contents; }
 
-    /* Wide Global Layout (>=860px): 2 columns, hide mobile tabs */
     @media (min-width: 860px) {
       .tabs { display: none; }
       .workspace {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) 330px;
+        grid-template-columns: minmax(0, 1fr) 340px;
         align-items: stretch;
         gap: 14px;
       }
       .pane { display: flex !important; }
-      .pane[data-pane='feed'] > .card {
-        height: 100%;
-      }
+      .pane[data-pane='feed'] > .card { height: 100%; }
       .side-column {
         display: flex;
         flex-direction: column;
@@ -353,6 +409,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      flex-wrap: wrap;
     }
     .card-title {
       font-size: 12px;
@@ -368,16 +425,8 @@
     }
 
     /* Filter Bar */
-    .filter-bar {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .chips {
-      display: flex;
-      gap: 5px;
-      flex-wrap: wrap;
-    }
+    .filter-bar { display: flex; flex-direction: column; gap: 8px; }
+    .chips { display: flex; gap: 5px; flex-wrap: wrap; }
     .chip {
       appearance: none;
       cursor: pointer;
@@ -394,20 +443,14 @@
       gap: 4px;
       transition: all 120ms ease;
     }
-    .chip:hover {
-      color: var(--tx-1);
-      border-color: var(--bd-2);
-    }
+    .chip:hover { color: var(--tx-1); border-color: var(--bd-2); }
     .chip.active {
       background: var(--accent-soft);
       border-color: color-mix(in srgb, var(--accent) 55%, var(--bd-1));
       color: var(--accent-tx);
       font-weight: 600;
     }
-    .chip-count {
-      opacity: 0.78;
-      font-variant-numeric: tabular-nums;
-    }
+    .chip-count { opacity: 0.78; font-variant-numeric: tabular-nums; }
     .search-input {
       width: 100%;
       border: 1px solid var(--bd-1);
@@ -421,11 +464,7 @@
     .search-input::placeholder { color: var(--tx-3); }
 
     /* Activity Feed */
-    .feed {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
+    .feed { display: flex; flex-direction: column; gap: 6px; }
     .event {
       display: flex;
       align-items: flex-start;
@@ -445,12 +484,10 @@
     }
     .mod-media-slim .event-rail { background: var(--ok); }
     .mod-model-router .event-rail { background: var(--purple); }
-    .mod-cache-guard .event-rail { background: var(--warn); }
-    .mod-inbox .event-rail { background: var(--warn); }
+    .mod-cache-guard .event-rail, .mod-inbox .event-rail { background: var(--warn); }
     .mod-tools .event-rail { background: var(--cyan); }
-    .mod-lab .event-rail { background: var(--accent); }
+    .mod-lab .event-rail, .mod-toolkit .event-rail { background: var(--accent); }
     .mod-windows .event-rail { background: var(--tx-3); }
-    .mod-toolkit .event-rail { background: var(--accent); }
     .event.st-error .event-rail { background: var(--err); }
 
     .event-body {
@@ -467,11 +504,7 @@
       gap: 8px;
       flex-wrap: wrap;
     }
-    .event-title-wrap {
-      display: block;
-      min-width: 0;
-      flex: 1 1 140px;
-    }
+    .event-title-wrap { display: block; min-width: 0; flex: 1 1 140px; }
     .tag {
       display: inline-block;
       vertical-align: 1px;
@@ -492,12 +525,7 @@
     .mod-tools .tag { background: var(--cyan-soft); color: var(--cyan); }
     .event.st-error .tag { background: var(--err-soft); color: var(--err); }
 
-    .event-title {
-      font-weight: 600;
-      color: var(--tx-1);
-      overflow-wrap: break-word;
-      word-break: break-word;
-    }
+    .event-title { font-weight: 600; color: var(--tx-1); overflow-wrap: break-word; word-break: break-word; }
     .event-meta {
       display: inline-flex;
       align-items: center;
@@ -515,17 +543,8 @@
       color: var(--ok);
       font-weight: 600;
     }
-    .metric-pill.ms {
-      background: var(--bg-3);
-      color: var(--tx-2);
-      font-weight: 500;
-    }
-    .event-detail {
-      font-size: 11.5px;
-      color: var(--tx-2);
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
+    .metric-pill.ms { background: var(--bg-3); color: var(--tx-2); font-weight: 500; }
+    .event-detail { font-size: 11.5px; color: var(--tx-2); overflow-wrap: anywhere; word-break: break-word; }
 
     /* Empty State */
     .empty {
@@ -535,48 +554,52 @@
       border-radius: 8px;
       color: var(--tx-2);
     }
-    .empty-title {
-      font-weight: 600;
-      color: var(--tx-1);
-      margin-bottom: 4px;
-    }
-    .empty-sub {
-      font-size: 11.5px;
-      color: var(--tx-3);
-      max-width: 360px;
-      margin: 0 auto;
-    }
+    .empty-title { font-weight: 600; color: var(--tx-1); margin-bottom: 4px; }
+    .empty-sub { font-size: 11.5px; color: var(--tx-3); max-width: 360px; margin: 0 auto; }
 
-    /* Toggles */
-    .toggle-list {
+    /* Toggles & Quick Settings */
+    .toggle-list, .settings-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 7px;
     }
-    .toggle-row {
+    .toggle-row, .setting-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 8px 9px;
+      padding: 7px 9px;
       background: var(--bg-1);
       border: 1px solid var(--bd-1);
       border-radius: 8px;
-    }
-    .toggle-info {
       min-width: 0;
-      flex: 1 1 auto;
     }
-    .toggle-name {
-      font-weight: 600;
-      font-size: 12px;
+    .toggle-info, .setting-info { min-width: 0; flex: 1 1 auto; }
+    .toggle-name, .setting-name { font-weight: 600; font-size: 12px; color: var(--tx-1); }
+    .toggle-desc, .setting-desc { font-size: 11px; color: var(--tx-3); overflow-wrap: anywhere; }
+    .setting-select {
+      flex: 0 0 auto;
+      max-width: 135px;
+      border: 1px solid var(--bd-2);
+      background: var(--bg-2);
       color: var(--tx-1);
+      border-radius: 6px;
+      padding: 4px 7px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
     }
-    .toggle-desc {
+    .setting-select:disabled { opacity: 0.5; cursor: not-allowed; }
+    .section-divider {
       font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
       color: var(--tx-3);
-      overflow-wrap: anywhere;
+      padding-top: 4px;
     }
+
     .switch {
       position: relative;
       flex: 0 0 auto;
@@ -589,17 +612,9 @@
       padding: 0;
       transition: background 140ms ease, border-color 140ms ease;
     }
-    .switch:hover:not(:disabled) {
-      border-color: var(--accent);
-    }
-    .switch[aria-checked='true'] {
-      background: var(--accent);
-      border-color: var(--accent);
-    }
-    .switch:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
+    .switch:hover:not(:disabled) { border-color: var(--accent); }
+    .switch[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
+    .switch:disabled { opacity: 0.45; cursor: not-allowed; }
     .switch-thumb {
       position: absolute;
       top: 2px;
@@ -611,22 +626,12 @@
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
       transition: transform 140ms ease;
     }
-    .switch[aria-checked='true'] .switch-thumb {
-      transform: translateX(16px);
-    }
+    .switch[aria-checked='true'] .switch-thumb { transform: translateX(16px); }
 
-    .quick-links {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
+    .quick-links { display: flex; gap: 6px; flex-wrap: wrap; }
 
     /* Health & Live Cards */
-    .status-list {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-    }
+    .status-list { display: flex; flex-direction: column; gap: 7px; }
     .status-row {
       display: flex;
       align-items: center;
@@ -638,21 +643,9 @@
       border: 1px solid var(--bd-1);
       min-width: 0;
     }
-    .status-left {
-      min-width: 0;
-      flex: 1 1 auto;
-    }
-    .status-label {
-      font-weight: 600;
-      font-size: 12px;
-      color: var(--tx-1);
-      overflow-wrap: anywhere;
-    }
-    .status-sub {
-      font-size: 11px;
-      color: var(--tx-3);
-      overflow-wrap: anywhere;
-    }
+    .status-left { min-width: 0; flex: 1 1 auto; }
+    .status-label { font-weight: 600; font-size: 12px; color: var(--tx-1); overflow-wrap: anywhere; }
+    .status-sub { font-size: 11px; color: var(--tx-3); overflow-wrap: anywhere; }
     .status-block {
       display: flex;
       flex-direction: column;
@@ -695,59 +688,16 @@
       flex-wrap: wrap;
       min-width: 0;
     }
-    .proc-name-wrap {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      min-width: 0;
-      flex: 1 1 auto;
-    }
-    .proc-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      flex: 0 0 auto;
-      background: var(--ok);
-    }
-    .proc-dot.waiting {
-      background: var(--warn);
-    }
-    .proc-dot.subagent {
-      background: var(--purple);
-    }
-    .proc-dot.bgtask {
-      background: var(--cyan);
-    }
-    .proc-name {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: var(--tx-1);
-      overflow-wrap: break-word;
-      word-break: break-word;
-      min-width: 0;
-    }
-    .proc-meta {
-      flex: 0 0 auto;
-      font-family: var(--mono);
-      font-size: 10.5px;
-      color: var(--tx-3);
-      white-space: nowrap;
-      font-variant-numeric: tabular-nums;
-    }
-    .proc-cmd {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      color: var(--tx-2);
-      overflow-wrap: break-word;
-      word-break: break-word;
-    }
-    .proc-log {
-      font-family: var(--mono);
-      font-size: 10px;
-      color: var(--tx-3);
-      overflow-wrap: break-word;
-      word-break: break-word;
-    }
+    .proc-name-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; }
+    .proc-dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; background: var(--ok); }
+    .proc-dot.waiting { background: var(--warn); }
+    .proc-dot.subagent { background: var(--purple); }
+    .proc-dot.bgtask { background: var(--cyan); }
+    .proc-name { font-size: 11.5px; font-weight: 600; color: var(--tx-1); overflow-wrap: break-word; word-break: break-word; min-width: 0; }
+    .proc-meta { flex: 0 0 auto; font-family: var(--mono); font-size: 10.5px; color: var(--tx-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .proc-cmd { font-family: var(--mono); font-size: 10.5px; color: var(--tx-2); overflow-wrap: break-word; word-break: break-word; }
+    .proc-log { font-family: var(--mono); font-size: 10px; color: var(--tx-3); overflow-wrap: break-word; word-break: break-word; }
+
     .pill {
       flex: 0 0 auto;
       font-size: 10.5px;
@@ -787,6 +737,15 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .health-footer {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 2px;
+    }
+    .health-footer.show { display: flex; }
 
     .footer-note {
       font-size: 11px;
@@ -804,12 +763,16 @@
     <header class="header">
       <div class="brand">
         <span class="brand-title">AGY Toolkit</span>
-        <span id="livePill" class="live-pill"><span class="dot"></span><span id="liveLabel">Conectando…</span></span>
+        <span id="livePill" class="live-pill"><span class="dot"></span><span id="liveLabel">Connecting…</span></span>
       </div>
       <div class="header-actions">
-        <button id="btnPause" class="btn" type="button" title="Pausar ou retomar atualização automática">Pausar</button>
-        <button id="btnRefresh" class="btn" type="button" title="Atualizar agora">Atualizar</button>
-        <button id="btnClear" class="btn" type="button" title="Limpar feed de atividades">Limpar</button>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button id="btnLangPt" class="lang-btn" type="button" data-lang="pt-BR">PT</button>
+          <button id="btnLangEn" class="lang-btn" type="button" data-lang="en">EN</button>
+        </div>
+        <button id="btnPause" class="btn" type="button">Pause</button>
+        <button id="btnRefresh" class="btn" type="button">Refresh</button>
+        <button id="btnClear" class="btn" type="button">Clear</button>
       </div>
     </header>
 
@@ -817,93 +780,116 @@
       <span id="bannerText"></span>
     </div>
 
-    <section class="kpi-grid" aria-label="Resumo do toolkit">
+    <section id="setupCard" class="setup-card" aria-label="Dependency setup">
+      <div class="setup-top">
+        <div style="min-width:0;flex:1 1 200px">
+          <div id="setupTitle" class="setup-title"></div>
+          <div id="setupSub" class="setup-sub"></div>
+        </div>
+        <div class="setup-actions">
+          <button id="btnInstallDeps" class="btn btn-primary btn-sm" type="button"></button>
+          <button id="btnCopyInstall" class="btn btn-sm" type="button"></button>
+          <button id="btnDismissSetup" class="btn btn-sm" type="button"></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="kpiGrid" class="kpi-grid" aria-label="Toolkit summary">
       <div class="kpi">
-        <div class="kpi-label">Mídia economizada</div>
+        <div id="kpiLblSaved" class="kpi-label">Media saved</div>
         <div id="kpiSaved" class="kpi-value">0 B</div>
-        <div id="kpiSavedSub" class="kpi-sub">0 otimizações</div>
+        <div id="kpiSavedSub" class="kpi-sub">0 optimizations</div>
       </div>
       <div class="kpi">
-        <div class="kpi-label">Roteamentos</div>
+        <div id="kpiLblRouted" class="kpi-label">Routings</div>
         <div id="kpiRouted" class="kpi-value">0</div>
-        <div id="kpiRoutedSub" class="kpi-sub">0 ajustados</div>
+        <div id="kpiRoutedSub" class="kpi-sub">0 adjusted</div>
       </div>
       <div class="kpi">
-        <div class="kpi-label">Guardas &amp; Inbox</div>
+        <div id="kpiLblAlerts" class="kpi-label">Guards &amp; Inbox</div>
         <div id="kpiAlerts" class="kpi-value">0</div>
         <div id="kpiAlertsSub" class="kpi-sub">0 cache · 0 inbox</div>
       </div>
       <div class="kpi">
-        <div class="kpi-label">Tools &amp; Lab</div>
+        <div id="kpiLblMcp" class="kpi-label">Tools &amp; Lab</div>
         <div id="kpiMcp" class="kpi-value">0</div>
-        <div id="kpiMcpSub" class="kpi-sub">chamadas locais</div>
+        <div id="kpiMcpSub" class="kpi-sub">tools · lab · windows</div>
       </div>
     </section>
 
-    <nav class="tabs" role="tablist" aria-label="Seções do monitor">
+    <nav class="tabs" role="tablist" aria-label="Monitor sections">
       <button class="tab active" role="tab" aria-selected="true" data-tab="feed" type="button">
-        Atividade <span id="tabFeedCount" class="tab-badge">0</span>
+        <span id="tabLblFeed">Activity</span> <span id="tabFeedCount" class="tab-badge">0</span>
       </button>
       <button class="tab" role="tab" aria-selected="false" data-tab="health" type="button">
-        Saúde <span id="tabHealthBadge" class="tab-badge" style="display:none">!</span>
+        <span id="tabLblHealth">Health</span> <span id="tabHealthBadge" class="tab-badge" style="display:none">!</span>
       </button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="controls" type="button">Controles</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="controls" type="button">
+        <span id="tabLblControls">Controls</span>
+      </button>
     </nav>
 
     <main class="workspace">
-      <!-- Left / Primary Pane: Live Activity Feed -->
-      <section class="pane active" data-pane="feed" aria-label="Feed de atividades">
+      <section class="pane active" data-pane="feed" aria-label="Activity feed">
         <div class="card">
           <div class="card-head">
-            <span class="card-title">Agindo agora</span>
-            <span id="feedMeta" class="card-meta">0 eventos</span>
+            <span id="cardFeedTitle" class="card-title">Live activity</span>
+            <span id="feedMeta" class="card-meta">0 events</span>
           </div>
           <div class="filter-bar">
-            <div id="filterChips" class="chips" role="group" aria-label="Filtrar por módulo"></div>
-            <input id="searchInput" class="search-input" type="search" placeholder="Filtrar por texto, arquivo ou modelo…" aria-label="Filtrar atividades" />
+            <div id="filterChips" class="chips" role="group" aria-label="Filter by module"></div>
+            <input id="searchInput" class="search-input" type="search" placeholder="Filter by text, file, or model…" aria-label="Filter activity" />
           </div>
           <div id="feedList" class="feed"></div>
         </div>
       </section>
 
-      <!-- Right / Secondary Column (tabs on narrow pane, side column on global view) -->
       <div class="side-column">
-        <section class="pane" data-pane="health" aria-label="Saúde e ambiente">
+        <section class="pane" data-pane="health" aria-label="Health and environment">
           <div class="card">
             <div class="card-head">
-              <span class="card-title">Ambiente ao vivo</span>
-              <button class="btn" type="button" data-action="refresh_health" style="padding:3px 7px;font-size:11px">Rechecar</button>
+              <span id="cardEnvTitle" class="card-title">Live environment</span>
+              <button id="btnRecheck" class="btn btn-sm" type="button" data-action="refresh_health">Recheck</button>
             </div>
             <div id="liveEnv" class="status-list"></div>
           </div>
 
           <div class="card">
             <div class="card-head">
-              <span class="card-title">Inbox ai-memory</span>
-              <span id="inboxCount" class="card-meta">0 pendentes</span>
+              <span id="cardInboxTitle" class="card-title">ai-memory Inbox</span>
+              <span id="inboxCount" class="card-meta">0 pending</span>
             </div>
             <div id="inboxList" class="status-list"></div>
           </div>
 
           <div class="card">
             <div class="card-head">
-              <span class="card-title">Binários &amp; Hooks</span>
+              <span id="cardHealthTitle" class="card-title">Binaries &amp; Hooks</span>
               <span id="healthSummary" class="card-meta">—</span>
             </div>
             <div id="healthGrid" class="health-grid"></div>
+            <div id="healthFooter" class="health-footer">
+              <span id="healthHint" class="status-sub"></span>
+              <button id="btnHealthInstall" class="btn btn-primary btn-sm" type="button"></button>
+            </div>
           </div>
         </section>
 
-        <section class="pane" data-pane="controls" aria-label="Controles rápidos">
+        <section class="pane" data-pane="controls" aria-label="Quick controls">
           <div class="card">
             <div class="card-head">
-              <span class="card-title">Controles rápidos</span>
-              <span class="card-meta">efeito imediato</span>
+              <span id="cardControlsTitle" class="card-title">Quick controls</span>
+              <span id="cardControlsMeta" class="card-meta">instant effect</span>
             </div>
             <div id="toggleList" class="toggle-list"></div>
+
+            <div id="settingsDivider" class="section-divider">Quick settings</div>
+            <div id="settingsList" class="settings-list"></div>
+
             <div class="quick-links">
-              <button class="btn" type="button" data-action="open_config_dir">Abrir configs</button>
-              <button class="btn" type="button" data-action="open_data_dir">Abrir logs</button>
+              <button id="btnOpenCfg" class="btn" type="button" data-action="open_config_dir">Open configs</button>
+              <button id="btnOpenLogs" class="btn" type="button" data-action="open_data_dir">Open logs</button>
+              <button id="btnCopyDiag" class="btn" type="button" data-action="diagnostics">Copy diagnostics</button>
             </div>
           </div>
         </section>
@@ -912,42 +898,309 @@
 
     <footer class="footer-note">
       <span id="footerSource">activity.jsonl</span>
-      <span id="footerUpdated">Aguardando dados…</span>
+      <span id="footerUpdated">Waiting for data…</span>
     </footer>
   </div>
 
   <script>
-    const MODULE_META = [
-      { id: 'all', label: 'Todos' },
-      { id: 'media-slim', label: 'Mídia' },
-      { id: 'model-router', label: 'Router' },
-      { id: 'cache-guard', label: 'Cache' },
-      { id: 'inbox', label: 'Inbox' },
-      { id: 'tools', label: 'Tools' },
-      { id: 'lab', label: 'Lab' },
-      { id: 'windows', label: 'Windows' },
-    ];
+    const I18N = {
+      'pt-BR': {
+        pageTitle: 'AGY Toolkit — Monitor ao Vivo',
+        connecting: 'Conectando…',
+        live: 'Ao vivo',
+        paused: 'Pausado',
+        offline: 'Sem conexão',
+        initErr: 'Erro init',
+        pause: 'Pausar',
+        resume: 'Retomar',
+        pauseTitle: 'Pausar ou retomar atualização automática',
+        refresh: 'Atualizar',
+        refreshTitle: 'Atualizar agora',
+        clear: 'Limpar',
+        clearConfirm: 'Confirmar?',
+        clearTitle: 'Limpar feed de atividades',
+        kpiSaved: 'Mídia economizada',
+        kpiRouted: 'Roteamentos',
+        kpiAlerts: 'Guardas & Inbox',
+        kpiMcp: 'Tools & Lab',
+        optOne: 'otimização',
+        optMany: 'otimizações',
+        adjOne: 'ajustado',
+        adjMany: 'ajustados',
+        tabFeed: 'Atividade',
+        tabHealth: 'Saúde',
+        tabControls: 'Controles',
+        cardFeed: 'Agindo agora',
+        cardEnv: 'Ambiente ao vivo',
+        cardInbox: 'Inbox ai-memory',
+        cardHealth: 'Binários & Hooks',
+        cardControls: 'Controles rápidos',
+        instantEffect: 'efeito imediato',
+        recheck: 'Rechecar',
+        searchPlaceholder: 'Filtrar por texto, arquivo ou modelo…',
+        openConfigs: 'Abrir configs',
+        openLogs: 'Abrir logs',
+        copyDiag: 'Copiar diagnóstico',
+        settingsHeader: 'Configurações rápidas',
+        setupTitle: (n) => `Dependências faltando (${n})`,
+        setupSub: (names) => `Faltando: ${names}. Instale automaticamente para ativar todos os módulos.`,
+        installMissing: 'Instalar faltantes',
+        copyCommand: 'Copiar comando',
+        dismiss: 'Dispensar',
+        healthMissingHint: (n) => `${n} item(ns) pendente(s)`,
+        eventsMeta: (shown, total, legacy) => `${shown} de ${total} ${total === 1 ? 'evento' : 'eventos'}${legacy ? ' · histórico' : ''}`,
+        emptyFilteredTitle: 'Nenhum evento combina com o filtro',
+        emptyFilteredSub: 'Limpe o filtro de módulo ou a busca para ver toda a linha do tempo.',
+        emptyTitle: 'Nenhuma ação registrada ainda',
+        emptySub: 'Assim que um hook (Media Slim, Model Router, Cache Guard) ou tool do agy-toolkit agir, o registro aparece aqui ao vivo.',
+        modLabels: { all: 'Todos', 'media-slim': 'Mídia', 'model-router': 'Router', 'cache-guard': 'Cache', inbox: 'Inbox', tools: 'Tools', lab: 'Lab', windows: 'Windows', toolkit: 'Toolkit' },
+        toggleDesc: {
+          'model-router': 'Ajusta automaticamente o modelo/esforço de subagentes, swarm e sessões.',
+          'media-slim': 'Comprime uploads pesados e gera previews <=1280px preservando originais.',
+          'cache-guard': 'Avisa antes de perder o KV cache (>120K tokens / comandos >5 min).',
+          inbox: 'Notifica automaticamente mensagens pendentes entre projetos.',
+        },
+        setLangName: 'Idioma',
+        setLangDesc: 'Sincronizado entre Monitor e card Windows',
+        setLangAuto: 'Automático',
+        setCacheName: 'Alerta KV Cache',
+        setCacheDesc: 'Dispara aviso ao atingir este total de tokens',
+        setImgName: 'Máx. imagem',
+        setImgDesc: 'Lado máximo do preview (Media Slim)',
+        setTierName: 'Teto do Router',
+        setTierDesc: 'Modelo máximo automático (sem override)',
+        queueLabel: 'Fila de build',
+        queuePaused: 'Pausada',
+        queueFree: 'Máquina livre para builds e testes',
+        queueRunning: (r, w) => `${r} rodando${w ? ` · ${w} aguardando` : ''}`,
+        queueWaitingTag: 'fila',
+        subLabel: 'Subagentes ativos',
+        subActive: (n) => `${n} ${n === 1 ? 'ativo' : 'ativos'}`,
+        subNone: 'Nenhum subagente em execução',
+        subUnavail: 'Histórico local indisponível',
+        subSession: 'Sessão',
+        bgLabel: 'Background tasks',
+        bgActive: (n) => `${n} ${n === 1 ? 'ativa' : 'ativas'}`,
+        bgNone: 'Nenhuma task fora da fila rodando',
+        bgCount: (n) => `${n} ${n === 1 ? 'tarefa fora da fila' : 'tarefas fora da fila'}`,
+        powerLabel: 'Energia & Perf',
+        powerMeasuring: 'Medição ativa',
+        powerPlanSub: (plan, locked) => `Plano: ${plan || '—'}${locked ? ' · GPU travada no máximo' : ''}`,
+        powerDefaultSub: 'Plano de energia atual do Windows',
+        powerUnknown: 'Indisponível',
+        inboxPending: (n) => `${n} ${n === 1 ? 'pendente' : 'pendentes'}`,
+        inboxUnavail: 'indisponível',
+        inboxNoDb: 'Banco ai-memory não localizado.',
+        inboxEmpty: 'Nenhuma mensagem pendente entre projetos.',
+        healthFail: 'Falha',
+        healthDetail: {
+          ready: 'Pronto',
+          missing: 'Não encontrado',
+          ripwire_ready: 'MCP enxuto (11 tools)',
+          pillow_ready: 'Python + Pillow pronto',
+          python_missing: 'Python não encontrado',
+          pillow_missing: 'Pillow não instalado (pip install pillow)',
+          hooks_valid: 'Formato plano válido',
+          hooks_missing: 'hooks.json ausente',
+          hooks_invalid: 'SessionStart inválido',
+          hooks_bad_json: 'JSON inválido',
+          rtk_ok: 'ls excluído',
+          rtk_missing: 'config.toml ausente',
+          rtk_ls_missing: 'ls não excluído',
+          rtk_read_err: 'Erro ao ler',
+        },
+        footerLegacy: 'Histórico legado (aguardando 1º evento novo)',
+        footerLive: 'activity.jsonl · polling 2.5s',
+        footerUpdated: (clock) => `Atualizado às ${clock}`,
+        footerWaiting: 'Aguardando dados…',
+        now: 'agora',
+        agoSec: (s) => `há ${s}s`,
+        agoMin: (m) => `há ${m}m`,
+        agoHr: (h) => `há ${h}h`,
+        clockLocale: 'pt-BR',
+        rpcTimeout: 'Tempo esgotado na resposta do servidor MCP',
+        errFetch: (m) => `Falha ao atualizar: ${m}`,
+        errSave: (m) => `Erro ao salvar: ${m}`,
+        errAction: (m) => `Erro na ação: ${m}`,
+        errInit: (m) => `Falha ao conectar com o host: ${m}`,
+        toastToggle: (name, on) => `${name} ${on ? 'ativado' : 'pausado'}`,
+        toastCleared: 'Feed de atividades limpo.',
+        toastRefreshed: 'Saúde do ambiente rechecada.',
+        toastOpened: (p) => `Pasta aberta no Explorer: ${p}`,
+        toastSaved: 'Configuração salva.',
+        toastLang: 'Idioma atualizado para Português (BR).',
+        toastInstaller: 'Instalador de dependências aberto em uma nova janela PowerShell.',
+        toastInstallCmd: 'Comando de instalação copiado para a área de transferência.',
+        toastDiagCopied: 'Diagnóstico copiado para a área de transferência.',
+        toastDiagFail: 'Não foi possível copiar automaticamente.',
+      },
+      en: {
+        pageTitle: 'AGY Toolkit — Live Monitor',
+        connecting: 'Connecting…',
+        live: 'Live',
+        paused: 'Paused',
+        offline: 'Offline',
+        initErr: 'Init error',
+        pause: 'Pause',
+        resume: 'Resume',
+        pauseTitle: 'Pause or resume live polling',
+        refresh: 'Refresh',
+        refreshTitle: 'Refresh now',
+        clear: 'Clear',
+        clearConfirm: 'Confirm?',
+        clearTitle: 'Clear activity feed',
+        kpiSaved: 'Media saved',
+        kpiRouted: 'Routings',
+        kpiAlerts: 'Guards & Inbox',
+        kpiMcp: 'Tools & Lab',
+        optOne: 'optimization',
+        optMany: 'optimizations',
+        adjOne: 'adjusted',
+        adjMany: 'adjusted',
+        tabFeed: 'Activity',
+        tabHealth: 'Health',
+        tabControls: 'Controls',
+        cardFeed: 'Live activity',
+        cardEnv: 'Live environment',
+        cardInbox: 'ai-memory Inbox',
+        cardHealth: 'Binaries & Hooks',
+        cardControls: 'Quick controls',
+        instantEffect: 'instant effect',
+        recheck: 'Recheck',
+        searchPlaceholder: 'Filter by text, file, or model…',
+        openConfigs: 'Open configs',
+        openLogs: 'Open logs',
+        copyDiag: 'Copy diagnostics',
+        settingsHeader: 'Quick settings',
+        setupTitle: (n) => `Missing dependencies (${n})`,
+        setupSub: (names) => `Missing: ${names}. Install them automatically to enable all modules.`,
+        installMissing: 'Install missing',
+        copyCommand: 'Copy command',
+        dismiss: 'Dismiss',
+        healthMissingHint: (n) => `${n} ${n === 1 ? 'item' : 'items'} missing`,
+        eventsMeta: (shown, total, legacy) => `${shown} of ${total} ${total === 1 ? 'event' : 'events'}${legacy ? ' · legacy' : ''}`,
+        emptyFilteredTitle: 'No events match this filter',
+        emptyFilteredSub: 'Clear the module filter or search query to see the full timeline.',
+        emptyTitle: 'No activity recorded yet',
+        emptySub: 'As soon as a hook (Media Slim, Model Router, Cache Guard) or agy-toolkit tool runs, events will appear here live.',
+        modLabels: { all: 'All', 'media-slim': 'Media', 'model-router': 'Router', 'cache-guard': 'Cache', inbox: 'Inbox', tools: 'Tools', lab: 'Lab', windows: 'Windows', toolkit: 'Toolkit' },
+        toggleDesc: {
+          'model-router': 'Automatically selects optimal model & effort for subagents, swarm, and sessions.',
+          'media-slim': 'Compresses heavy uploads and creates <=1280px previews while keeping originals intact.',
+          'cache-guard': 'Warns before KV cache expiration (>120K tokens / blocking commands >5 min).',
+          inbox: 'Automatically notifies pending cross-project agent messages.',
+        },
+        setLangName: 'Language',
+        setLangDesc: 'Synced across Monitor and Windows card',
+        setLangAuto: 'Auto',
+        setCacheName: 'KV Cache alert',
+        setCacheDesc: 'Warn once total session tokens reach this cap',
+        setImgName: 'Max image edge',
+        setImgDesc: 'Preview resize cap (Media Slim)',
+        setTierName: 'Router max tier',
+        setTierDesc: 'Highest automatic tier (without override)',
+        queueLabel: 'Build queue',
+        queuePaused: 'Paused',
+        queueFree: 'Machine idle for builds & tests',
+        queueRunning: (r, w) => `${r} running${w ? ` · ${w} waiting` : ''}`,
+        queueWaitingTag: 'queued',
+        subLabel: 'Active subagents',
+        subActive: (n) => `${n} active`,
+        subNone: 'No subagents currently running',
+        subUnavail: 'Local history unavailable',
+        subSession: 'Session',
+        bgLabel: 'Background tasks',
+        bgActive: (n) => `${n} active`,
+        bgNone: 'No non-queued background tasks',
+        bgCount: (n) => `${n} non-queued ${n === 1 ? 'task' : 'tasks'}`,
+        powerLabel: 'Power & Perf',
+        powerMeasuring: 'Measuring',
+        powerPlanSub: (plan, locked) => `Plan: ${plan || '—'}${locked ? ' · GPU clock locked' : ''}`,
+        powerDefaultSub: 'Current Windows power plan',
+        powerUnknown: 'Unavailable',
+        inboxPending: (n) => `${n} pending`,
+        inboxUnavail: 'unavailable',
+        inboxNoDb: 'ai-memory database not found.',
+        inboxEmpty: 'No pending cross-project messages.',
+        healthFail: 'Missing',
+        healthDetail: {
+          ready: 'Ready',
+          missing: 'Not found',
+          ripwire_ready: 'Lean MCP (11 tools)',
+          pillow_ready: 'Python + Pillow ready',
+          python_missing: 'Python not found',
+          pillow_missing: 'Pillow not installed (pip install pillow)',
+          hooks_valid: 'Valid flat format',
+          hooks_missing: 'hooks.json missing',
+          hooks_invalid: 'Invalid SessionStart',
+          hooks_bad_json: 'Invalid JSON',
+          rtk_ok: 'ls excluded',
+          rtk_missing: 'config.toml missing',
+          rtk_ls_missing: 'ls not excluded',
+          rtk_read_err: 'Read error',
+        },
+        footerLegacy: 'Legacy history (waiting for first new event)',
+        footerLive: 'activity.jsonl · 2.5s poll',
+        footerUpdated: (clock) => `Updated ${clock}`,
+        footerWaiting: 'Waiting for data…',
+        now: 'now',
+        agoSec: (s) => `${s}s ago`,
+        agoMin: (m) => `${m}m ago`,
+        agoHr: (h) => `${h}h ago`,
+        clockLocale: 'en-US',
+        rpcTimeout: 'MCP server response timed out',
+        errFetch: (m) => `Refresh failed: ${m}`,
+        errSave: (m) => `Failed to save: ${m}`,
+        errAction: (m) => `Action failed: ${m}`,
+        errInit: (m) => `Failed to connect to host: ${m}`,
+        toastToggle: (name, on) => `${name} ${on ? 'enabled' : 'paused'}`,
+        toastCleared: 'Activity feed cleared.',
+        toastRefreshed: 'Environment health rechecked.',
+        toastOpened: (p) => `Opened in Explorer: ${p}`,
+        toastSaved: 'Setting saved.',
+        toastLang: 'Language switched to English.',
+        toastInstaller: 'Dependency installer opened in a new PowerShell window.',
+        toastInstallCmd: 'Install command copied to clipboard.',
+        toastDiagCopied: 'Diagnostics copied to clipboard.',
+        toastDiagFail: 'Could not copy automatically.',
+      },
+    };
+
+    const MODULE_IDS = ['all', 'media-slim', 'model-router', 'cache-guard', 'inbox', 'tools', 'lab', 'windows'];
+
+    function normalizeLang(raw) {
+      const s = String(raw || '').trim().toLowerCase();
+      if (s === 'pt' || s.startsWith('pt-') || s.startsWith('pt_')) return 'pt-BR';
+      if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+      return '';
+    }
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlLang = normalizeLang(urlParams.get('lang'));
 
     const state = {
+      lang: urlLang || (String(navigator.language || '').toLowerCase().startsWith('pt') ? 'pt-BR' : 'en'),
+      langLockedByUser: Boolean(urlLang),
       snapshot: null,
       activeTab: 'feed',
       moduleFilter: 'all',
       query: '',
       paused: false,
       busyToggles: new Set(),
+      busySettings: new Set(),
       clearConfirmUntil: 0,
       pollTimer: null,
       inFlight: false,
       snapGen: 0,
       lastSentHeight: 0,
       domSig: {},
-      demoMode: new URLSearchParams(window.location.search).get('demo') || '',
+      demoMode: urlParams.get('demo') || '',
     };
 
     let nextRpcId = 1;
     const pendingRpc = new Map();
-
     const $ = (id) => document.getElementById(id);
+    const L = () => I18N[state.lang] || I18N.en;
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -964,32 +1217,76 @@
     function fmtRelTime(isoOrMs) {
       const ms = typeof isoOrMs === 'number' ? (isoOrMs < 1e12 ? isoOrMs * 1000 : isoOrMs) : Date.parse(isoOrMs || '');
       if (!Number.isFinite(ms) || ms <= 0) return '';
+      const t = L();
       const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-      if (diffSec < 10) return 'agora';
-      if (diffSec < 60) return `há ${diffSec}s`;
-      if (diffSec < 3600) return `há ${Math.floor(diffSec / 60)}m`;
-      if (diffSec < 86400) return `há ${Math.floor(diffSec / 3600)}h`;
+      if (diffSec < 10) return t.now;
+      if (diffSec < 60) return t.agoSec(diffSec);
+      if (diffSec < 3600) return t.agoMin(Math.floor(diffSec / 60));
+      if (diffSec < 86400) return t.agoHr(Math.floor(diffSec / 3600));
       const d = new Date(ms);
-      return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+      return state.lang === 'en'
+        ? `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
+        : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
     }
 
     function fmtClock(iso) {
       const ms = Date.parse(iso || '');
       if (!Number.isFinite(ms)) return '—';
       const d = new Date(ms);
-      return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return d.toLocaleTimeString(L().clockLocale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function applyStaticI18n() {
+      const t = L();
+      document.documentElement.lang = state.lang;
+      document.title = t.pageTitle;
+      $('btnLangPt').classList.toggle('active', state.lang === 'pt-BR');
+      $('btnLangPt').setAttribute('aria-pressed', String(state.lang === 'pt-BR'));
+      $('btnLangEn').classList.toggle('active', state.lang === 'en');
+      $('btnLangEn').setAttribute('aria-pressed', String(state.lang === 'en'));
+
+      $('btnPause').textContent = state.paused ? t.resume : t.pause;
+      $('btnPause').title = t.pauseTitle;
+      $('btnRefresh').textContent = t.refresh;
+      $('btnRefresh').title = t.refreshTitle;
+      $('btnClear').textContent = Date.now() < state.clearConfirmUntil ? t.clearConfirm : t.clear;
+      $('btnClear').title = t.clearTitle;
+
+      $('kpiLblSaved').textContent = t.kpiSaved;
+      $('kpiLblRouted').textContent = t.kpiRouted;
+      $('kpiLblAlerts').textContent = t.kpiAlerts;
+      $('kpiLblMcp').textContent = t.kpiMcp;
+
+      $('tabLblFeed').textContent = t.tabFeed;
+      $('tabLblHealth').textContent = t.tabHealth;
+      $('tabLblControls').textContent = t.tabControls;
+
+      $('cardFeedTitle').textContent = t.cardFeed;
+      $('cardEnvTitle').textContent = t.cardEnv;
+      $('cardInboxTitle').textContent = t.cardInbox;
+      $('cardHealthTitle').textContent = t.cardHealth;
+      $('cardControlsTitle').textContent = t.cardControls;
+      $('cardControlsMeta').textContent = t.instantEffect;
+      $('btnRecheck').textContent = t.recheck;
+      $('searchInput').placeholder = t.searchPlaceholder;
+      $('settingsDivider').textContent = t.settingsHeader;
+      $('btnOpenCfg').textContent = t.openConfigs;
+      $('btnOpenLogs').textContent = t.openLogs;
+      $('btnCopyDiag').textContent = t.copyDiag;
+      $('btnInstallDeps').textContent = t.installMissing;
+      $('btnCopyInstall').textContent = t.copyCommand;
+      $('btnDismissSetup').textContent = t.dismiss;
+      $('btnHealthInstall').textContent = t.installMissing;
     }
 
     let bannerTimer = null;
-    function showBanner(text, kind = 'ok', ttlMs = 3000) {
+    function showBanner(text, kind = 'ok', ttlMs = 3200) {
       const el = $('banner');
       $('bannerText').textContent = text;
       el.className = `banner show ${kind}`;
       if (bannerTimer) clearTimeout(bannerTimer);
       if (ttlMs > 0) {
-        bannerTimer = setTimeout(() => {
-          el.className = 'banner';
-        }, ttlMs);
+        bannerTimer = setTimeout(() => { el.className = 'banner'; }, ttlMs);
       }
     }
 
@@ -1005,7 +1302,7 @@
         const timer = setTimeout(() => {
           if (pendingRpc.has(id)) {
             pendingRpc.delete(id);
-            reject(new Error('Tempo esgotado na resposta do servidor MCP'));
+            reject(new Error(L().rpcTimeout));
           }
         }, 12000);
         pendingRpc.set(id, {
@@ -1034,7 +1331,7 @@
       try {
         const shell = document.querySelector('.shell');
         const rawH = shell ? Math.ceil(shell.getBoundingClientRect().height) : document.documentElement.scrollHeight;
-        const h = Math.min(800, Math.max(260, rawH));
+        const h = Math.min(820, Math.max(260, rawH));
         if (h === state.lastSentHeight) return;
         state.lastSentHeight = h;
         window.parent.postMessage({
@@ -1045,143 +1342,108 @@
       } catch {}
     }
 
+    async function copyToClipboard(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          return ok;
+        } catch {
+          return false;
+        }
+      }
+    }
+
     function buildDemoSnapshot(mode) {
       const now = Date.now();
       const baseHealth = [
-        { id: 'rg', label: 'ripgrep (rg)', ok: true, detail: 'Pronto' },
-        { id: 'fd', label: 'fd-find (fd)', ok: true, detail: 'Pronto' },
-        { id: 'ripwire', label: 'ripwire', ok: true, detail: 'MCP enxuto (11 tools)' },
-        { id: 'ffmpeg', label: 'ffmpeg', ok: true, detail: 'Pronto' },
-        { id: 'ai-memory', label: 'ai-memory hooks', ok: true, detail: 'Formato plano válido' },
-        { id: 'rtk', label: 'rtk config', ok: true, detail: 'ls excluído' },
+        { id: 'rg', label: 'ripgrep (rg)', ok: true, detailCode: 'ready', detail: 'Ready' },
+        { id: 'fd', label: 'fd-find (fd)', ok: true, detailCode: 'ready', detail: 'Ready' },
+        { id: 'ripwire', label: 'ripwire', ok: mode !== 'missing', detailCode: mode === 'missing' ? 'missing' : 'ripwire_ready', detail: mode === 'missing' ? 'Missing' : 'Lean MCP (11 tools)' },
+        { id: 'ffmpeg', label: 'ffmpeg', ok: mode !== 'missing', detailCode: mode === 'missing' ? 'missing' : 'ready', detail: mode === 'missing' ? 'Missing' : 'Ready' },
+        { id: 'pillow', label: 'Python + Pillow', ok: mode !== 'missing', detailCode: mode === 'missing' ? 'pillow_missing' : 'pillow_ready', detail: mode === 'missing' ? 'Pillow not installed' : 'Pillow 13.0.0' },
+        { id: 'ai-memory', label: 'ai-memory hooks', ok: true, detailCode: 'hooks_valid', detail: 'Valid flat format' },
+        { id: 'rtk', label: 'rtk config', ok: mode !== 'long', detailCode: mode === 'long' ? 'rtk_ls_missing' : 'rtk_ok', detail: mode === 'long' ? 'ls not excluded' : 'ls excluded' },
       ];
       const baseToggles = {
-        'model-router': { id: 'model-router', enabled: true, label: 'Model Router', desc: 'Ajusta automaticamente o modelo/esforço de subagentes, swarm e sessões.' },
-        'media-slim': { id: 'media-slim', enabled: true, label: 'Media Slim', desc: 'Comprime uploads pesados e gera previews <=1280px preservando originais.' },
-        'cache-guard': { id: 'cache-guard', enabled: true, label: 'Cache Guard', desc: 'Avisa antes de perder o KV cache (>120K tokens / comandos >5 min).' },
-        inbox: { id: 'inbox', enabled: true, effectiveEnabled: true, label: 'Inbox ai-memory', desc: 'Notifica automaticamente mensagens pendentes entre projetos.' },
+        'model-router': { id: 'model-router', enabled: true, label: 'Model Router' },
+        'media-slim': { id: 'media-slim', enabled: true, label: 'Media Slim' },
+        'cache-guard': { id: 'cache-guard', enabled: true, label: 'Cache Guard' },
+        inbox: { id: 'inbox', enabled: true, effectiveEnabled: true, label: 'Inbox ai-memory' },
+      };
+      const baseSettings = {
+        language: state.lang,
+        resolvedLanguage: state.lang,
+        cacheWarnTokens: 120000,
+        maxImageEdge: 1280,
+        maxTier: 5,
+        allowCarbonOnExplicitRequest: true,
+      };
+      const missingItems = baseHealth.filter((h) => !h.ok);
+      const onboarding = {
+        missingCount: missingItems.length,
+        missingIds: missingItems.map((m) => m.id),
+        missingLabels: missingItems.map((m) => m.label),
+        scriptAvailable: true,
+        scriptPath: 'C:\\Users\\demo\\.gemini\\config\\plugins\\agy-toolkit\\scripts\\install.ps1',
+        command: `pwsh -NoProfile -File "scripts\\install.ps1" -InstallDepsOnly -Lang ${state.lang === 'pt-BR' ? 'pt' : 'en'}`,
+        dismissed: false,
       };
 
       if (mode === 'empty') {
         return {
           updatedAt: new Date(now).toISOString(),
           fromLegacy: false,
+          language: state.lang,
+          languageSetting: state.lang,
           total: 0,
           summary: { totalEvents: 0, savedBytes: 0, savedLabel: '0 B', mediaCount: 0, routedCount: 0, overriddenCount: 0, alertsCount: 0, inboxAlerts: 0, cacheAlerts: 0, mcpCallsCount: 0, byModule: {} },
           events: [],
           toggles: baseToggles,
+          settings: baseSettings,
+          onboarding,
           queue: { usedPoints: 0, maxPoints: 4, paused: false, running: [], waiting: [] },
           subagents: { available: true, count: 0, items: [] },
           backgroundTasks: { available: true, count: 0, items: [] },
-          power: { activePlan: 'Equilibrado', perfActive: false, perfState: null },
+          power: { activePlan: 'Balanced', perfActive: false, perfState: null },
           inbox: { available: true, count: 0, items: [] },
           health: baseHealth,
         };
       }
 
-      const longEvents = mode === 'long'
+      const events = mode === 'long'
         ? [
-            {
-              ts: new Date(now - 9000).toISOString(),
-              module: 'media-slim',
-              action: 'read_file_image',
-              status: 'ok',
-              title: 'Preview · captura_vulkan_gs_frame_000482_shadow_hearts_recomp_4k_ultrawide.png',
-              detail: '3840×2160 · 6.8 MB → 294 KB (-96%) preservando original em K:\\src\\Shadow Hearts Recomp\\docs\\screenshots\\golden_compare_very_long_directory_name',
-              savedBytes: 6820000,
-            },
-            {
-              ts: new Date(now - 38000).toISOString(),
-              module: 'model-router',
-              action: 'route_override',
-              status: 'ok',
-              title: 'Subagente · Vulkan GS Texture Cache & Concurrency Deep Auditor',
-              detail: 'inherit → pro (Neon High · núcleo técnico: vulkan/gs/concorrência + análise de race condition em múltiplos arquivos)',
-              meta: { overwritten: true },
-            },
-            {
-              ts: new Date(now - 95000).toISOString(),
-              module: 'cache-guard',
-              action: 'context_warn',
-              status: 'warn',
-              title: 'Alerta KV Cache · ~162K tokens',
-              detail: 'Contexto acima de 120K (cache: 151K + entrada: 11K) — delegue builds longos ou preparo-medicao.ps1 para subagente flash_lite',
-            },
-            {
-              ts: new Date(now - 180000).toISOString(),
-              module: 'lab',
-              action: 'build_and_test',
-              status: 'error',
-              title: 'lab · build_and_test',
-              detail: 'cmake --build build-dev --target ps2_gs_vulkan_backend · exit 1 (2 erros únicos em gs_vulkan_backend.cpp)',
-              durationMs: 14280,
-            },
+            { ts: new Date(now - 9000).toISOString(), module: 'media-slim', action: 'read_file_image', status: 'ok', title: 'Preview · capture_vulkan_gs_frame_000482_shadow_hearts_recomp_4k_ultrawide.png', detail: '3840×2160 · 6.8 MB → 294 KB (-96%) preserving original file in C:\\Projects\\ShadowHearts\\docs\\screenshots\\golden_compare_very_long_directory_name', savedBytes: 6820000 },
+            { ts: new Date(now - 38000).toISOString(), module: 'model-router', action: 'route_override', status: 'ok', title: 'Subagent · Vulkan GS Texture Cache & Concurrency Deep Auditor', detail: 'inherit → pro (Neon High · critical systems domain: vulkan/gs/concurrency)', meta: { overwritten: true } },
+            { ts: new Date(now - 95000).toISOString(), module: 'cache-guard', action: 'context_warn', status: 'warn', title: 'KV Cache Alert · ~162K tokens', detail: 'Context above 120K (cache: 151K + input: 11K) — delegate long builds to flash_lite or run /compact' },
+            { ts: new Date(now - 180000).toISOString(), module: 'lab', action: 'build_and_test', status: 'error', title: 'lab · build_and_test', detail: 'cmake --build build-dev --target ps2_gs_vulkan_backend · exit 1 (2 unique errors)', durationMs: 14280 },
           ]
         : [
-            {
-              ts: new Date(now - 14000).toISOString(),
-              module: 'media-slim',
-              action: 'read_file_image',
-              status: 'ok',
-              title: 'Preview · tela_menu_principal.png',
-              detail: '2560×1440 · 2.8 MB → 184 KB (-93%)',
-              savedBytes: 2740000,
-            },
-            {
-              ts: new Date(now - 42000).toISOString(),
-              module: 'model-router',
-              action: 'route_override',
-              status: 'ok',
-              title: 'Subagente · UI Visual Checker',
-              detail: 'inherit → flash (Hydrogen Medium · teto visual aplicado)',
-              meta: { overwritten: true },
-            },
-            {
-              ts: new Date(now - 85000).toISOString(),
-              module: 'tools',
-              action: 'fast_search',
-              status: 'ok',
-              title: 'tools · fast_search',
-              detail: 'rg "UploadTextureClut" · 14 resultado(s)',
-              durationMs: 19,
-            },
-            {
-              ts: new Date(now - 160000).toISOString(),
-              module: 'inbox',
-              action: 'inbox_alert',
-              status: 'warn',
-              title: 'Inbox · recomp/shadow-hearts',
-              detail: '1 pendente(s): "Resultado da medição ABAB no GS Vulkan"',
-            },
-            {
-              ts: new Date(now - 310000).toISOString(),
-              module: 'lab',
-              action: 'queue_status',
-              status: 'ok',
-              title: 'lab · queue_status',
-              detail: '2/4 pts · 1 rodando, 0 aguardando',
-              durationMs: 4,
-            },
-            {
-              ts: new Date(now - 520000).toISOString(),
-              module: 'windows',
-              action: 'mostrar_atalhos',
-              status: 'ok',
-              title: 'Atalhos · 1 item(ns)',
-              detail: 'conferencia_traducao_rodada2.html',
-            },
+            { ts: new Date(now - 14000).toISOString(), module: 'media-slim', action: 'read_file_image', status: 'ok', title: 'Preview · main_menu_screen.png', detail: '2560×1440 · 2.8 MB → 184 KB (-93%)', savedBytes: 2740000 },
+            { ts: new Date(now - 42000).toISOString(), module: 'model-router', action: 'route_override', status: 'ok', title: 'Subagent · UI Visual Checker', detail: 'inherit → flash (Hydrogen Medium · visual QA cap)', meta: { overwritten: true } },
+            { ts: new Date(now - 85000).toISOString(), module: 'tools', action: 'fast_search', status: 'ok', title: 'tools · fast_search', detail: 'rg "UploadTextureClut" · 14 matches', durationMs: 19 },
+            { ts: new Date(now - 160000).toISOString(), module: 'inbox', action: 'inbox_alert', status: 'warn', title: 'Inbox · recomp/shadow-hearts', detail: '1 pending: "ABAB benchmark results for GS Vulkan"' },
+            { ts: new Date(now - 310000).toISOString(), module: 'lab', action: 'queue_status', status: 'ok', title: 'lab · queue_status', detail: '2/4 pts · 1 running, 0 waiting', durationMs: 4 },
+            { ts: new Date(now - 520000).toISOString(), module: 'windows', action: 'mostrar_atalhos', status: 'ok', title: 'Shortcuts · 1 item', detail: 'translation_review_round2.html' },
           ];
-
-      const health = mode === 'long'
-        ? baseHealth.map((h) => (h.id === 'rtk' ? { ...h, ok: false, detail: 'ls não excluído' } : h))
-        : baseHealth;
 
       return {
         updatedAt: new Date(now).toISOString(),
         fromLegacy: false,
-        total: longEvents.length,
+        language: state.lang,
+        languageSetting: state.lang,
+        total: events.length,
         summary: {
-          totalEvents: longEvents.length,
+          totalEvents: events.length,
           savedBytes: mode === 'long' ? 6820000 : 14920000,
           savedLabel: mode === 'long' ? '6.5 MB' : '14.2 MB',
           mediaCount: mode === 'long' ? 1 : 9,
@@ -1201,172 +1463,98 @@
             windows: mode === 'long' ? 0 : 1,
           },
         },
-        events: longEvents,
+        events,
         toggles: baseToggles,
+        settings: baseSettings,
+        onboarding,
         queue: mode === 'long'
           ? {
-              usedPoints: 4,
-              maxPoints: 4,
-              paused: false,
+              usedPoints: 4, maxPoints: 4, paused: false,
               running: [
-                {
-                  nome: 'ShadowHearts-gs-vulkan-release-build',
-                  tipo: 'Build',
-                  peso: 2,
-                  pid: 18420,
-                  cmd: 'cmake --build K:\\src\\Shadow Hearts Recomp\\build-dev --config Release --target ps2_gs_vulkan_backend',
-                  inicio: new Date(now - 95000).toISOString(),
-                },
-                {
-                  nome: 'BoF4-smoke-capture',
-                  tipo: 'Jogo',
-                  peso: 2,
-                  pid: 21044,
-                  cmd: 'python jogo.py --porta 4377 --exe bof4_recomp.exe roteiro',
-                  inicio: new Date(now - 24000).toISOString(),
-                },
+                { nome: 'ShadowHearts-gs-vulkan-release-build', tipo: 'Build', peso: 2, pid: 18420, cmd: 'cmake --build build-dev --config Release --target ps2_gs_vulkan_backend', inicio: new Date(now - 95000).toISOString() },
+                { nome: 'BoF4-smoke-capture', tipo: 'Game', peso: 2, pid: 21044, cmd: 'python jogo.py --porta 4377 --exe bof4_recomp.exe roteiro', inicio: new Date(now - 24000).toISOString() },
               ],
               waiting: [
-                {
-                  nome: 'Prisma-cargo-test',
-                  tipo: 'Teste',
-                  peso: 2,
-                  pid: 22910,
-                  cmd: 'cargo test --workspace --release',
-                  inicio: new Date(now - 12000).toISOString(),
-                },
+                { nome: 'Prisma-cargo-test', tipo: 'Test', peso: 2, pid: 22910, cmd: 'cargo test --workspace --release', inicio: new Date(now - 12000).toISOString() },
               ],
             }
           : {
-              usedPoints: 2,
-              maxPoints: 4,
-              paused: false,
+              usedPoints: 2, maxPoints: 4, paused: false,
               running: [
-                {
-                  nome: 'ShadowHearts-build',
-                  tipo: 'Build',
-                  peso: 2,
-                  pid: 14820,
-                  cmd: 'cmake --build build-dev --target shadow_hearts',
-                  inicio: new Date(now - 48000).toISOString(),
-                },
+                { nome: 'ShadowHearts-build', tipo: 'Build', peso: 2, pid: 14820, cmd: 'cmake --build build-dev --target shadow_hearts', inicio: new Date(now - 48000).toISOString() },
               ],
               waiting: [],
             },
-        subagents: mode === 'long'
-          ? {
-              available: true,
-              count: 2,
-              items: [
-                {
-                  id: '8a1b5bb9-7185-44c3-a46f-c33ca9789b3a',
-                  shortId: '8a1b5bb9',
-                  role: 'Vulkan GS Texture Cache & Concurrency Auditor',
-                  typeName: 'research',
-                  model: 'Neon High',
-                  parentTitle: 'Estudo de Framepacing para o Prisma',
-                  running: true,
-                  updatedAt: new Date(now - 18000).toISOString(),
-                },
-                {
-                  id: '0652ece2-73dc-4877-8e35-d879c6c35e11',
-                  shortId: '0652ece2',
-                  role: 'UI Visual Inspector v2',
-                  typeName: 'self',
-                  model: 'Hydrogen Med',
-                  parentTitle: 'Geral',
-                  running: false,
-                  updatedAt: new Date(now - 64000).toISOString(),
-                },
+        subagents: {
+          available: true,
+          count: mode === 'long' ? 2 : 1,
+          items: mode === 'long'
+            ? [
+                { id: '8a1b5bb9', shortId: '8a1b5bb9', role: 'Vulkan GS Texture Cache & Concurrency Auditor', typeName: 'research', model: 'Neon High', parentTitle: 'Framepacing Study', running: true, updatedAt: new Date(now - 18000).toISOString() },
+                { id: '0652ece2', shortId: '0652ece2', role: 'UI Visual Inspector v2', typeName: 'self', model: 'Hydrogen Med', parentTitle: 'General', running: false, updatedAt: new Date(now - 64000).toISOString() },
+              ]
+            : [
+                { id: '8a1b5bb9', shortId: '8a1b5bb9', role: 'UI Visual Inspector', typeName: 'self', model: 'Hydrogen Med', parentTitle: 'General', running: true, updatedAt: new Date(now - 15000).toISOString() },
               ],
-            }
-          : {
-              available: true,
-              count: 1,
-              items: [
-                {
-                  id: '8a1b5bb9-7185-44c3-a46f-c33ca9789b3a',
-                  shortId: '8a1b5bb9',
-                  role: 'UI Visual Inspector',
-                  typeName: 'self',
-                  model: 'Hydrogen Med',
-                  parentTitle: 'Geral',
-                  running: true,
-                  updatedAt: new Date(now - 15000).toISOString(),
-                },
-              ],
-            },
-        backgroundTasks: mode === 'long'
-          ? {
-              available: true,
-              count: 2,
-              items: [
-                {
-                  taskId: 'task-1858',
-                  fullId: 'a5079b1c/task-1858',
-                  kind: 'cmd',
-                  sessionTitle: 'Estudo de Framepacing para o Prisma',
-                  description: 'python scripts/capture_etw_presentmon_trace.py --duration 120 --out K:\\src\\Prisma\\traces\\framepacing_session_04.csv',
-                  lastLine: 'Capturando amostras ETW... 64/120s',
-                  startedAt: new Date(now - 64000).toISOString(),
-                },
-                {
-                  taskId: 'task-1902',
-                  fullId: 'a5079b1c/task-1902',
-                  kind: 'schedule',
-                  sessionTitle: 'Geral',
-                  description: 'Timer de verificação de build remoto (a cada 5m)',
-                  lastLine: '',
-                  startedAt: new Date(now - 180000).toISOString(),
-                },
-              ],
-            }
-          : {
-              available: true,
-              count: 1,
-              items: [
-                {
-                  taskId: 'task-1858',
-                  fullId: 'a5079b1c/task-1858',
-                  kind: 'cmd',
-                  sessionTitle: 'Geral',
-                  description: 'node --test modules/dashboard/tests/dashboard.test.mjs',
-                  lastLine: 'Running 6 tests...',
-                  startedAt: new Date(now - 22000).toISOString(),
-                },
-              ],
-            },
-        power: {
-          activePlan: mode === 'long' ? 'Prisma Jogo' : 'Equilibrado',
-          perfActive: mode === 'long',
-          perfState: mode === 'long' ? { gpuLocked: true } : null,
         },
+        backgroundTasks: {
+          available: true,
+          count: mode === 'long' ? 2 : 1,
+          items: mode === 'long'
+            ? [
+                { taskId: 'task-1858', fullId: 'a5079b1c/task-1858', kind: 'cmd', sessionTitle: 'Framepacing Study', description: 'python scripts/capture_etw_presentmon_trace.py --duration 120', lastLine: 'Capturing ETW samples... 64/120s', startedAt: new Date(now - 64000).toISOString() },
+                { taskId: 'task-1902', fullId: 'a5079b1c/task-1902', kind: 'schedule', sessionTitle: 'General', description: 'Build watcher timer (every 5m)', lastLine: '', startedAt: new Date(now - 180000).toISOString() },
+              ]
+            : [
+                { taskId: 'task-1858', fullId: 'a5079b1c/task-1858', kind: 'cmd', sessionTitle: 'General', description: 'node --test modules/dashboard/tests/dashboard.test.mjs', lastLine: 'Running 7 tests...', startedAt: new Date(now - 22000).toISOString() },
+              ],
+        },
+        power: { activePlan: mode === 'long' ? 'Prisma Jogo' : 'Balanced', perfActive: mode === 'long', perfState: mode === 'long' ? { gpuLocked: true } : null },
         inbox: {
           available: true,
           count: mode === 'long' ? 2 : 1,
           items: mode === 'long'
             ? [
-                { target: 'recomp/shadow-hearts-recomp-ps2', subject: 'Medição ABAB de frame pacing concluída com -18% p99 e zero regressão visual nos dumps', fromAgent: 'perf-worker', createdAt: now - 120000 },
-                { target: 'launcher/prisma-desktop', subject: 'Revisão de tradução PT-BR da aba de shaders pronta para conferência', fromAgent: 'ui-reviewer', createdAt: now - 600000 },
+                { target: 'recomp/shadow-hearts-recomp-ps2', subject: 'ABAB frame pacing study completed with -18% p99 and zero visual regression', fromAgent: 'perf-worker', createdAt: now - 120000 },
+                { target: 'launcher/prisma-desktop', subject: 'EN/PT-BR UI review ready for final check', fromAgent: 'ui-reviewer', createdAt: now - 600000 },
               ]
             : [
-                { target: 'recomp/shadow-hearts', subject: 'Resultado da medição ABAB no GS Vulkan', fromAgent: 'perf-worker', createdAt: now - 160000 },
+                { target: 'recomp/shadow-hearts', subject: 'ABAB benchmark results for GS Vulkan', fromAgent: 'perf-worker', createdAt: now - 160000 },
               ],
         },
-        health,
+        health: baseHealth,
       };
     }
 
     function renderSnapshot(snap) {
       if (!snap) return;
       state.snapshot = snap;
+      if (!state.langLockedByUser && normalizeLang(snap.language)) {
+        state.lang = normalizeLang(snap.language);
+      }
+      applyStaticI18n();
+
+      const t = L();
       const sum = snap.summary || {};
 
+      // Onboarding / Missing deps banner
+      const ob = snap.onboarding || { missingCount: 0, missingLabels: [], dismissed: true };
+      const showSetup = ob.missingCount > 0 && !ob.dismissed;
+      const setupEl = $('setupCard');
+      setupEl.classList.toggle('show', showSetup);
+      if (showSetup) {
+        $('setupTitle').textContent = t.setupTitle(ob.missingCount);
+        $('setupSub').textContent = t.setupSub((ob.missingLabels || []).join(', '));
+        $('btnInstallDeps').style.display = ob.scriptAvailable === false ? 'none' : 'inline-flex';
+      }
+
       // KPIs
+      const mediaN = sum.mediaCount || 0;
+      const adjN = sum.overriddenCount || 0;
       $('kpiSaved').textContent = sum.savedLabel || '0 B';
-      $('kpiSavedSub').textContent = `${sum.mediaCount || 0} otimização(ões)`;
+      $('kpiSavedSub').textContent = `${mediaN} ${mediaN === 1 ? t.optOne : t.optMany}`;
       $('kpiRouted').textContent = String(sum.routedCount || 0);
-      $('kpiRoutedSub').textContent = `${sum.overriddenCount || 0} ajustado(s)`;
+      $('kpiRoutedSub').textContent = `${adjN} ${adjN === 1 ? t.adjOne : t.adjMany}`;
       $('kpiAlerts').textContent = String(sum.alertsCount || 0);
       $('kpiAlertsSub').textContent = `${sum.cacheAlerts || 0} cache · ${sum.inboxAlerts || 0} inbox`;
       $('kpiMcp').textContent = String(sum.mcpCallsCount || 0);
@@ -1384,15 +1572,15 @@
         badge.className = 'tab-badge';
       }
 
-      // Module filter chips (skip DOM rebuild if unchanged to preserve focus)
+      // Module filter chips
       const byMod = sum.byModule || {};
-      const chipsSig = `${state.moduleFilter}|${sum.totalEvents || 0}|${JSON.stringify(byMod)}`;
+      const chipsSig = `${state.lang}|${state.moduleFilter}|${sum.totalEvents || 0}|${JSON.stringify(byMod)}`;
       if (state.domSig.chips !== chipsSig) {
         state.domSig.chips = chipsSig;
-        $('filterChips').innerHTML = MODULE_META.map((m) => {
-          const count = m.id === 'all' ? (sum.totalEvents || 0) : (byMod[m.id] || 0);
-          const active = state.moduleFilter === m.id ? 'active' : '';
-          return `<button class="chip ${active}" type="button" data-filter="${esc(m.id)}">${esc(m.label)} <span class="chip-count">${count}</span></button>`;
+        $('filterChips').innerHTML = MODULE_IDS.map((id) => {
+          const count = id === 'all' ? (sum.totalEvents || 0) : (byMod[id] || 0);
+          const active = state.moduleFilter === id ? 'active' : '';
+          return `<button class="chip ${active}" type="button" data-filter="${esc(id)}">${esc(t.modLabels[id] || id)} <span class="chip-count">${count}</span></button>`;
         }).join('');
         document.querySelectorAll('[data-filter]').forEach((btn) => {
           btn.onclick = () => {
@@ -1416,10 +1604,10 @@
         return hay.includes(q);
       });
 
-      $('feedMeta').textContent = `${filtered.length} de ${sum.totalEvents || 0} evento(s)${snap.fromLegacy ? ' · histórico' : ''}`;
+      $('feedMeta').textContent = t.eventsMeta(filtered.length, sum.totalEvents || 0, snap.fromLegacy);
 
       const feedSlice = filtered.slice(0, 80);
-      const feedSig = `${state.moduleFilter}|${q}|${feedSlice.map((e) => `${e.ts}|${e.module}|${e.title}|${e.detail}|${fmtRelTime(e.ts)}`).join('\n')}`;
+      const feedSig = `${state.lang}|${state.moduleFilter}|${q}|${feedSlice.map((e) => `${e.ts}|${e.module}|${e.title}|${e.detail}|${fmtRelTime(e.ts)}`).join('\n')}`;
       if (state.domSig.feed !== feedSig) {
         state.domSig.feed = feedSig;
         const feedEl = $('feedList');
@@ -1427,16 +1615,14 @@
           const isFiltered = state.moduleFilter !== 'all' || Boolean(q);
           feedEl.innerHTML = `
             <div class="empty">
-              <div class="empty-title">${isFiltered ? 'Nenhum evento combina com o filtro' : 'Nenhuma ação registrada ainda'}</div>
-              <div class="empty-sub">${isFiltered
-                ? 'Limpe o filtro de módulo ou a busca para ver toda a linha do tempo.'
-                : 'Assim que um hook (Media Slim, Model Router, Cache Guard) ou tool do agy-toolkit agir, o registro aparece aqui ao vivo.'}</div>
+              <div class="empty-title">${esc(isFiltered ? t.emptyFilteredTitle : t.emptyTitle)}</div>
+              <div class="empty-sub">${esc(isFiltered ? t.emptyFilteredSub : t.emptySub)}</div>
             </div>`;
         } else {
           feedEl.innerHTML = feedSlice.map((ev) => {
             const mod = String(ev.module || 'toolkit').replace(/[^a-z0-9-]/gi, '');
             const stCls = ev.status === 'error' ? 'st-error' : '';
-            const modLabel = MODULE_META.find((m) => m.id === mod)?.label || mod;
+            const modLabel = t.modLabels[mod] || mod;
             const savedTag = ev.savedBytes > 0 ? `<span class="metric-pill">-${esc(fmtBytes(ev.savedBytes))}</span>` : '';
             const msTag = Number.isFinite(ev.durationMs) && ev.durationMs >= 0 ? `<span class="metric-pill ms">${ev.durationMs}ms</span>` : '';
             return `
@@ -1460,41 +1646,44 @@
         }
       }
 
-      // Toggles (update in place when possible so switch thumb transitions smoothly and keeps focus)
+      // Toggles
       const toggles = snap.toggles || {};
       const toggleOrder = ['model-router', 'media-slim', 'cache-guard', 'inbox'];
-      const toggleSig = JSON.stringify({ toggles, busy: [...state.busyToggles].sort() });
+      const toggleSig = JSON.stringify({ lang: state.lang, toggles, busy: [...state.busyToggles].sort() });
       if (state.domSig.toggles !== toggleSig) {
+        const langChanged = state.domSig.togglesLang !== state.lang;
         state.domSig.toggles = toggleSig;
+        state.domSig.togglesLang = state.lang;
         const listEl = $('toggleList');
         const existingSwitches = listEl.querySelectorAll('[data-toggle]');
-        if (existingSwitches.length === toggleOrder.length) {
+        if (!langChanged && existingSwitches.length === toggleOrder.length) {
           existingSwitches.forEach((sw) => {
             const id = sw.dataset.toggle;
-            const t = toggles[id];
-            if (!t) return;
+            const tg = toggles[id];
+            if (!tg) return;
             const disabled = state.busyToggles.has(id) || (id === 'inbox' && toggles['cache-guard'] && !toggles['cache-guard'].enabled);
-            sw.setAttribute('aria-checked', String(Boolean(t.enabled)));
+            sw.setAttribute('aria-checked', String(Boolean(tg.enabled)));
             sw.disabled = Boolean(disabled);
           });
         } else {
           listEl.innerHTML = toggleOrder.map((id) => {
-            const t = toggles[id];
-            if (!t) return '';
-            const checked = Boolean(t.enabled);
+            const tg = toggles[id];
+            if (!tg) return '';
+            const checked = Boolean(tg.enabled);
             const disabled = state.busyToggles.has(id) || (id === 'inbox' && toggles['cache-guard'] && !toggles['cache-guard'].enabled);
+            const desc = t.toggleDesc[id] || tg.desc || '';
             return `
               <div class="toggle-row">
                 <div class="toggle-info">
-                  <div class="toggle-name">${esc(t.label)}</div>
-                  <div class="toggle-desc">${esc(t.desc)}</div>
+                  <div class="toggle-name">${esc(tg.label)}</div>
+                  <div class="toggle-desc">${esc(desc)}</div>
                 </div>
                 <button
                   class="switch"
                   type="button"
                   role="switch"
                   aria-checked="${checked}"
-                  aria-label="${esc(t.label)}"
+                  aria-label="${esc(tg.label)}"
                   data-toggle="${esc(id)}"
                   ${disabled ? 'disabled' : ''}
                 ><span class="switch-thumb"></span></button>
@@ -1510,7 +1699,67 @@
         }
       }
 
-      // Live Environment (Queue + Subagents + Background Tasks + Power)
+      // Quick Settings
+      const cfg = snap.settings || { language: 'auto', cacheWarnTokens: 120000, maxImageEdge: 1280, maxTier: 5 };
+      const settingsSig = JSON.stringify({ lang: state.lang, cfg, busy: [...state.busySettings].sort() });
+      if (state.domSig.settings !== settingsSig) {
+        state.domSig.settings = settingsSig;
+        const opt = (val, cur, label) => `<option value="${esc(val)}" ${String(val) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
+        $('settingsList').innerHTML = `
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">${esc(t.setLangName)}</div>
+              <div class="setting-desc">${esc(t.setLangDesc)}</div>
+            </div>
+            <select class="setting-select" data-setting="language" aria-label="${esc(t.setLangName)}" ${state.busySettings.has('language') ? 'disabled' : ''}>
+              ${opt('auto', cfg.language || 'auto', t.setLangAuto)}
+              ${opt('pt-BR', cfg.language || 'auto', 'Português (BR)')}
+              ${opt('en', cfg.language || 'auto', 'English')}
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">${esc(t.setCacheName)}</div>
+              <div class="setting-desc">${esc(t.setCacheDesc)}</div>
+            </div>
+            <select class="setting-select" data-setting="cacheWarnTokens" aria-label="${esc(t.setCacheName)}" ${state.busySettings.has('cacheWarnTokens') ? 'disabled' : ''}>
+              ${[80000, 100000, 120000, 160000, 200000].map((v) => opt(v, cfg.cacheWarnTokens || 120000, `${v / 1000}K`)).join('')}
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">${esc(t.setImgName)}</div>
+              <div class="setting-desc">${esc(t.setImgDesc)}</div>
+            </div>
+            <select class="setting-select" data-setting="maxImageEdge" aria-label="${esc(t.setImgName)}" ${state.busySettings.has('maxImageEdge') ? 'disabled' : ''}>
+              ${[768, 1024, 1280, 1600, 1920].map((v) => opt(v, cfg.maxImageEdge || 1280, `${v}px`)).join('')}
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">${esc(t.setTierName)}</div>
+              <div class="setting-desc">${esc(t.setTierDesc)}</div>
+            </div>
+            <select class="setting-select" data-setting="maxTier" aria-label="${esc(t.setTierName)}" ${state.busySettings.has('maxTier') ? 'disabled' : ''}>
+              ${opt(2, cfg.maxTier ?? 5, 'Hydrogen High')}
+              ${opt(4, cfg.maxTier ?? 5, 'Neon High')}
+              ${opt(5, cfg.maxTier ?? 5, 'Neon XHigh')}
+              ${opt(6, cfg.maxTier ?? 5, 'Carbon High')}
+            </select>
+          </div>`;
+        $('settingsList').querySelectorAll('[data-setting]').forEach((sel) => {
+          sel.onchange = async () => {
+            const key = sel.dataset.setting;
+            if (key === 'language') {
+              await handleLanguageChange(sel.value);
+            } else {
+              await handleSettingChange(key, Number(sel.value));
+            }
+          };
+        });
+      }
+
+      // Live Environment
       const qData = snap.queue || {};
       const subsData = snap.subagents || { available: false, count: 0, items: [] };
       const bgData = snap.backgroundTasks || { available: false, count: 0, items: [] };
@@ -1523,19 +1772,19 @@
         ...runningProcs.map((p) => fmtRelTime(p.inicio)),
         ...waitingProcs.map((p) => fmtRelTime(p.inicio)),
         ...subItems.map((s) => fmtRelTime(s.updatedAt)),
-        ...bgItems.map((t) => fmtRelTime(t.startedAt)),
+        ...bgItems.map((x) => fmtRelTime(x.startedAt)),
       ].join('|');
-      const envSig = JSON.stringify({ qData, subsData, bgData, pw, liveTimeSig });
+      const envSig = JSON.stringify({ lang: state.lang, qData, subsData, bgData, pw, liveTimeSig });
       if (state.domSig.env !== envSig) {
         state.domSig.env = envSig;
         const queuePillCls = qData.paused ? 'pill-warn' : (qData.usedPoints > 0 ? 'pill-ok' : 'pill-muted');
-        const queuePillTxt = qData.paused ? 'Pausada' : `${qData.usedPoints || 0}/${qData.maxPoints || 4} pts`;
+        const queuePillTxt = qData.paused ? t.queuePaused : `${qData.usedPoints || 0}/${qData.maxPoints || 4} pts`;
         const queueSub = runningProcs.length || waitingProcs.length
-          ? `${runningProcs.length} rodando${waitingProcs.length ? ` · ${waitingProcs.length} aguardando` : ''}`
-          : 'Máquina livre para builds e testes';
+          ? t.queueRunning(runningProcs.length, waitingProcs.length)
+          : t.queueFree;
 
         const renderProcItem = (p, isWaiting) => {
-          const name = p.nome || p.name || 'processo';
+          const name = p.nome || p.name || 'process';
           const bits = [];
           if (p.tipo) bits.push(p.tipo);
           bits.push(`${p.peso || 1}pt`);
@@ -1550,7 +1799,7 @@
                   <span class="proc-dot ${isWaiting ? 'waiting' : ''}" aria-hidden="true"></span>
                   <span class="proc-name">${esc(name)}</span>
                 </div>
-                <span class="proc-meta">${esc(isWaiting ? `fila · ${bits.join(' · ')}` : bits.join(' · '))}</span>
+                <span class="proc-meta">${esc(isWaiting ? `${t.queueWaitingTag} · ${bits.join(' · ')}` : bits.join(' · '))}</span>
               </div>
               ${cmdLine}
             </div>`;
@@ -1563,12 +1812,12 @@
         const subTotalCount = Number.isFinite(subsData.count) ? subsData.count : subItems.length;
         const subRunningCount = subItems.filter((s) => s.running).length;
         const subPillCls = subTotalCount > 0 ? 'pill-purple' : 'pill-muted';
-        const subPillTxt = `${subTotalCount} ativo(s)`;
+        const subPillTxt = t.subActive(subTotalCount);
         const subSub = !subsData.available
-          ? 'Histórico local indisponível'
+          ? t.subUnavail
           : subTotalCount === 0
-            ? 'Nenhum subagente em execução'
-            : `${subRunningCount} rodando${subTotalCount > subRunningCount ? ` · ${subTotalCount - subRunningCount} aguardando` : ''}`;
+            ? t.subNone
+            : t.queueRunning(subRunningCount, Math.max(0, subTotalCount - subRunningCount));
         const subsHtml = subItems.length
           ? `<div class="queue-procs">${subItems.map((s) => {
               const bits = [];
@@ -1581,32 +1830,32 @@
                   <div class="proc-top">
                     <div class="proc-name-wrap">
                       <span class="proc-dot ${s.running ? 'subagent' : 'waiting'}" aria-hidden="true"></span>
-                      <span class="proc-name">${esc(s.role || 'Subagente')}</span>
+                      <span class="proc-name">${esc(s.role || 'Subagent')}</span>
                     </div>
                     <span class="proc-meta">${esc(bits.join(' · '))}</span>
                   </div>
-                  ${s.parentTitle ? `<div class="proc-cmd">Sessão: ${esc(s.parentTitle)}</div>` : ''}
+                  ${s.parentTitle ? `<div class="proc-cmd">${esc(t.subSession)}: ${esc(s.parentTitle)}</div>` : ''}
                 </div>`;
             }).join('')}</div>`
           : '';
 
         const bgTotalCount = Number.isFinite(bgData.count) ? bgData.count : bgItems.length;
         const bgPillCls = bgTotalCount > 0 ? 'pill-cyan' : 'pill-muted';
-        const bgPillTxt = `${bgTotalCount} ativa(s)`;
+        const bgPillTxt = t.bgActive(bgTotalCount);
         const bgSub = !bgData.available
-          ? 'Histórico local indisponível'
+          ? t.subUnavail
           : bgTotalCount === 0
-            ? 'Nenhuma task fora da fila rodando'
-            : `${bgTotalCount} tarefa(s) fora da fila`;
+            ? t.bgNone
+            : t.bgCount(bgTotalCount);
         const bgHtml = bgItems.length
-          ? `<div class="queue-procs">${bgItems.map((t) => {
+          ? `<div class="queue-procs">${bgItems.map((x) => {
               const bits = [];
-              if (t.kind) bits.push(t.kind);
-              const rel = fmtRelTime(t.startedAt);
+              if (x.kind) bits.push(x.kind);
+              const rel = fmtRelTime(x.startedAt);
               if (rel) bits.push(rel);
-              const titleText = t.sessionTitle ? `${t.taskId} · ${t.sessionTitle}` : t.taskId;
-              const desc = t.description || t.lastLine || '';
-              const showLog = t.lastLine && t.lastLine !== desc;
+              const titleText = x.sessionTitle ? `${x.taskId} · ${x.sessionTitle}` : x.taskId;
+              const desc = x.description || x.lastLine || '';
+              const showLog = x.lastLine && x.lastLine !== desc;
               return `
                 <div class="proc-item">
                   <div class="proc-top">
@@ -1617,22 +1866,20 @@
                     <span class="proc-meta">${esc(bits.join(' · '))}</span>
                   </div>
                   ${desc ? `<div class="proc-cmd" title="${esc(desc)}">${esc(desc)}</div>` : ''}
-                  ${showLog ? `<div class="proc-log" title="${esc(t.lastLine)}">↳ ${esc(t.lastLine)}</div>` : ''}
+                  ${showLog ? `<div class="proc-log" title="${esc(x.lastLine)}">↳ ${esc(x.lastLine)}</div>` : ''}
                 </div>`;
             }).join('')}</div>`
           : '';
 
         const pwPillCls = pw.perfActive ? 'pill-warn' : (String(pw.activePlan || '').toLowerCase().includes('prisma') ? 'pill-ok' : 'pill-muted');
-        const pwPillTxt = pw.perfActive ? 'Medição ativa' : (pw.activePlan || '—');
-        const pwSub = pw.perfActive
-          ? `Plano: ${pw.activePlan}${pw.perfState?.gpuLocked ? ' · GPU travada no máximo' : ''}`
-          : 'Plano de energia atual do Windows';
+        const pwPillTxt = pw.perfActive ? t.powerMeasuring : (pw.activePlan || t.powerUnknown);
+        const pwSub = pw.perfActive ? t.powerPlanSub(pw.activePlan, pw.perfState?.gpuLocked) : t.powerDefaultSub;
 
         $('liveEnv').innerHTML = `
           <div class="status-block">
             <div class="status-block-head">
               <div class="status-left">
-                <div class="status-label">Fila de build</div>
+                <div class="status-label">${esc(t.queueLabel)}</div>
                 <div class="status-sub">${esc(queueSub)}</div>
               </div>
               <span class="pill ${queuePillCls}">${esc(queuePillTxt)}</span>
@@ -1642,7 +1889,7 @@
           <div class="status-block">
             <div class="status-block-head">
               <div class="status-left">
-                <div class="status-label">Subagentes ativos</div>
+                <div class="status-label">${esc(t.subLabel)}</div>
                 <div class="status-sub">${esc(subSub)}</div>
               </div>
               <span class="pill ${subPillCls}">${esc(subPillTxt)}</span>
@@ -1652,7 +1899,7 @@
           <div class="status-block">
             <div class="status-block-head">
               <div class="status-left">
-                <div class="status-label">Background tasks</div>
+                <div class="status-label">${esc(t.bgLabel)}</div>
                 <div class="status-sub">${esc(bgSub)}</div>
               </div>
               <span class="pill ${bgPillCls}">${esc(bgPillTxt)}</span>
@@ -1661,7 +1908,7 @@
           </div>
           <div class="status-row">
             <div class="status-left">
-              <div class="status-label">Energia &amp; Perf</div>
+              <div class="status-label">${esc(t.powerLabel)}</div>
               <div class="status-sub">${esc(pwSub)}</div>
             </div>
             <span class="pill ${pwPillCls}">${esc(pwPillTxt)}</span>
@@ -1670,14 +1917,14 @@
 
       // Inbox
       const inbox = snap.inbox || { available: false, count: 0, items: [] };
-      const inboxSig = JSON.stringify(inbox);
+      const inboxSig = JSON.stringify({ lang: state.lang, inbox });
       if (state.domSig.inbox !== inboxSig) {
         state.domSig.inbox = inboxSig;
-        $('inboxCount').textContent = inbox.available ? `${inbox.count} pendente(s)` : 'indisponível';
+        $('inboxCount').textContent = inbox.available ? t.inboxPending(inbox.count) : t.inboxUnavail;
         if (!inbox.available) {
-          $('inboxList').innerHTML = `<div class="status-sub">Banco ai-memory não localizado.</div>`;
+          $('inboxList').innerHTML = `<div class="status-sub">${esc(t.inboxNoDb)}</div>`;
         } else if (!inbox.items || inbox.items.length === 0) {
-          $('inboxList').innerHTML = `<div class="status-sub">Nenhuma mensagem pendente entre projetos.</div>`;
+          $('inboxList').innerHTML = `<div class="status-sub">${esc(t.inboxEmpty)}</div>`;
         } else {
           $('inboxList').innerHTML = inbox.items.slice(0, 6).map((m) => `
             <div class="status-row">
@@ -1692,21 +1939,29 @@
 
       // Health grid
       const health = snap.health || [];
-      const healthSig = JSON.stringify(health);
+      const healthSig = JSON.stringify({ lang: state.lang, health });
       if (state.domSig.health !== healthSig) {
         state.domSig.health = healthSig;
         const okCount = health.filter((h) => h.ok).length;
+        const failCount = health.length - okCount;
         $('healthSummary').textContent = `${okCount}/${health.length} OK`;
-        $('healthGrid').innerHTML = health.map((h) => `
-          <div class="health-item" title="${esc(h.detail || '')}">
-            <span class="health-name">${esc(h.label)}</span>
-            <span class="pill ${h.ok ? 'pill-ok' : 'pill-err'}">${h.ok ? 'OK' : 'Falha'}</span>
-          </div>`).join('');
+        $('healthGrid').innerHTML = health.map((h) => {
+          const tip = (h.detailCode && t.healthDetail[h.detailCode]) || h.detail || '';
+          return `
+            <div class="health-item" title="${esc(tip)}">
+              <span class="health-name">${esc(h.label)}</span>
+              <span class="pill ${h.ok ? 'pill-ok' : 'pill-err'}">${h.ok ? 'OK' : esc(t.healthFail)}</span>
+            </div>`;
+        }).join('');
+        $('healthFooter').classList.toggle('show', failCount > 0);
+        if (failCount > 0) {
+          $('healthHint').textContent = t.healthMissingHint(failCount);
+        }
       }
 
       // Footer
-      $('footerSource').textContent = snap.fromLegacy ? 'Histórico legado (aguardando 1º evento novo)' : 'activity.jsonl · polling 2.5s';
-      $('footerUpdated').textContent = `Atualizado às ${fmtClock(snap.updatedAt)}`;
+      $('footerSource').textContent = snap.fromLegacy ? t.footerLegacy : t.footerLive;
+      $('footerUpdated').textContent = snap.updatedAt ? t.footerUpdated(fmtClock(snap.updatedAt)) : t.footerWaiting;
 
       notifyResize();
     }
@@ -1715,7 +1970,7 @@
       if (!userTriggered && state.inFlight) return;
       if (state.demoMode) {
         const snap = buildDemoSnapshot(state.demoMode);
-        setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? 'Pausado' : 'Ao vivo');
+        setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? L().paused : L().live);
         renderSnapshot(snap);
         return;
       }
@@ -1729,30 +1984,27 @@
         if (myGen < state.snapGen) return;
         const snap = res?.structuredContent;
         if (snap) {
-          setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? 'Pausado' : 'Ao vivo');
+          setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? L().paused : L().live);
           renderSnapshot(snap);
         }
       } catch (err) {
         if (myGen < state.snapGen) return;
-        setLiveStatus('error', 'Sem conexão');
-        showBanner(`Falha ao atualizar: ${err?.message || err}`, 'err', 5000);
+        setLiveStatus('error', L().offline);
+        showBanner(L().errFetch(err?.message || err), 'err', 5000);
       } finally {
         state.inFlight = false;
       }
     }
 
     async function handleToggle(target, enabled) {
-      // Lock sibling controls sharing inbox-and-cache-guard.json to prevent concurrent config races
       const lockKeys = target === 'cache-guard' || target === 'inbox' ? ['cache-guard', 'inbox'] : [target];
       for (const k of lockKeys) state.busyToggles.add(k);
       const myGen = ++state.snapGen;
       renderSnapshot(state.snapshot);
       if (state.demoMode) {
-        if (state.snapshot?.toggles?.[target]) {
-          state.snapshot.toggles[target].enabled = enabled;
-        }
+        if (state.snapshot?.toggles?.[target]) state.snapshot.toggles[target].enabled = enabled;
         for (const k of lockKeys) state.busyToggles.delete(k);
-        showBanner(`${target} ${enabled ? 'ativado' : 'pausado'} (preview)`, 'ok');
+        showBanner(L().toastToggle(target, enabled), enabled ? 'ok' : 'warn');
         renderSnapshot(state.snapshot);
         return;
       }
@@ -1766,37 +2018,123 @@
         } else if (myGen === state.snapGen) {
           await fetchSnapshot(false, { userTriggered: true });
         }
-        showBanner(`${target} ${enabled ? 'ativado' : 'pausado'}`, enabled ? 'ok' : 'warn');
+        showBanner(L().toastToggle(target, enabled), enabled ? 'ok' : 'warn');
       } catch (err) {
-        showBanner(`Erro ao salvar controle: ${err?.message || err}`, 'err', 4500);
+        showBanner(L().errSave(err?.message || err), 'err', 4500);
       } finally {
         for (const k of lockKeys) state.busyToggles.delete(k);
         renderSnapshot(state.snapshot);
       }
     }
 
-    async function handleAction(action) {
+    async function handleLanguageChange(langSetting) {
+      const norm = normalizeLang(langSetting);
+      if (norm) {
+        state.lang = norm;
+        state.langLockedByUser = true;
+      } else {
+        state.langLockedByUser = false;
+        state.lang = String(navigator.language || '').toLowerCase().startsWith('pt') ? 'pt-BR' : 'en';
+      }
+      if (state.snapshot?.settings) state.snapshot.settings.language = langSetting;
+      applyStaticI18n();
+      setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? L().paused : L().live);
+      if (state.demoMode) {
+        renderSnapshot(state.snapshot);
+        showBanner(L().toastLang, 'ok');
+        return;
+      }
+      state.busySettings.add('language');
+      renderSnapshot(state.snapshot);
+      const myGen = ++state.snapGen;
+      try {
+        const res = await sendRpc('tools/call', {
+          name: 'monitor_action',
+          arguments: { action: 'set_language', language: langSetting, moduleFilter: state.moduleFilter },
+        });
+        if (myGen === state.snapGen && res?.structuredContent?.snapshot) {
+          renderSnapshot(res.structuredContent.snapshot);
+        }
+        showBanner(L().toastLang, 'ok');
+      } catch (err) {
+        showBanner(L().errSave(err?.message || err), 'err', 4500);
+      } finally {
+        state.busySettings.delete('language');
+        renderSnapshot(state.snapshot);
+      }
+    }
+
+    async function handleSettingChange(key, value) {
+      if (state.demoMode) {
+        if (state.snapshot?.settings) state.snapshot.settings[key] = value;
+        renderSnapshot(state.snapshot);
+        showBanner(L().toastSaved, 'ok');
+        return;
+      }
+      state.busySettings.add(key);
+      renderSnapshot(state.snapshot);
+      const myGen = ++state.snapGen;
+      try {
+        const res = await sendRpc('tools/call', {
+          name: 'monitor_action',
+          arguments: { action: 'set_setting', key, value, moduleFilter: state.moduleFilter },
+        });
+        if (myGen === state.snapGen && res?.structuredContent?.snapshot) {
+          renderSnapshot(res.structuredContent.snapshot);
+        }
+        showBanner(L().toastSaved, 'ok');
+      } catch (err) {
+        showBanner(L().errSave(err?.message || err), 'err', 4500);
+      } finally {
+        state.busySettings.delete(key);
+        renderSnapshot(state.snapshot);
+      }
+    }
+
+    async function handleAction(action, extra = {}) {
       const myGen = ++state.snapGen;
       if (state.demoMode) {
         if (action === 'clear_log') {
           state.snapshot = buildDemoSnapshot('empty');
           renderSnapshot(state.snapshot);
+          showBanner(L().toastCleared, 'ok');
+        } else if (action === 'dismiss_onboarding') {
+          if (state.snapshot?.onboarding) state.snapshot.onboarding.dismissed = true;
+          renderSnapshot(state.snapshot);
+        } else if (action === 'install_deps') {
+          showBanner(L().toastInstaller, 'ok');
+        } else if (action === 'diagnostics') {
+          await copyToClipboard('AGY Toolkit Diagnostics (demo)');
+          showBanner(L().toastDiagCopied, 'ok');
+        } else {
+          showBanner(L().toastRefreshed, 'ok');
         }
-        showBanner(`Ação executada: ${action}`, 'ok');
         return;
       }
       try {
         const res = await sendRpc('tools/call', {
           name: 'monitor_action',
-          arguments: { action, moduleFilter: state.moduleFilter },
+          arguments: { action, moduleFilter: state.moduleFilter, ...extra },
         });
         const sc = res?.structuredContent;
         if (myGen === state.snapGen && sc?.snapshot) renderSnapshot(sc.snapshot);
-        if (action === 'clear_log') showBanner('Feed de atividades limpo.', 'ok');
-        else if (action === 'refresh_health') showBanner('Saúde do ambiente rechecada.', 'ok');
-        else if (sc?.path) showBanner(`Pasta aberta no Explorer: ${sc.path}`, 'ok');
+        if (action === 'clear_log') showBanner(L().toastCleared, 'ok');
+        else if (action === 'refresh_health') showBanner(L().toastRefreshed, 'ok');
+        else if (action === 'install_deps') {
+          if (sc?.launched) {
+            showBanner(L().toastInstaller, 'ok', 4500);
+          } else if (sc?.command) {
+            await copyToClipboard(sc.command);
+            showBanner(L().toastInstallCmd, 'warn', 4500);
+          }
+        } else if (action === 'diagnostics' && sc?.text) {
+          const copied = await copyToClipboard(sc.text);
+          showBanner(copied ? L().toastDiagCopied : L().toastDiagFail, copied ? 'ok' : 'warn');
+        } else if (sc?.path) {
+          showBanner(L().toastOpened(sc.path), 'ok');
+        }
       } catch (err) {
-        showBanner(`Erro na ação: ${err?.message || err}`, 'err', 4500);
+        showBanner(L().errAction(err?.message || err), 'err', 4500);
       }
     }
 
@@ -1823,20 +2161,27 @@
     }
 
     // Wire static controls
-    document.querySelectorAll('[data-tab]').forEach((b) => {
-      b.onclick = () => switchTab(b.dataset.tab);
-    });
-    document.querySelectorAll('[data-action]').forEach((b) => {
-      b.onclick = () => handleAction(b.dataset.action);
-    });
+    document.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
+    document.querySelectorAll('[data-action]').forEach((b) => { b.onclick = () => handleAction(b.dataset.action); });
+    document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = () => handleLanguageChange(b.dataset.lang); });
+
+    $('btnInstallDeps').onclick = () => handleAction('install_deps', { language: state.lang });
+    $('btnHealthInstall').onclick = () => handleAction('install_deps', { language: state.lang });
+    $('btnDismissSetup').onclick = () => handleAction('dismiss_onboarding', { dismissed: true });
+    $('btnCopyInstall').onclick = async () => {
+      const cmd = state.snapshot?.onboarding?.command || 'pwsh -NoProfile -File scripts/install.ps1 -InstallDepsOnly';
+      const ok = await copyToClipboard(cmd);
+      showBanner(ok ? L().toastInstallCmd : L().toastDiagFail, ok ? 'ok' : 'warn');
+    };
+
     $('searchInput').addEventListener('input', (e) => {
       state.query = e.target.value || '';
       renderSnapshot(state.snapshot);
     });
     $('btnPause').onclick = () => {
       state.paused = !state.paused;
-      $('btnPause').textContent = state.paused ? 'Retomar' : 'Pausar';
-      setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? 'Pausado' : 'Ao vivo');
+      $('btnPause').textContent = state.paused ? L().resume : L().pause;
+      setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? L().paused : L().live);
       if (!state.paused) fetchSnapshot(false, { userTriggered: true });
     };
     $('btnRefresh').onclick = () => fetchSnapshot(true, { userTriggered: true });
@@ -1844,18 +2189,18 @@
       const now = Date.now();
       if (now > state.clearConfirmUntil) {
         state.clearConfirmUntil = now + 3500;
-        $('btnClear').textContent = 'Confirmar?';
+        $('btnClear').textContent = L().clearConfirm;
         $('btnClear').classList.add('btn-danger');
         setTimeout(() => {
           if (Date.now() >= state.clearConfirmUntil) {
-            $('btnClear').textContent = 'Limpar';
+            $('btnClear').textContent = L().clear;
             $('btnClear').classList.remove('btn-danger');
           }
         }, 3600);
         return;
       }
       state.clearConfirmUntil = 0;
-      $('btnClear').textContent = 'Limpar';
+      $('btnClear').textContent = L().clear;
       $('btnClear').classList.remove('btn-danger');
       await handleAction('clear_log');
     };
@@ -1865,7 +2210,6 @@
       const msg = ev.data;
       if (!msg || typeof msg !== 'object') return;
 
-      // Host ping / teardown responses
       if (msg.method === 'ping' && msg.id !== undefined) {
         window.parent.postMessage({ jsonrpc: '2.0', id: msg.id, result: {} }, '*');
         return;
@@ -1877,22 +2221,20 @@
         }
         return;
       }
-
       if (msg.id !== undefined && pendingRpc.has(msg.id)) {
         const { resolve, reject } = pendingRpc.get(msg.id);
         pendingRpc.delete(msg.id);
-        if (msg.error) reject(new Error(msg.error.message || 'Erro RPC'));
+        if (msg.error) reject(new Error(msg.error.message || 'RPC error'));
         else resolve(msg.result);
         return;
       }
-
       if (msg.method === 'ui/notifications/tool-result' && msg.params?.structuredContent) {
         const sc = msg.params.structuredContent;
         if (sc.moduleFilter && sc.moduleFilter !== state.moduleFilter) {
           state.moduleFilter = sc.moduleFilter;
         }
         state.snapGen += 1;
-        setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? 'Pausado' : 'Ao vivo');
+        setLiveStatus(state.paused ? 'paused' : 'ok', state.paused ? L().paused : L().live);
         renderSnapshot(sc);
       } else if (msg.method === 'ui/notifications/host-context-changed') {
         applyHostContext(msg.params);
@@ -1900,24 +2242,25 @@
     });
 
     (async () => {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('theme') === 'light') {
+      applyStaticI18n();
+      if (urlParams.get('theme') === 'light') {
         document.documentElement.dataset.theme = 'light';
+        document.documentElement.style.colorScheme = 'light';
       }
-      if (params.get('tab')) {
-        switchTab(params.get('tab'));
+      if (urlParams.get('tab')) {
+        switchTab(urlParams.get('tab'));
       }
 
       if (state.demoMode || window.parent === window) {
         if (!state.demoMode) state.demoMode = 'busy';
         renderSnapshot(buildDemoSnapshot(state.demoMode));
-        setLiveStatus('ok', 'Ao vivo');
+        setLiveStatus('ok', L().live);
         return;
       }
 
       try {
         const init = await sendRpc('ui/initialize', {
-          appInfo: { name: 'agy-toolkit-monitor', version: '1.0.0' },
+          appInfo: { name: 'agy-toolkit-monitor', version: '1.2.0' },
           appCapabilities: {},
           protocolVersion: '2026-01-26',
         });
@@ -1928,8 +2271,8 @@
           await fetchSnapshot(false);
         }
       } catch (err) {
-        setLiveStatus('error', 'Erro init');
-        showBanner(`Falha ao conectar com o host: ${err?.message || err}`, 'err', 0);
+        setLiveStatus('error', L().initErr);
+        showBanner(L().errInit(err?.message || err), 'err', 0);
       }
     })();
   </script>

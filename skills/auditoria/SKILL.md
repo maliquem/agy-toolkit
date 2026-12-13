@@ -1,6 +1,6 @@
 ---
 name: auditoria
-description: Audita o repositório atual com o ponytail-audit em subagentes de contexto limpo (Model pro/inherit), registra cada achado em docs/AUDITORIA.md e executa/delega as correções. Lê o registro antes para não repetir o que já foi feito. Só roda quando a usuária pedir auditoria (/auditoria).
+description: Audita o repositório atual com ponytail-audit em subagentes de contexto limpo (TypeName research, Model pro/inherit), registra cada achado em docs/AUDITORIA.md e executa/delega as correções. Lê o registro antes para não repetir o que já foi feito. Só roda quando a usuária pedir auditoria (/auditoria).
 ---
 
 # Auditoria do Repositório
@@ -11,18 +11,21 @@ Modos opcionais no pedido: `novo` (só arquivos alterados desde a última base +
 
 - Raiz do repositório e commit atual: `git rev-parse --show-toplevel`, `git rev-parse --short HEAD`.
 - Registro: `docs/AUDITORIA.md` (sem pasta `docs`, `AUDITORIA.md` na raiz). Se existir, ler inteiro. Se não, criar com o modelo da seção 5.
-- Área: o argumento, ou o repositório inteiro. Ficam sempre de fora: `build*`, `target`, `_deps`, `vendor`, `third_party`, código gerado (saída do recompilador), dados de jogo, fotos.
+- Área: o argumento, ou o repositório inteiro. Ficam sempre de fora: `build*`, `target`, `_deps`, `vendor`, `third_party`, lockfiles, código gerado (saída do recompilador), dados de jogo, fotos.
 - Dividir: até ~150 arquivos de código, um auditor. Mais que isso, um por área grande (pastas de topo ou módulos), no máximo 4 ao mesmo tempo. O que ficou "não lido" na rodada anterior entra primeiro.
-- Linguagens na área: `.rs` → `rust.md`; `.c` ou `.h` → `c.md`; `.cpp`, `.hpp` ou `.cc` → `cpp.md`.
+- Pré-check determinístico opcional (`agy-toolkit_code` / `ripwire`, nos repos suportados): rodar `doc_drift` (e `quality_delta` no modo `novo`) e incluir a saída bruta no brief da área.
+- Linguagens na área: `.rs` → `rust.md`; `.c`/`.h` → `c.md`; `.cpp`/`.hpp`/`.cc`/`.cxx` → `cpp.md`; `.js`/`.mjs`/`.cjs`/`.ts`/`.tsx` → `js-ts.md`; `.py` → `python.md`; `.ps1`/`.psm1` → `powershell.md`.
 
 ## 2. Auditores (subagentes)
 
 Para cada área, invoque `invoke_subagent` em paralelo (`TypeName: "research"`, `Model: "pro"` ou `"inherit"`, `Role: "Repo Auditor <area>"`). Não escrever mensagem a cada um que termina; seguir quando todos terminarem. Brief de cada um, sem resumo nem opinião da sessão:
 
 ```text
+Auditoria de repositório (ponytail-audit).
 Repositório <raiz>, commit <hash>. Área: <pastas>. Fora: <exclusões>.
-1. Se a área tem Rust, C ou C++: leia antes ~/.claude/pacotes/guias-revisao/AVISOS.md e <guias da linguagem>.
-2. Rode a skill ponytail-audit sobre a área.
+Pré-check ripwire (se disponível): <saída bruta ou "não aplicável">
+1. Leia antes ~/.gemini/config/plugins/agy-toolkit/skills/analise/references/guias/AVISOS.md e os guias das linguagens da área (<lista em .../references/guias/>). Se ~/.claude/pacotes/guias-revisao/ existir na máquina, leia-o também como complemento.
+2. Siga a skill ponytail-audit (~/.gemini/config/plugins/ponytail/skills/ponytail-audit/SKILL.md; fallback se ausente: ~/.gemini/config/plugins/agy-toolkit/skills/auditoria/references/ponytail-audit.md) sobre a área.
 3. Pontos já registrados em <caminho do registro>: não repita os que estão `aberto`, `ok`, `falso` ou `adiado`.
 4. Confira se estas correções continuam no código: <linhas `ok` da área: id|arquivo::função|como>. A que sumiu ou voltou a falhar é regressão: relate com o id antigo e o caso concreto.
 (Modo `novo`: a área é a lista de arquivos que mudaram; leia quem os chama quando precisar.)
@@ -36,16 +39,17 @@ Grave o relatório completo em <Artifact Directory Path>/scratch/auditoria-<area
 
 - Juntar os relatórios, tirar repetidos entre auditores e os que já estão no registro.
 - Numerar a partir do maior id do registro (`A1`, `A2`...). Acrescentar a rodada e uma linha `aberto` por achado (formato da seção 5). Itens "não julgados" entram como `aberto` só se tiverem um caso concreto; os outros vão para o "não lido" da rodada. Regressão vira id novo, grupo `M`, achado `regressão de A<n>: <caso>`; a linha antiga fica como está.
-- Commitar só o registro (`git add <registro>` e commit `auditoria R<n>`), sem push.
+- Commitar só o registro (`git add <registro>` e commit `auditoria R<n>`), sem push (este commit só de registro não dispara `/analise`).
 - Sem achados: registrar a rodada com `nada`, commitar, avisar em uma linha e parar.
 - Avisar a usuária numa mensagem curta: quantos achados por grupo, regressões, o que ficou sem ler.
 
 ## 4. Correção (não no modo `ver`)
 
 Corrigir (na sessão principal ou delegando em branch isolado com `Workspace: "share"`, `Model: "pro"` ou `"inherit"`):
-- Para cada id `aberto`: conferir no código; corrigir todos os que se confirmam (também os `Nice`); teste pequeno para lógica arriscada nova.
-- Build e testes pela fila (`fila-build.ps1`). Depois, revisão com a skill `analise`.
+- Para cada id `aberto`: conferir no código; corrigir todos os que se confirmam (também os `Nice` seguros dentro do escopo); teste pequeno para lógica arriscada nova ou bug lógico corrigido.
+- Build e testes após a última edição via `agy-toolkit_lab/build_and_test` (usa `fila-build.ps1` se instalado ou executa direto com log resumido).
 - No registro, trocar o estado de cada linha da `R<n>` para `ok <commit>`, `falso` ou `adiado`, e a última coluna para como corrigiu ou o motivo, em até 6 palavras. Nada fica `aberto`. Commitar o registro junto com as correções.
+- Depois do commit de correções, rodar `/analise` sobre esse commit/branch (uma rodada, conforme regras de `/analise`).
 
 ## 5. Formato do registro
 

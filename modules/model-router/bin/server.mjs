@@ -11,6 +11,7 @@ import {
 } from '../lib/catalog.mjs';
 import { classifyTask } from '../lib/classifier.mjs';
 import { logActivity } from '../../shared/activity.mjs';
+import { resolveLanguage } from '../../shared/settings.mjs';
 import {
   getDashboardSnapshot,
   runDashboardAction,
@@ -26,14 +27,14 @@ const TOOLS = [
   {
     name: 'route_prompt',
     description:
-      'Analisa um prompt e retorna qual modelo e esforço ideais usar (para sessões standalone, subagentes ou swarm), explicando os sinais que definiram a escolha.',
+      'Analyzes a prompt and returns the optimal model and effort tier (for standalone sessions, subagents, or swarm), explaining the signals behind the choice.',
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'Texto do prompt ou tarefa a classificar.' },
-        role: { type: 'string', description: 'Papel opcional (ex: Vulkan Debugger, UI Checker, Codebase Researcher).' },
-        typeName: { type: 'string', description: 'Tipo opcional (research, browser, self, session).' },
-        workspace: { type: 'string', description: 'Modo opcional de workspace (inherit, share, branch).' },
+        prompt: { type: 'string', description: 'Prompt or task text to classify.' },
+        role: { type: 'string', description: 'Optional role (e.g., Vulkan Debugger, UI Checker, Codebase Researcher).' },
+        typeName: { type: 'string', description: 'Optional type (research, browser, self, session).' },
+        workspace: { type: 'string', description: 'Optional workspace mode (inherit, share, branch).' },
       },
       required: ['prompt'],
     },
@@ -41,26 +42,26 @@ const TOOLS = [
   {
     name: 'open_session',
     description:
-      'Abre uma nova conversa/sessão no Antigravity via ConversationService/CreateConversation já escolhendo automaticamente o modelo e esforço ótimos a partir do prompt.',
+      'Opens a new Antigravity conversation via ConversationService/CreateConversation while automatically choosing the optimal model and effort from the prompt.',
     inputSchema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'Prompt inicial enviado para a nova sessão.' },
-        title: { type: 'string', description: 'Título opcional visível na lista de conversas.' },
-        projectId: { type: 'string', description: 'ID do projeto (usa ANTIGRAVITY_PROJECT_ID se omitido).' },
-        environmentId: { type: 'string', description: 'Ambiente de execução opcional dentro do projeto.' },
+        prompt: { type: 'string', description: 'Initial prompt sent to the new session.' },
+        title: { type: 'string', description: 'Optional visible title in the conversation list.' },
+        projectId: { type: 'string', description: 'Project ID (uses ANTIGRAVITY_PROJECT_ID if omitted).' },
+        environmentId: { type: 'string', description: 'Optional runtime environment inside the project.' },
         tags: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Tags opcionais associadas à conversa.',
+          description: 'Optional tags attached to the conversation.',
         },
         overrideModel: {
           type: 'string',
-          description: 'Modelo explícito opcional de `agy models`. Só trava quando lockModel=true.',
+          description: 'Optional explicit model from `agy models`. Only enforced when lockModel=true.',
         },
         lockModel: {
           type: 'boolean',
-          description: 'Se true, força overrideModel em vez de usar o roteamento dinâmico.',
+          description: 'If true, forces overrideModel instead of dynamic routing.',
         },
       },
       required: ['prompt'],
@@ -68,11 +69,11 @@ const TOOLS = [
   },
   {
     name: 'routing_stats',
-    description: 'Lista o histórico recente e contagem por modelo/esforço das decisões tomadas pelo model-router.',
+    description: 'Lists recent history and counts by model/effort of decisions made by model-router.',
     inputSchema: {
       type: 'object',
       properties: {
-        limit: { type: 'integer', description: 'Quantidade de registros recentes a retornar (padrão 15).' },
+        limit: { type: 'integer', description: 'Number of recent entries to return (default 15).' },
       },
     },
   },
@@ -80,13 +81,13 @@ const TOOLS = [
     name: 'abrir_monitor',
     title: 'AGY Toolkit',
     description:
-      'Abre o painel ao vivo do AGY Toolkit (feed de ações dos hooks e MCPs, economia de mídia, saúde do ambiente e toggles rápidos).',
+      'Opens the AGY Toolkit live monitor (EN / PT-BR): hook & MCP activity feed, media savings, environment health, dependency setup, quick settings, and toggles.',
     inputSchema: {
       type: 'object',
       properties: {
         moduleFilter: {
           type: 'string',
-          description: 'Filtro inicial opcional (all, media-slim, model-router, cache-guard, inbox, tools, lab, windows).',
+          description: 'Optional initial filter (all, media-slim, model-router, cache-guard, inbox, tools, lab, windows).',
         },
       },
     },
@@ -102,8 +103,8 @@ const TOOLS = [
   },
   {
     name: 'monitor_snapshot',
-    title: 'Snapshot do monitor AGY Toolkit',
-    description: 'Retorna o estado atualizado do painel AGY Toolkit (somente para a UI).',
+    title: 'AGY Toolkit monitor snapshot',
+    description: 'Returns the latest AGY Toolkit dashboard state (UI-only).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -118,8 +119,8 @@ const TOOLS = [
   },
   {
     name: 'monitor_toggle',
-    title: 'Alternar módulo do AGY Toolkit',
-    description: 'Liga ou pausa um controle do AGY Toolkit a partir da UI.',
+    title: 'Toggle AGY Toolkit module',
+    description: 'Enables or pauses an AGY Toolkit control from the UI.',
     inputSchema: {
       type: 'object',
       required: ['target', 'enabled'],
@@ -135,14 +136,31 @@ const TOOLS = [
   },
   {
     name: 'monitor_action',
-    title: 'Ação do painel AGY Toolkit',
-    description: 'Executa ação rápida na UI (limpar feed, rechecar saúde ou abrir pastas no Explorer).',
+    title: 'AGY Toolkit dashboard action',
+    description: 'Executes a quick UI action (clear feed, refresh health, open folders, change language/settings, install missing deps, or build diagnostics).',
     inputSchema: {
       type: 'object',
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['clear_log', 'refresh_health', 'open_config_dir', 'open_data_dir'] },
+        action: {
+          type: 'string',
+          enum: [
+            'clear_log',
+            'refresh_health',
+            'open_config_dir',
+            'open_data_dir',
+            'set_language',
+            'set_setting',
+            'install_deps',
+            'dismiss_onboarding',
+            'diagnostics',
+          ],
+        },
         moduleFilter: { type: 'string' },
+        language: { type: 'string' },
+        key: { type: 'string' },
+        value: {},
+        dismissed: { type: 'boolean' },
       },
     },
     _meta: {
@@ -154,7 +172,7 @@ const TOOLS = [
 async function handleOpenSession(args) {
   const prompt = String(args?.prompt || '').trim();
   if (!prompt) {
-    throw new Error('O campo `prompt` é obrigatório.');
+    throw new Error('The `prompt` field is required.');
   }
 
   const cfg = loadRouterConfig();
@@ -164,13 +182,13 @@ async function handleOpenSession(args) {
   if (args?.lockModel && args?.overrideModel) {
     const requested = String(args.overrideModel).trim();
     if (!VALID_MODEL_IDS.has(requested)) {
-      throw new Error(`Modelo inválido em overrideModel: ${requested}`);
+      throw new Error(`Invalid model in overrideModel: ${requested}`);
     }
     chosenModelId = requested;
     routing = {
       modelId: requested,
       locked: true,
-      reasons: ['Modelo travado manualmente por lockModel=true'],
+      reasons: ['Model manually locked via lockModel=true'],
     };
   } else {
     routing = classifyTask({
@@ -191,9 +209,9 @@ async function handleOpenSession(args) {
         {
           type: 'text',
           text:
-            `Variáveis ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN não estão no ambiente deste servidor MCP.\n` +
-            `Modelo calculado para o prompt: ${chosenModelId} (${routing.reasons?.join('; ') || ''}).\n` +
-            `Use \`run_command\` com \`agy --model ${chosenModelId} -p "..."\` ou \`ConversationService/CreateConversation\` (o hook PreToolUse também ajusta o modelo automaticamente).`,
+            `ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN are not present in this MCP server environment.\n` +
+            `Selected model for prompt: ${chosenModelId} (${routing.reasons?.join('; ') || ''}).\n` +
+            `Use \`run_command\` with \`agy --model ${chosenModelId} -p "..."\` or \`ConversationService/CreateConversation\` (the PreToolUse hook also routes the model automatically).`,
         },
       ],
     };
@@ -245,11 +263,12 @@ async function handleOpenSession(args) {
       conversationId: parsed?.conversation?.id || '',
       reasons: routing.reasons || [],
     });
+    const lang = resolveLanguage();
     logActivity({
       module: 'model-router',
       action: 'open_session',
       status: 'ok',
-      title: `Nova sessão · ${args?.title || 'sem título'}`,
+      title: lang === 'en' ? `New session · ${args?.title || 'untitled'}` : `Nova sessão · ${args?.title || 'sem título'}`,
       detail: `→ ${chosenModelId}${routing.reasons?.[0] ? ` (${routing.reasons[0]})` : ''}`,
       meta: { kind: 'open_session_mcp', chosenModel: chosenModelId },
     });
@@ -277,13 +296,18 @@ async function handleOpenSession(args) {
 
 function handleRoutingStats(limit = 15) {
   const logPath = getLogFilePath();
+  const lang = resolveLanguage();
   if (!fs.existsSync(logPath)) {
     return {
       total: 0,
       byModel: {},
       byKind: {},
       recent: [],
-      tiersReference: TIERS.map((t) => ({ modelId: t.modelId, subagent: t.subagentModel, purpose: t.purpose })),
+      tiersReference: TIERS.map((t) => ({
+        modelId: t.modelId,
+        subagent: t.subagentModel,
+        purpose: lang === 'en' ? t.purposeEn || t.purpose : t.purpose,
+      })),
     };
   }
   const lines = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/).filter(Boolean);
@@ -340,7 +364,7 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: params?.protocolVersion || '2025-03-26',
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'model-router', version: '1.1.0' },
+        serverInfo: { name: 'model-router', version: '1.2.0' },
       });
     } else if (method === 'notifications/initialized') {
       // No response required for notifications
@@ -354,14 +378,14 @@ rl.on('line', async (line) => {
           {
             uri: MONITOR_URI,
             name: 'AGY Toolkit Monitor',
-            description: 'Painel ao vivo de atividades, economia, saúde e toggles do agy-toolkit',
+            description: 'Live activity, media savings, health checks, quick settings, and toggles for agy-toolkit',
             mimeType: 'text/html;profile=mcp-app',
           },
         ],
       });
     } else if (method === 'resources/read') {
       if (params?.uri !== MONITOR_URI) {
-        throw new Error(`Resource não encontrado: ${params?.uri}`);
+        throw new Error(`Resource not found: ${params?.uri}`);
       }
       const htmlPath = process.env.AGY_MONITOR_HTML || MONITOR_HTML_PATH;
       writeResponse(id, {
@@ -388,12 +412,13 @@ rl.on('line', async (line) => {
           config: cfg,
         });
         if (cfg.logDecisions) {
+          const lang = resolveLanguage();
           logActivity({
             module: 'model-router',
             action: 'route_prompt',
             status: 'ok',
-            title: `Simulação · ${args.role || 'prompt'}`,
-            detail: `→ ${res.modelId || res.subagentModel || 'inherit'} (${res.label || 'padrão'})`,
+            title: `${lang === 'en' ? 'Dry run' : 'Simulação'} · ${args.role || 'prompt'}`,
+            detail: `→ ${res.modelId || res.subagentModel || 'inherit'} (${res.label || 'default'})`,
           });
         }
         writeResponse(id, {
@@ -414,7 +439,10 @@ rl.on('line', async (line) => {
           forceHealth: false,
         });
         const s = snap.summary;
-        const summaryText = `AGY Toolkit Monitor: ${s.totalEvents} evento(s), ${s.savedLabel} economizados em mídia, ${s.routedCount} roteamento(s), ${s.alertsCount} alerta(s), fila ${snap.queue.usedPoints}/${snap.queue.maxPoints} pts.`;
+        const summaryText =
+          snap.language === 'en'
+            ? `AGY Toolkit Monitor: ${s.totalEvents} event(s), ${s.savedLabel} media saved, ${s.routedCount} routing(s), ${s.alertsCount} alert(s), queue ${snap.queue.usedPoints}/${snap.queue.maxPoints} pts.`
+            : `AGY Toolkit Monitor: ${s.totalEvents} evento(s), ${s.savedLabel} economizados em mídia, ${s.routedCount} roteamento(s), ${s.alertsCount} alerta(s), fila ${snap.queue.usedPoints}/${snap.queue.maxPoints} pts.`;
         writeResponse(id, {
           content: [{ type: 'text', text: summaryText }],
           structuredContent: snap,
@@ -426,7 +454,7 @@ rl.on('line', async (line) => {
           forceHealth: Boolean(args.forceHealth),
         });
         writeResponse(id, {
-          content: [{ type: 'text', text: `Snapshot atualizado (${snap.summary.totalEvents} eventos).` }],
+          content: [{ type: 'text', text: `Snapshot updated (${snap.summary.totalEvents} events).` }],
           structuredContent: snap,
         });
       } else if (name === 'monitor_toggle') {
@@ -438,20 +466,26 @@ rl.on('line', async (line) => {
           togglesOverride: toggles,
         });
         writeResponse(id, {
-          content: [{ type: 'text', text: `Controle ${args.target} atualizado.` }],
+          content: [{ type: 'text', text: `Control ${args.target} updated.` }],
           structuredContent: { toggles, snapshot: snap },
         });
       } else if (name === 'monitor_action') {
-        const result = await runDashboardAction(args.action, { moduleFilter: args.moduleFilter || 'all' });
+        const result = await runDashboardAction(args.action, {
+          moduleFilter: args.moduleFilter || 'all',
+          language: args.language,
+          key: args.key,
+          value: args.value,
+          dismissed: args.dismissed,
+        });
         writeResponse(id, {
-          content: [{ type: 'text', text: `Ação ${args.action} concluída.` }],
+          content: [{ type: 'text', text: `Action ${args.action} completed.` }],
           structuredContent: result,
         });
       } else {
-        writeResponse(id, null, new Error(`Tool desconhecida: ${name}`));
+        writeResponse(id, null, new Error(`Unknown tool: ${name}`));
       }
     } else {
-      writeResponse(id, null, new Error(`Método não suportado: ${method}`));
+      writeResponse(id, null, new Error(`Unsupported method: ${method}`));
     }
   } catch (err) {
     writeResponse(id, null, err);

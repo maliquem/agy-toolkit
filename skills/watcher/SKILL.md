@@ -10,7 +10,7 @@ Inspirado no padrão `--watch` do `rekursiv-ai/sagent`: mantém o worker rápido
 ## 1. Quando usar
 
 - Ao concluir uma tarefa com critérios claros de aceite (testes, build, schema, comportamento verificável), antes de reportar "pronto".
-- Complementa `/analise` (que foca em qualidade de código/`ponytail-review` antes de merge); `/watcher` foca em **evidência objetiva de conclusão**.
+- Complementa `/analise` (revisão de aderência + `ponytail-review` após cada commit e antes de merge); `/watcher` foca em **evidência objetiva de conclusão**.
 
 ## 2. Coletar insumos (1 turno em paralelo)
 
@@ -47,4 +47,4 @@ Política do Watcher (só leitura — não editar arquivos nem rodar builds):
 ## 4. Ação na sessão atual
 
 - Se o Watcher retornar `APROVADO`: encerrar e reportar à usuária.
-- Se apontar lacunas objetivas: corrigir todas, re-executar o check afetado (via `fila-build.ps1` se pesado) e encerrar — no máximo 1 rodada extra, salvo regressão real.
+- Se apontar lacunas objetivas: corrigir todas, re-executar o check afetado (via `agy-toolkit_lab/build_and_test` se pesado) e encerrar — no máximo 1 rodada extra, salvo regressão real.

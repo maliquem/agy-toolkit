@@ -15,6 +15,7 @@ export const TIERS = [
     subagentModel: 'flash_lite',
     label: 'Hydrogen Low',
     purpose: 'Consultas mecânicas, listagens, status, resumo de logs e checagens triviais',
+    purposeEn: 'Mechanical lookups, listings, status checks, log summaries, and trivial edits',
   },
   {
     index: 1,
@@ -24,6 +25,7 @@ export const TIERS = [
     subagentModel: 'flash',
     label: 'Hydrogen Medium',
     purpose: 'Tarefas focadas (1-3 arquivos), testes unitários, verificação visual de UI, browser e batch scripts',
+    purposeEn: 'Focused tasks (1-3 files), unit tests, visual UI checks, browser automation, and batch scripts',
   },
   {
     index: 2,
@@ -33,6 +35,7 @@ export const TIERS = [
     subagentModel: 'flash',
     label: 'Hydrogen High',
     purpose: 'Features multi-arquivo (3-8 arquivos), algoritmos/estruturas não triviais, refactors médios e pipeline VWF/ETE',
+    purposeEn: 'Multi-file features (3-8 files), non-trivial algorithms/parsers, medium refactors, and VWF/ETE pipelines',
   },
   {
     index: 3,
@@ -42,6 +45,7 @@ export const TIERS = [
     subagentModel: 'pro',
     label: 'Neon Medium',
     purpose: 'Design entre módulos, revisão watcher em diffs médios, Bíblia/Glossário e coordenação assíncrona',
+    purposeEn: 'Cross-module design, watcher verification on medium diffs, localization bible/glossary, and async coordination',
   },
   {
     index: 4,
@@ -51,6 +55,7 @@ export const TIERS = [
     subagentModel: 'pro',
     label: 'Neon High',
     purpose: 'Arquitetura crítica, concorrência/WAL/MVCC/recovery, recomp/Vulkan/GS/SPU2/ISO-ECC, análise e segurança',
+    purposeEn: 'Critical architecture, concurrency/WAL/MVCC/recovery, recomp/Vulkan/GS/SPU2/ISO-ECC, deep review, and security',
   },
   {
     index: 5,
@@ -60,6 +65,7 @@ export const TIERS = [
     subagentModel: 'pro',
     label: 'Neon XHigh',
     purpose: 'Bugs extremos multi-restrição (dynarec/JIT UB, deadlock sutil, auditoria completa de repositório)',
+    purposeEn: 'Extreme multi-constraint bugs (dynarec/JIT UB, subtle deadlocks, full repository audits)',
   },
   {
     index: 6,
@@ -69,6 +75,7 @@ export const TIERS = [
     subagentModel: 'pro',
     label: 'Carbon High',
     purpose: 'Escalonamento raro após falha em Neon XHigh ou pedido explícito de prosa literária máxima / arbitragem',
+    purposeEn: 'Rare escalation after Neon XHigh failure or explicit request for maximum literary prose / arbitration',
   },
 ];
 
@@ -98,7 +105,8 @@ export const DEFAULT_USER_CONFIG = {
 };
 
 export function getUserConfigPath() {
-  return path.join(os.homedir(), '.gemini', 'config', 'model-router.json');
+  const cfgDir = process.env.AGY_TOOLKIT_CONFIG_DIR || path.join(os.homedir(), '.gemini', 'config');
+  return path.join(cfgDir, 'model-router.json');
 }
 
 export function loadRouterConfig() {

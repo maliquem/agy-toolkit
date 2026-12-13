@@ -17,8 +17,9 @@
       "args": ["${PLUGIN_ROOT}/modules/recomp-lab/bin/server.mjs"]
     },
     "code": {
-      "command": "K:\\src\\ripwire-0.6.10-windows-x64\\ripwire.exe",
+      "command": "node",
       "args": [
+        "${PLUGIN_ROOT}/modules/shared/ripwire-launcher.mjs",
         "--mcp",
         "--mcp-tools=for,find_symbol,find_referencing_symbols,fetch_body,impact,affected,slice,edit_check,quality_delta,doc_drift,batch"
       ]

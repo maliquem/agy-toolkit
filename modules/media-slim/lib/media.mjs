@@ -28,7 +28,8 @@ export const FULL_RES_PROMPT_RE = /\[(full-res|no-slim|original-img)\]/i;
 export const FULL_RES_PATH_RE = /(?:^|[\\/._-])(ocr(?:_1x|_raw)?|full[-_]?res|1x_nativo|gold(?:en)?|ouro|dourad[oa]|gs-dumps-ref)(?:$|[\\/._-])/i;
 
 export function loadConfig() {
-  const cfgPath = path.join(os.homedir(), '.gemini', 'config', 'media-slim.json');
+  const cfgDir = process.env.AGY_TOOLKIT_CONFIG_DIR || path.join(os.homedir(), '.gemini', 'config');
+  const cfgPath = path.join(cfgDir, 'media-slim.json');
   try {
     if (!fs.existsSync(cfgPath)) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));

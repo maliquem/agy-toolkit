@@ -11,7 +11,8 @@ export const DEFAULT_CONFIG = Object.freeze({
 });
 
 export function loadConfig() {
-  const cfgPath = path.join(os.homedir(), '.gemini', 'config', 'inbox-and-cache-guard.json');
+  const cfgDir = process.env.AGY_TOOLKIT_CONFIG_DIR || path.join(os.homedir(), '.gemini', 'config');
+  const cfgPath = path.join(cfgDir, 'inbox-and-cache-guard.json');
   try {
     if (!fs.existsSync(cfgPath)) return { ...DEFAULT_CONFIG };
     const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));

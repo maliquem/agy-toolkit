@@ -4,6 +4,7 @@ import readline from 'node:readline';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { logActivity } from '../../shared/activity.mjs';
+import { resolveLanguage } from '../../shared/settings.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -47,15 +48,16 @@ function inspectItem(rawPath, rotulo) {
   };
 }
 
-function openInWindows(targetPath, modo = 'padrao') {
+function openInWindows(targetPath, rawModo = 'padrao') {
   const fullPath = normalizePath(targetPath);
   if (!fullPath || !fs.existsSync(fullPath)) {
-    throw new Error(`Caminho não encontrado: ${fullPath || targetPath}`);
+    throw new Error(`Path not found: ${fullPath || targetPath}`);
   }
   const isDir = fs.statSync(fullPath).isDirectory();
+  const modoNorm = String(rawModo || 'padrao').toLowerCase() === 'explorer' ? 'explorer' : 'padrao';
 
-  if (modo === 'explorer' || isDir) {
-    // windowsVerbatimArguments evita que o Node transforme `/select,C:\a b\f` em `"/select,C:\a b\f"` (que faz o Explorer abrir Documentos)
+  if (modoNorm === 'explorer' || isDir) {
+    // windowsVerbatimArguments avoids Node quoting `/select,C:\a b\f` into `"/select,C:\a b\f"` (which makes Explorer open Documents)
     const arg = isDir ? `"${fullPath}"` : `/select,"${fullPath}"`;
     const child = spawn('explorer.exe', [arg], {
       detached: true,
@@ -67,7 +69,7 @@ function openInWindows(targetPath, modo = 'padrao') {
     return { ok: true, modo: 'explorer', caminho: fullPath };
   }
 
-  // Pass path via env var + -FilePath (Start-Process não tem -LiteralPath) para evitar injeção de shell
+  // Pass path via env var + -FilePath (Start-Process has no -LiteralPath) to avoid shell injection
   execFileSync(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:AGY_OPEN_TARGET'],
@@ -76,7 +78,7 @@ function openInWindows(targetPath, modo = 'padrao') {
       timeout: 8000,
       stdio: ['ignore', 'ignore', 'pipe'],
       env: { ...process.env, AGY_OPEN_TARGET: fullPath },
-    }
+    },
   );
   return { ok: true, modo: 'padrao', caminho: fullPath };
 }
@@ -84,21 +86,37 @@ function openInWindows(targetPath, modo = 'padrao') {
 const TOOLS = [
   {
     name: 'mostrar_atalhos',
-    title: 'Atalhos para abrir no Windows',
+    title: 'Windows File & Folder Shortcuts',
     description:
-      'Mostra um card compacto inline no chat com botões clicáveis (Abrir no App Padrão, Abrir no Explorer e Copiar caminho) para arquivos, HTMLs ou pastas locais.',
+      'Displays a compact inline chat card with clickable buttons (Open in Default App / Browser, Open in Explorer, Copy Path) for local files, HTML reports, or folders. Accepts Portuguese (`caminho`/`rotulo`/`itens`) or English (`path`/`label`/`items`) parameters.',
     inputSchema: {
       type: 'object',
       properties: {
-        caminho: { type: 'string', description: 'Caminho único (atalho quando há só 1 item)' },
-        rotulo: { type: 'string', description: 'Rótulo opcional para caminho único' },
+        caminho: { type: 'string', description: 'Single local path (shortcut for 1 item).' },
+        rotulo: { type: 'string', description: 'Optional label for single item.' },
+        path: { type: 'string', description: 'English alias for `caminho`.' },
+        label: { type: 'string', description: 'English alias for `rotulo`.' },
         itens: {
           type: 'array',
-          description: 'Lista de arquivos/pastas para exibir no card',
+          description: 'List of files/folders to display in the card.',
           items: {
             type: 'object',
-            required: ['caminho'],
             properties: {
+              caminho: { type: 'string' },
+              rotulo: { type: 'string' },
+              path: { type: 'string' },
+              label: { type: 'string' },
+            },
+          },
+        },
+        items: {
+          type: 'array',
+          description: 'English alias for `itens`.',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              label: { type: 'string' },
               caminho: { type: 'string' },
               rotulo: { type: 'string' },
             },
@@ -112,18 +130,23 @@ const TOOLS = [
   },
   {
     name: 'abrir_externo',
-    title: 'Abrir arquivo ou pasta no Windows',
+    title: 'Open file or folder in Windows',
     description:
-      'Abre imediatamente um caminho local no app padrão do Windows (ex.: HTML no navegador) ou seleciona no Windows Explorer.',
+      'Immediately opens a local file in its default Windows application (e.g., HTML in browser) or selects/opens it in Windows Explorer.',
     inputSchema: {
       type: 'object',
-      required: ['caminho'],
       properties: {
-        caminho: { type: 'string', description: 'Caminho absoluto do arquivo ou pasta' },
+        caminho: { type: 'string', description: 'Absolute path to file or folder.' },
+        path: { type: 'string', description: 'English alias for `caminho`.' },
         modo: {
           type: 'string',
-          enum: ['padrao', 'explorer'],
-          description: 'padrao = app padrão do Windows; explorer = abrir/selecionar no Windows Explorer',
+          enum: ['padrao', 'default', 'explorer'],
+          description: 'padrao/default = default Windows app; explorer = open/select in Windows Explorer.',
+        },
+        mode: {
+          type: 'string',
+          enum: ['default', 'padrao', 'explorer'],
+          description: 'English alias for `modo`.',
         },
       },
     },
@@ -131,52 +154,59 @@ const TOOLS = [
 ];
 
 function handleToolCall(name, args = {}) {
+  const lang = resolveLanguage();
+
   if (name === 'mostrar_atalhos') {
     const rawList = [];
-    if (Array.isArray(args.itens)) {
-      for (const it of args.itens) {
-        if (it?.caminho) rawList.push({ caminho: it.caminho, rotulo: it.rotulo });
-      }
+    const listArg = Array.isArray(args.itens) ? args.itens : Array.isArray(args.items) ? args.items : [];
+    for (const it of listArg) {
+      const p = it?.caminho || it?.path;
+      const lbl = it?.rotulo || it?.label;
+      if (p) rawList.push({ caminho: p, rotulo: lbl });
     }
-    if (args.caminho) {
-      rawList.push({ caminho: args.caminho, rotulo: args.rotulo });
+    const singlePath = args.caminho || args.path;
+    if (singlePath) {
+      rawList.push({ caminho: singlePath, rotulo: args.rotulo || args.label });
     }
     const itens = rawList.map((r) => inspectItem(r.caminho, r.rotulo)).filter(Boolean);
     if (!itens.length) {
-      throw new Error('Informe ao menos um caminho em `caminho` ou `itens`.');
+      throw new Error('Provide at least one path in `caminho`/`path` or `itens`/`items`.');
     }
+    const missingTxt = lang === 'en' ? ' (not found)' : ' (não encontrado)';
     const summary = itens
-      .map((i) => `- ${i.rotulo}: ${i.caminho}${i.existe ? '' : ' (não encontrado)'}`)
+      .map((i) => `- ${i.rotulo}: ${i.caminho}${i.existe ? '' : missingTxt}`)
       .join('\n');
     logActivity({
       module: 'windows',
       action: 'mostrar_atalhos',
       status: 'ok',
-      title: `Atalhos · ${itens.length} item(ns)`,
+      title: lang === 'en' ? `Shortcuts · ${itens.length} item(s)` : `Atalhos · ${itens.length} item(ns)`,
       detail: itens.slice(0, 3).map((i) => i.rotulo).join(', '),
     });
     return {
-      content: [{ type: 'text', text: `Atalhos prontos:\n${summary}` }],
-      structuredContent: { itens },
+      content: [{ type: 'text', text: `${lang === 'en' ? 'Shortcuts ready' : 'Atalhos prontos'}:\n${summary}` }],
+      structuredContent: { itens, lang },
     };
   }
 
   if (name === 'abrir_externo') {
-    const res = openInWindows(args.caminho, args.modo || 'padrao');
+    const target = args.caminho || args.path;
+    const mode = args.modo || args.mode || 'padrao';
+    const res = openInWindows(target, mode);
     logActivity({
       module: 'windows',
       action: 'abrir_externo',
       status: 'ok',
-      title: `Abrir (${res.modo})`,
+      title: lang === 'en' ? `Open (${res.modo === 'explorer' ? 'explorer' : 'default'})` : `Abrir (${res.modo})`,
       detail: path.basename(res.caminho) || res.caminho,
     });
     return {
-      content: [{ type: 'text', text: `Aberto (${res.modo}): ${res.caminho}` }],
+      content: [{ type: 'text', text: `${lang === 'en' ? 'Opened' : 'Aberto'} (${res.modo}): ${res.caminho}` }],
       structuredContent: res,
     };
   }
 
-  throw new Error(`Tool desconhecida: ${name}`);
+  throw new Error(`Unknown tool: ${name}`);
 }
 
 function send(msg) {
@@ -193,7 +223,7 @@ function handleRequest(req) {
         result: {
           protocolVersion: params?.protocolVersion || '2025-03-26',
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'abrir-windows', version: '1.0.0' },
+          serverInfo: { name: 'abrir-windows', version: '1.2.0' },
         },
       });
     }
@@ -211,8 +241,8 @@ function handleRequest(req) {
           resources: [
             {
               uri: APP_URI,
-              name: 'Abrir no Windows',
-              description: 'Card compacto com botões para abrir arquivos no app padrão ou Explorer',
+              name: 'Open in Windows',
+              description: 'Compact card with clickable buttons to open files in the default app or Windows Explorer',
               mimeType: 'text/html;profile=mcp-app',
             },
           ],
@@ -220,7 +250,7 @@ function handleRequest(req) {
       });
     }
     if (method === 'resources/read') {
-      if (params?.uri !== APP_URI) throw new Error(`Resource não encontrado: ${params?.uri}`);
+      if (params?.uri !== APP_URI) throw new Error(`Resource not found: ${params?.uri}`);
       return send({
         jsonrpc: '2.0',
         id,
@@ -237,7 +267,7 @@ function handleRequest(req) {
       });
     }
     if (id !== undefined) {
-      send({ jsonrpc: '2.0', id, error: { code: -32601, message: `Método não suportado: ${method}` } });
+      send({ jsonrpc: '2.0', id, error: { code: -32601, message: `Unsupported method: ${method}` } });
     }
   } catch (err) {
     if (id !== undefined) {

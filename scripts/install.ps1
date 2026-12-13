@@ -1,24 +1,129 @@
 ﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
-Instala ou atualiza o mega-plugin `agy-toolkit` em ~/.gemini/config/plugins/agy-toolkit
-e sincroniza scripts auxiliares (preparo-medicao.ps1).
+Installs or updates the unified `agy-toolkit` mega-plugin into ~/.gemini/config/plugins/agy-toolkit,
+syncs helper scripts, and optionally installs all external dependencies on first install.
 
-Opções:
-  -RemoverLegados   Remove os 8 plugins separados antigos (evita duplicação de hooks/MCPs/skills).
-  -AplicarConfigs   Aplica templates em ~/.gemini/config/agy-guard.json, hooks.json e %APPDATA%/rtk/config.toml.
+Options / Opções:
+  -Lang auto|en|pt       UI & installer language (default: auto-detect saved config / Windows locale).
+  -InstallDeps           Automatically install all missing dependencies (alias: -InstalarDependencias).
+  -SkipDeps              Skip dependency installation prompt (alias: -PularDependencias).
+  -InstallDepsOnly       Skip plugin copy and only check/install dependencies (alias: -ApenasDependencias).
+  -RemoveLegacy          Remove the 8 legacy split plugins (alias: -RemoverLegados).
+  -ApplyConfigs          Safely merge/apply config templates with backups (alias: -AplicarConfigs).
+  -Yes                   Non-interactive mode (accept defaults without prompting; alias: -NaoInterativo).
 #>
 param(
+    [ValidateSet('auto', 'pt', 'en')]
+    [string]$Lang = 'auto',
+
+    [Alias('RemoveLegacy')]
     [switch]$RemoverLegados,
-    [switch]$AplicarConfigs
+
+    [Alias('ApplyConfigs')]
+    [switch]$AplicarConfigs,
+
+    [Alias('InstallDeps')]
+    [switch]$InstalarDependencias,
+
+    [Alias('SkipDeps')]
+    [switch]$PularDependencias,
+
+    [Alias('ApenasDependencias')]
+    [switch]$InstallDepsOnly,
+
+    [Alias('NaoInterativo', 'NonInteractive')]
+    [switch]$Yes
 )
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$PluginsDir = Join-Path $HOME '.gemini\config\plugins'
+$ConfigDir = Join-Path $HOME '.gemini\config'
+$PluginsDir = Join-Path $ConfigDir 'plugins'
 $TargetDir = Join-Path $PluginsDir 'agy-toolkit'
 $ClaudeScripts = Join-Path $HOME '.claude\scripts'
+$ToolkitSettingsPath = Join-Path $ConfigDir 'agy-toolkit.json'
 $Legados = @('abrir-windows', 'workflow', 'model-router', 'media-slim', 'inbox-and-cache-guard', 'dev-toolbox', 'recomp-lab', 'ripwire')
+
+function Resolve-InstallerLanguage([string]$Requested) {
+    if ($Requested -eq 'pt' -or $Requested -eq 'en') { return $Requested }
+    if (Test-Path -LiteralPath $ToolkitSettingsPath) {
+        try {
+            $saved = Get-Content -LiteralPath $ToolkitSettingsPath -Raw | ConvertFrom-Json
+            $l = [string]$saved.language
+            if ($l -match '^pt') { return 'pt' }
+            if ($l -match '^en') { return 'en' }
+        } catch {}
+    }
+    try {
+        if ((Get-UICulture).Name -match '^pt') { return 'pt' }
+    } catch {}
+    return 'en'
+}
+
+$UiLang = Resolve-InstallerLanguage $Lang
+
+$Strings = @{
+    pt = @{
+        Syncing             = 'Sincronizando mega-plugin em {0} ...'
+        PreparoSynced       = 'preparo-medicao.ps1 sincronizado em {0}'
+        LegacyRemoved       = 'Removido plugin legado substituído: {0}'
+        LegacyRemoveWarn    = 'Não foi possível remover {0} agora (em uso): {1}'
+        BackupCreated       = 'Backup criado: {0}'
+        ConfigsApplied      = 'Templates aplicados com segurança (agy-guard.json, hooks.json [merge], rtk/config.toml).'
+        LangSaved           = 'Idioma salvo em {0}: {1}'
+        DepsHeader          = 'Verificando dependências do AGY Toolkit:'
+        DepsAllOk           = 'Todas as dependências já estão instaladas e prontas!'
+        FirstInstallPrompt  = 'Primeira instalação detectada! Deseja instalar automaticamente todas as {0} dependência(s) faltante(s) agora? [S/n]'
+        DepsOnlyPrompt      = 'Foram encontradas {0} dependência(s) faltante(s). Deseja instalá-las agora? [S/n]'
+        YesHint             = 'Digite S (sim) ou N (não)'
+        DepsSkipped         = 'Instalação de dependências pulada. Você pode rodar depois com: pwsh -NoProfile -File "{0}" -InstallDepsOnly'
+        DepsMissingTip      = 'Dica: {0} dependência(s) faltando ({1}). Rode com -InstallDeps para instalar automaticamente.'
+        InstallingDep       = 'Instalando {0} ...'
+        DepInstalled        = '{0} instalado com sucesso.'
+        DepFailed           = 'Falha ao instalar {0}: {1}'
+        WingetMissing       = 'winget não encontrado — instale {0} manualmente.'
+        ShaVerifyOk         = 'SHA-256 verificado para {0}.'
+        ShaVerifyFail       = 'SHA-256 divergente para {0}! Download abortado por segurança.'
+        ShaMissingWarn      = 'Checksum oficial não encontrado na release de {0}; continuando com download HTTPS oficial.'
+        PathAdded           = 'Adicionado ao PATH do usuário: {0}'
+        Done                = 'Concluído! Reinicie o Antigravity (ou abra uma nova conversa) para carregar o AGY Toolkit.'
+        FinalCheck          = 'Resumo final das dependências:'
+    }
+    en = @{
+        Syncing             = 'Syncing mega-plugin to {0} ...'
+        PreparoSynced       = 'preparo-medicao.ps1 synced to {0}'
+        LegacyRemoved       = 'Removed replaced legacy plugin: {0}'
+        LegacyRemoveWarn    = 'Could not remove {0} right now (in use): {1}'
+        BackupCreated       = 'Backup created: {0}'
+        ConfigsApplied      = 'Config templates safely applied (agy-guard.json, hooks.json [merged], rtk/config.toml).'
+        LangSaved           = 'Language saved to {0}: {1}'
+        DepsHeader          = 'Checking AGY Toolkit dependencies:'
+        DepsAllOk           = 'All dependencies are already installed and ready!'
+        FirstInstallPrompt  = 'First-time install detected! Would you like to automatically install all {0} missing dependency(ies) now? [Y/n]'
+        DepsOnlyPrompt      = 'Found {0} missing dependency(ies). Install them now? [Y/n]'
+        YesHint             = 'Enter Y (yes) or N (no)'
+        DepsSkipped         = 'Dependency installation skipped. You can run it anytime with: pwsh -NoProfile -File "{0}" -InstallDepsOnly'
+        DepsMissingTip      = 'Tip: {0} missing dependency(ies) ({1}). Run with -InstallDeps to install automatically.'
+        InstallingDep       = 'Installing {0} ...'
+        DepInstalled        = '{0} installed successfully.'
+        DepFailed           = 'Failed to install {0}: {1}'
+        WingetMissing       = 'winget not found — please install {0} manually.'
+        ShaVerifyOk         = 'SHA-256 verified for {0}.'
+        ShaVerifyFail       = 'SHA-256 mismatch for {0}! Aborting download for safety.'
+        ShaMissingWarn      = 'No official checksum file found for {0}; continuing with official HTTPS release asset.'
+        PathAdded           = 'Added to User PATH: {0}'
+        Done                = 'Done! Restart Antigravity (or start a new conversation) to load AGY Toolkit.'
+        FinalCheck          = 'Final dependency summary:'
+    }
+}
+
+function T([string]$Key, [object[]]$FmtArgs = @()) {
+    $tmpl = $Strings[$UiLang][$Key]
+    if (-not $tmpl) { return $Key }
+    if ($FmtArgs.Count -gt 0) { return ($tmpl -f $FmtArgs) }
+    return $tmpl
+}
 
 function Stop-PluginNodeProcesses([string[]]$names) {
     $re = '\\.gemini\\config\\plugins\\(' + ($names -join '|') + ')\\'
@@ -28,50 +133,476 @@ function Stop-PluginNodeProcesses([string[]]$names) {
     Start-Sleep -Milliseconds 350
 }
 
-Write-Host "[install] Sincronizando mega-plugin em $TargetDir ..."
-Stop-PluginNodeProcesses (@('agy-toolkit') + $(if ($RemoverLegados) { $Legados } else { @() }))
-
-New-Item -ItemType Directory -Force $TargetDir | Out-Null
-foreach ($sub in @('rules', 'skills', 'modules')) {
-    $subTarget = Join-Path $TargetDir $sub
-    if (Test-Path -LiteralPath $subTarget) {
-        try { Remove-Item -LiteralPath $subTarget -Recurse -Force -ErrorAction Stop } catch {}
+function Add-ToUserPath([string]$Dir) {
+    $norm = $Dir.TrimEnd('\')
+    $curUser = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $parts = @()
+    if ($curUser) { $parts = $curUser -split ';' | Where-Object { $_ } }
+    if (-not ($parts | Where-Object { $_.TrimEnd('\') -ieq $norm })) {
+        $next = (($parts + $norm) -join ';')
+        [Environment]::SetEnvironmentVariable('Path', $next, 'User')
+        Write-Host "[install] $(T 'PathAdded' @($norm))" -ForegroundColor Cyan
+    }
+    if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -ieq $norm })) {
+        $env:Path = "$norm;$env:Path"
     }
 }
 
-foreach ($item in @('plugin.json', 'hooks.json', 'mcp_config.json', 'rules', 'skills', 'modules')) {
-    $src = Join-Path $RepoRoot $item
-    if (Test-Path -LiteralPath $src) {
-        Copy-Item -LiteralPath $src -Destination (Join-Path $TargetDir $item) -Recurse -Force
+function Backup-FileIfExists([string]$FilePath) {
+    if (Test-Path -LiteralPath $FilePath) {
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $bak = "$FilePath.bak.$stamp"
+        Copy-Item -LiteralPath $FilePath -Destination $bak -Force
+        Write-Host "[install] $(T 'BackupCreated' @($bak))" -ForegroundColor DarkGray
     }
 }
 
-# Sincroniza preparo-medicao.ps1
-New-Item -ItemType Directory -Force $ClaudeScripts | Out-Null
-Copy-Item -LiteralPath (Join-Path $RepoRoot 'scripts\preparo-medicao.ps1') -Destination (Join-Path $ClaudeScripts 'preparo-medicao.ps1') -Force
-Write-Host "[install] preparo-medicao.ps1 sincronizado em $ClaudeScripts"
+function Save-ToolkitLanguage([string]$LangCode) {
+    if ($LangCode -ne 'pt' -and $LangCode -ne 'en') { return }
+    $mapped = if ($LangCode -eq 'pt') { 'pt-BR' } else { 'en' }
+    New-Item -ItemType Directory -Force $ConfigDir | Out-Null
+    $obj = [ordered]@{}
+    if (Test-Path -LiteralPath $ToolkitSettingsPath) {
+        try {
+            $parsed = Get-Content -LiteralPath $ToolkitSettingsPath -Raw | ConvertFrom-Json -AsHashtable
+            if ($parsed -is [hashtable]) {
+                foreach ($k in $parsed.Keys) { $obj[$k] = $parsed[$k] }
+            }
+        } catch {}
+    }
+    $obj['language'] = $mapped
+    ($obj | ConvertTo-Json -Depth 10) + "`n" | Set-Content -LiteralPath $ToolkitSettingsPath -Encoding utf8NoBOM
+    Write-Host "[install] $(T 'LangSaved' @($ToolkitSettingsPath, $mapped))"
+}
 
-if ($RemoverLegados) {
-    foreach ($old in $Legados) {
-        $p = Join-Path $PluginsDir $old
-        if (Test-Path -LiteralPath $p) {
+function Merge-AiMemoryHooksTemplate {
+    $hooksPath = Join-Path $ConfigDir 'hooks.json'
+    $tmplPath = Join-Path $RepoRoot 'config-templates\ai-memory-hooks.json'
+    if (-not (Test-Path -LiteralPath $tmplPath)) { return }
+
+    $rawTmpl = (Get-Content -LiteralPath $tmplPath -Raw).Replace('${LOCALAPPDATA}', ($env:LOCALAPPDATA -replace '\\', '\\'))
+    $tmplObj = $rawTmpl | ConvertFrom-Json -AsHashtable
+
+    $existing = [ordered]@{}
+    if (Test-Path -LiteralPath $hooksPath) {
+        Backup-FileIfExists $hooksPath
+        try {
+            $parsed = Get-Content -LiteralPath $hooksPath -Raw | ConvertFrom-Json -AsHashtable
+            if ($parsed -is [hashtable]) {
+                foreach ($k in $parsed.Keys) { $existing[$k] = $parsed[$k] }
+            }
+        } catch {
+            Write-Warning "[install] hooks.json could not be parsed; writing clean template after backup."
+        }
+    }
+    if ($tmplObj.ContainsKey('ai-memory')) {
+        $existing['ai-memory'] = $tmplObj['ai-memory']
+    }
+    New-Item -ItemType Directory -Force $ConfigDir | Out-Null
+    ($existing | ConvertTo-Json -Depth 12) + "`n" | Set-Content -LiteralPath $hooksPath -Encoding utf8NoBOM
+}
+
+function Ensure-RtkConfig {
+    $rtkDir = Join-Path $env:APPDATA 'rtk'
+    $tomlPath = Join-Path $rtkDir 'config.toml'
+    $tmplPath = Join-Path $RepoRoot 'config-templates\rtk-config.toml'
+    New-Item -ItemType Directory -Force $rtkDir | Out-Null
+
+    if (-not (Test-Path -LiteralPath $tomlPath)) {
+        if (Test-Path -LiteralPath $tmplPath) {
+            Copy-Item -LiteralPath $tmplPath -Destination $tomlPath -Force
+        } else {
+            "[hooks]`nexclude_commands = [`"ls`"]`n" | Set-Content -LiteralPath $tomlPath -Encoding utf8NoBOM
+        }
+        return
+    }
+    $text = Get-Content -LiteralPath $tomlPath -Raw
+    if ($text -match 'exclude_commands\s*=\s*\[[^\]]*["'']ls["'']') { return }
+
+    Backup-FileIfExists $tomlPath
+    if ($text -match '(?m)^exclude_commands\s*=\s*\[([^\]]*)\]') {
+        $inner = $Matches[1].Trim()
+        $updated = if ($inner) { "exclude_commands = [$inner, `"ls`"]" } else { 'exclude_commands = ["ls"]' }
+        $text = [regex]::Replace($text, '(?m)^exclude_commands\s*=\s*\[[^\]]*\]', $updated, 1)
+    } elseif ($text -match '(?m)^\[hooks\]') {
+        $text = [regex]::Replace($text, '(?m)^\[hooks\]\r?\n', "[hooks]`nexclude_commands = [`"ls`"]`n", 1)
+    } else {
+        $text = $text.TrimEnd() + "`n`n[hooks]`nexclude_commands = [`"ls`"]`n"
+    }
+    $text | Set-Content -LiteralPath $tomlPath -Encoding utf8NoBOM
+}
+
+function Test-CommandExists([string]$Cmd, [string[]]$ArgsList = @('--version')) {
+    try {
+        $null = & $Cmd @ArgsList 2>&1
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    }
+}
+
+function Get-DependencyStatus {
+    $localApp = $env:LOCALAPPDATA
+    $rgOk = (Test-CommandExists 'rg') -or (Test-Path (Join-Path $localApp 'Microsoft\WinGet\Links\rg.exe'))
+    $fdOk = (Test-CommandExists 'fd') -or (Test-Path (Join-Path $localApp 'Microsoft\WinGet\Links\fd.exe'))
+
+    $ffmpegOk = Test-CommandExists 'ffmpeg' @('-version')
+    if (-not $ffmpegOk) {
+        $wgPkgs = Join-Path $localApp 'Microsoft\WinGet\Packages'
+        if (Test-Path $wgPkgs) {
+            $found = Get-ChildItem -LiteralPath $wgPkgs -Directory -Filter '*FFmpeg*' -ErrorAction SilentlyContinue |
+                ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -Filter 'ffmpeg.exe' -ErrorAction SilentlyContinue } |
+                Select-Object -First 1
+            if ($found) { $ffmpegOk = $true }
+        }
+    }
+
+    $pillowOk = $false
+    try {
+        $null = & python -I -c "import PIL" 2>&1
+        if ($LASTEXITCODE -eq 0) { $pillowOk = $true }
+    } catch {}
+
+    $ripwireOk = (Test-Path (Join-Path $localApp 'Programs\ripwire\ripwire.exe')) -or
+                 (Test-Path (Join-Path $HOME '.cargo\bin\ripwire.exe')) -or
+                 (Test-CommandExists 'ripwire')
+
+    $aiMemHooksOk = $false
+    $hooksPath = Join-Path $ConfigDir 'hooks.json'
+    if (Test-Path -LiteralPath $hooksPath) {
+        try {
+            $hObj = Get-Content -LiteralPath $hooksPath -Raw | ConvertFrom-Json
+            $ss = $hObj.'ai-memory'.SessionStart
+            if ($ss -and ($ss | Where-Object { $_.type -eq 'command' })) { $aiMemHooksOk = $true }
+        } catch {}
+    }
+
+    $rtkBinOk = (Test-Path (Join-Path $localApp 'Programs\rtk\rtk.exe')) -or (Test-CommandExists 'rtk')
+    $rtkCfgOk = $false
+    $rtkToml = Join-Path $env:APPDATA 'rtk\config.toml'
+    if (Test-Path -LiteralPath $rtkToml) {
+        $txt = Get-Content -LiteralPath $rtkToml -Raw
+        if ($txt -match 'exclude_commands\s*=\s*\[[^\]]*["'']ls["'']') { $rtkCfgOk = $true }
+    }
+
+    $ponytailDir = Join-Path $PluginsDir 'ponytail'
+    $ponytailCfg = Join-Path $env:APPDATA 'ponytail\config.json'
+    $ponytailOk = (Test-Path -LiteralPath (Join-Path $ponytailDir 'skills\ponytail-review\SKILL.md')) -and
+                  (Test-Path -LiteralPath (Join-Path $ponytailDir 'skills\ponytail-audit\SKILL.md')) -and
+                  (Test-Path -LiteralPath (Join-Path $ponytailDir 'rules\AGENTS.md')) -and
+                  (Test-Path -LiteralPath $ponytailCfg)
+
+    return @(
+        [pscustomobject]@{ Id = 'rg';        Label = 'ripgrep (rg)';         Ok = $rgOk }
+        [pscustomobject]@{ Id = 'fd';        Label = 'fd-find (fd)';         Ok = $fdOk }
+        [pscustomobject]@{ Id = 'ffmpeg';    Label = 'ffmpeg';               Ok = $ffmpegOk }
+        [pscustomobject]@{ Id = 'pillow';    Label = 'Python + Pillow';      Ok = $pillowOk }
+        [pscustomobject]@{ Id = 'ripwire';   Label = 'ripwire';              Ok = $ripwireOk }
+        [pscustomobject]@{ Id = 'ai-memory'; Label = 'ai-memory hooks';      Ok = $aiMemHooksOk }
+        [pscustomobject]@{ Id = 'rtk';       Label = 'rtk + config';         Ok = ($rtkBinOk -and $rtkCfgOk) }
+        [pscustomobject]@{ Id = 'ponytail';  Label = 'Ponytail (Full mode)'; Ok = $ponytailOk }
+    )
+}
+
+function Show-DependencyTable($Deps) {
+    foreach ($d in $Deps) {
+        if ($d.Ok) {
+            Write-Host ("  [OK]      {0}" -f $d.Label) -ForegroundColor Green
+        } else {
+            Write-Host ("  [MISSING] {0}" -f $d.Label) -ForegroundColor Yellow
+        }
+    }
+}
+
+function Install-WingetPackage([string]$PkgId, [string]$Label) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Warning "[install] $(T 'WingetMissing' @($Label))"
+        return $false
+    }
+    Write-Host "[install] $(T 'InstallingDep' @($Label))" -ForegroundColor Cyan
+    & winget install -e --id $PkgId --accept-package-agreements --accept-source-agreements --silent
+    if ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq -1978335189) {
+        Write-Host "[install] $(T 'DepInstalled' @($Label))" -ForegroundColor Green
+        return $true
+    }
+    Write-Warning "[install] $(T 'DepFailed' @($Label, "winget exit $LASTEXITCODE"))"
+    return $false
+}
+
+function Verify-DownloadSha256([string]$FilePath, [string]$AssetName, [object[]]$Assets, [string]$Label) {
+    $sumAsset = $Assets | Where-Object {
+        $_.name -eq "$AssetName.sha256" -or
+        $_.name -eq "$AssetName.sha256sum" -or
+        $_.name -match 'checksums|sha256sums|SHA256SUMS'
+    } | Select-Object -First 1
+
+    if (-not $sumAsset) {
+        Write-Warning "[install] $(T 'ShaMissingWarn' @($Label))"
+        return $true
+    }
+    $sumText = (Invoke-RestMethod -Uri $sumAsset.browser_download_url -Headers @{ 'User-Agent' = 'agy-toolkit-installer' }) -as [string]
+    $expected = ''
+    foreach ($line in ($sumText -split "`r?`n")) {
+        $t = $line.Trim()
+        if (-not $t) { continue }
+        if ($t -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
+            if ($Matches[2].Trim().EndsWith($AssetName)) { $expected = $Matches[1].ToLower(); break }
+        } elseif ($t -match '^([0-9a-fA-F]{64})$' -and $sumAsset.name -like "$AssetName*") {
+            $expected = $Matches[1].ToLower(); break
+        }
+    }
+    if (-not $expected) {
+        Write-Warning "[install] $(T 'ShaMissingWarn' @($Label))"
+        return $true
+    }
+    $actual = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash.ToLower()
+    if ($actual -ne $expected) {
+        Write-Error (T 'ShaVerifyFail' @($AssetName))
+        return $false
+    }
+    Write-Host "[install] $(T 'ShaVerifyOk' @($AssetName))" -ForegroundColor DarkGreen
+    return $true
+}
+
+function Install-GitHubZipBinary([string]$Repo, [string]$AssetRegex, [string]$ExeName, [string]$DestDir, [string]$Label) {
+    Write-Host "[install] $(T 'InstallingDep' @($Label))" -ForegroundColor Cyan
+    $tmpDir = Join-Path ([IO.Path]::GetTempPath()) ("agy-dl-$ExeName-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force $tmpDir | Out-Null
+    try {
+        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ 'User-Agent' = 'agy-toolkit-installer' }
+        $asset = $rel.assets | Where-Object { $_.name -match $AssetRegex } | Select-Object -First 1
+        if (-not $asset) { throw "Matching Windows release asset not found in $Repo." }
+
+        $zipPath = Join-Path $tmpDir $asset.name
+        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath -Headers @{ 'User-Agent' = 'agy-toolkit-installer' }
+        if (-not (Verify-DownloadSha256 $zipPath $asset.name $rel.assets $Label)) { return $false }
+
+        $extDir = Join-Path $tmpDir 'extract'
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extDir -Force
+        $bin = Get-ChildItem -LiteralPath $extDir -Recurse -Filter $ExeName | Select-Object -First 1
+        if (-not $bin) { throw "$ExeName not found inside $($asset.name)." }
+
+        New-Item -ItemType Directory -Force $DestDir | Out-Null
+        $destExe = Join-Path $DestDir $ExeName
+        Copy-Item -LiteralPath $bin.FullName -Destination $destExe -Force
+        Add-ToUserPath $DestDir
+        Write-Host "[install] $(T 'DepInstalled' @($Label))" -ForegroundColor Green
+        return $true
+    } catch {
+        Write-Warning "[install] $(T 'DepFailed' @($Label, $_.Exception.Message))"
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-MissingDependencies($Deps) {
+    $missingIds = @($Deps | Where-Object { -not $_.Ok } | ForEach-Object { $_.Id })
+    if ($missingIds.Count -eq 0) { return }
+
+    if ($missingIds -contains 'rg')     { $null = Install-WingetPackage 'BurntSushi.ripgrep.MSVC' 'ripgrep (rg)' }
+    if ($missingIds -contains 'fd')     { $null = Install-WingetPackage 'sharkdp.fd' 'fd-find (fd)' }
+    if ($missingIds -contains 'ffmpeg') { $null = Install-WingetPackage 'Gyan.FFmpeg' 'ffmpeg' }
+
+    if ($missingIds -contains 'pillow') {
+        $hasPy = Test-CommandExists 'python' @('--version')
+        if (-not $hasPy) {
+            $null = Install-WingetPackage 'Python.Python.3.12' 'Python 3.12'
+        }
+        Write-Host "[install] $(T 'InstallingDep' @('Python + Pillow'))" -ForegroundColor Cyan
+        try {
+            & python -m pip install --upgrade pillow
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "[install] $(T 'DepInstalled' @('Python + Pillow'))" -ForegroundColor Green
+            } else {
+                Write-Warning "[install] $(T 'DepFailed' @('Python + Pillow', "pip exit $LASTEXITCODE"))"
+            }
+        } catch {
+            Write-Warning "[install] $(T 'DepFailed' @('Python + Pillow', $_.Exception.Message))"
+        }
+    }
+
+    if ($missingIds -contains 'ripwire') {
+        $null = Install-GitHubZipBinary 'redhat-et/ripwire' 'windows.*(x86_64|x64).*\.zip$' 'ripwire.exe' (Join-Path $env:LOCALAPPDATA 'Programs\ripwire') 'ripwire'
+    }
+
+    if ($missingIds -contains 'ai-memory') {
+        $aiExe = Join-Path $env:LOCALAPPDATA 'Programs\ai-memory\ai-memory.exe'
+        if (-not (Test-Path -LiteralPath $aiExe) -and -not (Test-CommandExists 'ai-memory')) {
+            $null = Install-GitHubZipBinary 'akitaonrails/ai-memory' 'windows.*(x86_64|amd64|x64).*\.zip$' 'ai-memory.exe' (Join-Path $env:LOCALAPPDATA 'Programs\ai-memory') 'ai-memory'
+        }
+        if (Test-Path -LiteralPath $aiExe) {
             try {
-                Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
-                Write-Host "[install] Removido plugin legado substituído: $old"
+                & $aiExe setup --agent antigravity-cli --yes --absolute-paths
             } catch {
-                Write-Warning "[install] Não foi possível remover $old agora (em uso): $($_.Exception.Message)"
+                Write-Warning "[install] $(T 'DepFailed' @('ai-memory setup', $_.Exception.Message))"
+            }
+        } else {
+            Merge-AiMemoryHooksTemplate
+        }
+    }
+
+    if ($missingIds -contains 'rtk') {
+        $rtkExe = Join-Path $env:LOCALAPPDATA 'Programs\rtk\rtk.exe'
+        if (-not (Test-Path -LiteralPath $rtkExe) -and -not (Test-CommandExists 'rtk')) {
+            $null = Install-GitHubZipBinary 'rtk-ai/rtk' '(x86_64|amd64|x64).*windows.*\.zip$|windows.*(x86_64|amd64|x64).*\.zip$' 'rtk.exe' (Join-Path $env:LOCALAPPDATA 'Programs\rtk') 'rtk'
+        }
+        Ensure-RtkConfig
+        $rtkCmd = if (Test-Path -LiteralPath $rtkExe) { $rtkExe } elseif (Get-Command rtk -ErrorAction SilentlyContinue) { 'rtk' } else { '' }
+        if ($rtkCmd) {
+            try {
+                & $rtkCmd init -g --agent antigravity --auto-patch
+            } catch {
+                Write-Warning "[install] $(T 'DepFailed' @('rtk init', $_.Exception.Message))"
+            }
+        }
+    }
+
+    if ($missingIds -contains 'ponytail') {
+        $ponytailDir = Join-Path $PluginsDir 'ponytail'
+        if (-not (Test-Path -LiteralPath (Join-Path $ponytailDir 'skills\ponytail-review\SKILL.md'))) {
+            if (Get-Command agy -ErrorAction SilentlyContinue) {
+                Write-Host "[install] $(T 'InstallingDep' @('Ponytail'))" -ForegroundColor Cyan
+                try {
+                    & agy plugin install https://github.com/DietrichGebert/ponytail
+                } catch {
+                    Write-Warning "[install] $(T 'DepFailed' @('Ponytail', $_.Exception.Message))"
+                }
+            } else {
+                Write-Warning "[install] $(T 'DepFailed' @('Ponytail', 'agy CLI not found'))"
+            }
+        }
+        $cfgJs = Join-Path $ponytailDir 'hooks\ponytail-config.js'
+        $instJs = Join-Path $ponytailDir 'hooks\ponytail-instructions.js'
+        if ((Test-Path -LiteralPath $cfgJs) -and (Test-Path -LiteralPath $instJs) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+            try {
+                $env:PONYTAIL_PLUGIN_DIR = $ponytailDir
+                & node -e "const fs=require('fs'),path=require('path');const dir=process.env.PONYTAIL_PLUGIN_DIR;const cfg=require(path.join(dir,'hooks','ponytail-config.js'));const inst=require(path.join(dir,'hooks','ponytail-instructions.js'));cfg.writeDefaultMode('full');const rd=path.join(dir,'rules');fs.mkdirSync(rd,{recursive:true});fs.writeFileSync(path.join(rd,'AGENTS.md'),inst.getPonytailInstructions('full')+'\n','utf8');"
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "[install] $(T 'DepInstalled' @('Ponytail (Full mode)'))" -ForegroundColor Green
+                }
+            } catch {
+                Write-Warning "[install] $(T 'DepFailed' @('Ponytail Full mode', $_.Exception.Message))"
+            } finally {
+                Remove-Item Env:PONYTAIL_PLUGIN_DIR -ErrorAction SilentlyContinue
             }
         }
     }
 }
 
-if ($AplicarConfigs) {
-    Copy-Item -LiteralPath (Join-Path $RepoRoot 'config-templates\agy-guard.json') -Destination (Join-Path $HOME '.gemini\config\agy-guard.json') -Force
-    Copy-Item -LiteralPath (Join-Path $RepoRoot 'config-templates\ai-memory-hooks.json') -Destination (Join-Path $HOME '.gemini\config\hooks.json') -Force
-    $rtkDir = Join-Path $env:APPDATA 'rtk'
-    New-Item -ItemType Directory -Force $rtkDir | Out-Null
-    Copy-Item -LiteralPath (Join-Path $RepoRoot 'config-templates\rtk-config.toml') -Destination (Join-Path $rtkDir 'config.toml') -Force
-    Write-Host "[install] Templates de config aplicados (agy-guard.json, hooks.json, rtk/config.toml)."
+function Prompt-YesNo([string]$Question) {
+    while ($true) {
+        $ans = (Read-Host $Question).Trim().ToLower()
+        if ($ans -eq '' -or $ans -eq 'y' -or $ans -eq 'yes' -or $ans -eq 's' -or $ans -eq 'sim') { return $true }
+        if ($ans -eq 'n' -or $ans -eq 'no' -or $ans -eq 'nao' -or $ans -eq 'não') { return $false }
+        Write-Host "  $(T 'YesHint')" -ForegroundColor DarkGray
+    }
 }
 
-Write-Host "[install] Concluído! Reinicie o Antigravity (ou abra nova conversa) para carregar agy-toolkit."
+# --- Main flow ---
+$IsFirstInstall = -not (Test-Path -LiteralPath (Join-Path $TargetDir 'plugin.json'))
+
+if (-not $InstallDepsOnly) {
+    Write-Host "[install] $(T 'Syncing' @($TargetDir))"
+    Stop-PluginNodeProcesses (@('agy-toolkit') + $(if ($RemoverLegados) { $Legados } else { @() }))
+
+    New-Item -ItemType Directory -Force $TargetDir | Out-Null
+    foreach ($sub in @('rules', 'skills', 'modules', 'scripts', 'config-templates')) {
+        $subTarget = Join-Path $TargetDir $sub
+        if (Test-Path -LiteralPath $subTarget) {
+            try { Remove-Item -LiteralPath $subTarget -Recurse -Force -ErrorAction Stop } catch {}
+        }
+    }
+
+    foreach ($item in @('plugin.json', 'hooks.json', 'mcp_config.json', 'rules', 'skills', 'modules', 'scripts', 'config-templates')) {
+        $src = Join-Path $RepoRoot $item
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $TargetDir $item) -Recurse -Force
+        }
+    }
+
+    # Sync preparo-medicao.ps1
+    $preparoSrc = Join-Path $RepoRoot 'scripts\preparo-medicao.ps1'
+    if (Test-Path -LiteralPath $preparoSrc) {
+        New-Item -ItemType Directory -Force $ClaudeScripts | Out-Null
+        Copy-Item -LiteralPath $preparoSrc -Destination (Join-Path $ClaudeScripts 'preparo-medicao.ps1') -Force
+        Write-Host "[install] $(T 'PreparoSynced' @($ClaudeScripts))"
+    }
+
+    if ($RemoverLegados) {
+        foreach ($old in $Legados) {
+            $p = Join-Path $PluginsDir $old
+            if (Test-Path -LiteralPath $p) {
+                try {
+                    Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
+                    Write-Host "[install] $(T 'LegacyRemoved' @($old))"
+                } catch {
+                    Write-Warning "[install] $(T 'LegacyRemoveWarn' @($old, $_.Exception.Message))"
+                }
+            }
+        }
+    }
+
+    if ($AplicarConfigs) {
+        $guardDest = Join-Path $ConfigDir 'agy-guard.json'
+        $guardSrc = Join-Path $RepoRoot 'config-templates\agy-guard.json'
+        if (Test-Path -LiteralPath $guardSrc) {
+            Backup-FileIfExists $guardDest
+            Copy-Item -LiteralPath $guardSrc -Destination $guardDest -Force
+        }
+        Merge-AiMemoryHooksTemplate
+        Ensure-RtkConfig
+        Write-Host "[install] $(T 'ConfigsApplied')"
+    }
+
+    if ($Lang -eq 'pt' -or $Lang -eq 'en') {
+        Save-ToolkitLanguage $Lang
+    }
+}
+
+# --- Dependency check & first-time install prompt ---
+Write-Host ""
+Write-Host "[install] $(T 'DepsHeader')" -ForegroundColor Cyan
+$depStatus = Get-DependencyStatus
+Show-DependencyTable $depStatus
+$missing = @($depStatus | Where-Object { -not $_.Ok })
+
+if ($missing.Count -eq 0) {
+    Write-Host "[install] $(T 'DepsAllOk')" -ForegroundColor Green
+} elseif (-not $PularDependencias) {
+    $shouldInstall = $false
+    $isInteractive = (-not $Yes) -and [Environment]::UserInteractive
+
+    if ($InstalarDependencias) {
+        $shouldInstall = $true
+    } elseif ($InstallDepsOnly) {
+        if ($Yes -or -not $isInteractive) {
+            $shouldInstall = $true
+        } else {
+            $shouldInstall = Prompt-YesNo (T 'DepsOnlyPrompt' @($missing.Count))
+        }
+    } elseif ($IsFirstInstall) {
+        if ($isInteractive) {
+            $shouldInstall = Prompt-YesNo (T 'FirstInstallPrompt' @($missing.Count))
+        } elseif ($Yes) {
+            $shouldInstall = $true
+        }
+    } else {
+        $missingNames = ($missing | ForEach-Object { $_.Label }) -join ', '
+        Write-Host "[install] $(T 'DepsMissingTip' @($missing.Count, $missingNames))" -ForegroundColor Yellow
+    }
+
+    if ($shouldInstall) {
+        Install-MissingDependencies $depStatus
+        Write-Host ""
+        Write-Host "[install] $(T 'FinalCheck')" -ForegroundColor Cyan
+        Show-DependencyTable (Get-DependencyStatus)
+    } elseif ($IsFirstInstall -or $InstallDepsOnly) {
+        $installedScript = Join-Path $TargetDir 'scripts\install.ps1'
+        $hintPath = if (Test-Path -LiteralPath $installedScript) { $installedScript } else { $PSCommandPath }
+        Write-Host "[install] $(T 'DepsSkipped' @($hintPath))" -ForegroundColor DarkGray
+    }
+}
+
+Write-Host ""
+Write-Host "[install] $(T 'Done')" -ForegroundColor Green

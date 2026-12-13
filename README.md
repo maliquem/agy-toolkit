@@ -1,33 +1,223 @@
-# AGY Toolkit (`agy-toolkit`)
+<p align="center">
+  <img src="assets/logo.png" width="148" alt="AGY Toolkit Logo" />
+</p>
 
-Mega-plugin unificado do Antigravity (Windows) reunindo **11 skills de workflow**, **5 servidores MCP** (`windows`, `router`, `tools`, `lab`, `code`), **5 hooks de ciclo de vida** (`model-router`, `media-slim`, `inbox-and-cache-guard`) e o pré-voo de medição de performance (`preparo-medicao.ps1`).
+<h1 align="center">AGY Toolkit</h1>
 
-## Conteúdo
+<p align="center">
+  <strong>Unified Antigravity Mega-Plugin Suite for Windows (EN / PT-BR)</strong><br/>
+  Live MCP App monitor · Windows file shortcuts · Dynamic model router · Media compression · KV cache &amp; inbox guards · Native dev tools · Recomp lab · Portable <code>ripwire</code> MCP · 11 workflow skills
+</p>
 
-- **Skills (`skills/`):** `agent-desktop`, `analise`, `auditoria`, `compactar`, `desempenho`, `documento`, `inserir-iso`, `ocr`, `recomp`, `traducao`, `watcher`.
-- **Módulos (`modules/`):**
-  - `dashboard` (embutido em `agy-toolkit_router` via `abrir_monitor` + `modules/shared/activity.mjs`): painel visual nativo (MCP App no painel lateral e barra esquerda) mostrando ações ao vivo dos hooks/MCPs, economia do `media-slim`, saúde do ambiente, fila/energia, inbox do `ai-memory` e toggles rápidos.
-  - `abrir-windows` (`agy-toolkit_windows`): botões no chat para abrir arquivos/HTML no app padrão ou Windows Explorer.
-  - `model-router` (`agy-toolkit_router` + `PreToolUse`): roteamento dinâmico de modelo/esforço para subagentes, `swarm add`, `agy` CLI e sessões via `open_session`.
-  - `media-slim` (`PreInvocation` + `PreToolUse`): compressão silenciosa em `.user_uploaded/` e cache reduzido não-destrutivo em `read_file` de imagens grandes.
-  - `inbox-and-cache-guard` (`PreInvocation` + `PreToolUse` + `extract-micro-skills.mjs`): alerta automático de inbox pendente do `ai-memory` e guarda do TTL de 5 min do KV cache (`input + cache`).
-  - `dev-toolbox` (`agy-toolkit_tools`): `fast_search` (`rg`), `fast_find` (`fd`), `img_inspect` (RGBA/diff em C), `img_contact_sheet`, `bin_inspect` (hexdump/`struct`/Shift-JIS/PS1-PS2) e `read_session_clean`.
-  - `recomp-lab` (`agy-toolkit_lab`): `queue_status`, `build_and_test`, `game_smoke` e `perf_run` com cleanup de árvore de processo em timeout.
-  - `ripwire` (`agy-toolkit_code`): servidor MCP enxuto (11 verbos C++/Rust sem o pacote de 17 skills).
-- **Scripts (`scripts/`):** `preparo-medicao.ps1` e `install.ps1`.
-- **Templates (`config-templates/`):** `agy-guard.json`, `rtk-config.toml` e `ai-memory-hooks.json`.
+<p align="center">
+  <img src="https://img.shields.io/badge/version-1.2.0-3b82f6?style=flat-square" alt="Version 1.2.0" />
+  <img src="https://img.shields.io/badge/platform-Windows-0ea5e9?style=flat-square" alt="Windows" />
+  <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
+  <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
+  <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
+  <img src="https://img.shields.io/badge/tests-45%2F45%20passing-16a34a?style=flat-square" alt="Tests 45/45 passing" />
+</p>
 
-## Instalação / Atualização
+<p align="center">
+  <strong>English</strong> · <a href="./README.pt-BR.md">Português (BR)</a>
+</p>
+
+---
+
+## Visual Tour
+
+### Live Monitor — Dark Mode (English, Wide View)
+Real-time activity feed across all hooks and MCP servers, media savings KPIs, live build queue, active subagents, background tasks, Windows power plan, `ai-memory` inbox, 7/7 health checks, quick toggles, and instant settings:
+
+<p align="center">
+  <img src="assets/screenshots/monitor-en-dark.png" alt="AGY Toolkit Live Monitor — Dark Theme (English)" width="900" />
+</p>
+
+### First-Run Dependency Setup & Light Mode (Português BR)
+Switch seamlessly between **PT** and **EN** from the header toggle. When any dependency is missing, the monitor surfaces an onboarding banner with one-click **Install missing** and **Copy command** actions:
+
+<p align="center">
+  <img src="assets/screenshots/monitor-pt-light.png" alt="AGY Toolkit Live Monitor — Light Theme (PT-BR) with Missing Dependencies Setup Banner" width="900" />
+</p>
+
+### Side-Pane Controls & Inline Windows Shortcuts Card
+
+<table>
+  <tr>
+    <td width="46%" align="center" valign="top">
+      <strong>Side-Pane Quick Controls &amp; Settings</strong><br/><br/>
+      <img src="assets/screenshots/monitor-controls-en.png" alt="AGY Toolkit Controls and Quick Settings (420px side pane)" width="340" />
+    </td>
+    <td width="54%" align="center" valign="top">
+      <strong>Inline Chat Shortcuts (<code>abrir-windows</code>)</strong><br/><br/>
+      <img src="assets/screenshots/windows-shortcuts.png" alt="Windows File and Folder Shortcuts Inline Card" width="520" />
+      <br/><br/>
+      <sub>Open generated HTML reports, images, files, or local folders directly in your default browser/app or Windows Explorer — right from the chat thread, in English or Portuguese.</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Complete Feature Set
+
+AGY Toolkit unifies **5 MCP servers**, **5 lifecycle hooks**, **2 interactive MCP Apps**, **11 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
+
+### 1. Live Monitor MCP App (`modules/dashboard/` → `agy-toolkit_router/abrir_monitor`)
+- **Bilingual (`EN` / `PT-BR`)**: Header **PT | EN** switch + `Auto` mode persisted in `~/.gemini/config/agy-toolkit.json` and shared with `abrir-windows`.
+- **Unified Activity Feed (`modules/shared/activity.mjs`)**: Live 2.5s stream of hook and MCP actions with module filter chips, instant search, automatic secret redaction, and safe log rotation.
+- **Live Environment (`modules/dashboard/lib/runtime.mjs`)**: Reads local Antigravity state directly (`<5ms` cached) to display running/waiting build queue processes, active subagents (role, type, model, session), non-queued background tasks & timers, and the active Windows power plan / GPU lock status.
+- **Environment Health & Onboarding**: Verifies `ripgrep (rg)`, `fd`, `ripwire`, `ffmpeg`, `Python + Pillow`, `ai-memory hooks`, and `rtk config`. Displays an actionable banner + Health card button to launch the guided dependency installer whenever anything is missing.
+- **Quick Controls, Settings & Diagnostics**: Toggle `Model Router`, `Media Slim`, `Cache Guard`, and `Inbox ai-memory` live; tune KV cache warning threshold (`80K`–`200K`), Media Slim max image edge (`768px`–`1920px`), and Router max tier (`Hydrogen High`–`Carbon High`); open config/log folders in Explorer; or copy a secret-redacted diagnostics report in one click.
+
+### 2. Windows Shortcuts (`modules/abrir-windows/` → `agy-toolkit_windows`)
+- `mostrar_atalhos`: Renders a compact inline chat card with **Open in Browser / Default App**, **Open in Explorer**, and **Copy** buttons. Accepts both English (`path`, `label`, `items`) and Portuguese (`caminho`, `rotulo`, `itens`) arguments.
+- `abrir_externo`: Opens a local file in its default Windows application (injection-safe via env vars) or reveals it with `explorer.exe /select`.
+
+### 3. Dynamic Model Router (`modules/model-router/` → `agy-toolkit_router` + `PreToolUse`)
+- Automatically classifies task complexity in **English and Portuguese** across 7 calibrated tiers (`Hydrogen Low` → `Hydrogen Medium` → `Hydrogen High` → `Neon Medium` → `Neon High` → `Neon XHigh` → `Carbon High`).
+- Intercepts `invoke_subagent`, `swarm add`, `agy` CLI invocations, and `ConversationService/CreateConversation` HTTP commands via `PreToolUse` to pick the most cost-effective accurate tier.
+- Respects `[keep-model]` / `[no-route]`, A/B model benchmark sessions, `[use-carbon]`, browser subagent defaults (`flash`), and visual QA flash caps.
+- Exposes MCP tools: `route_prompt` (dry-run classifier), `open_session` (routed `CreateConversation`), and `routing_stats`.
+
+### 4. Media Slim (`modules/media-slim/` → `PreInvocation` + `PreToolUse`)
+- **`PreInvocation` upload compression**: Silently shrinks oversized images, videos, and audio files in `.user_uploaded/` via FFmpeg, with idempotent state tracking and `[full-res]` pinning.
+- **`PreToolUse` non-destructive previews**: Redirects `read_file` on large images (`>1280px`) to a cached preview while keeping original files **100% untouched byte-for-byte** (preserving PNG/WebP RGBA alpha and automatically skipping `ocr`, `golden`, and `full-res` folders).
+
+### 5. Inbox & KV Cache Guard (`modules/inbox-and-cache-guard/` → `PreInvocation` + `PreToolUse`)
+- **Cross-Project `ai-memory` Inbox**: Automatically notifies interactive sessions (never subagents) when pending agent-to-agent messages exist for the active workspace.
+- **5-Minute KV Cache Cliff Guard**: Tracks total active context (`input_tokens + cache_read_tokens`, resetting cleanly after `/compact` `CHECKPOINT` steps) and warns before running long blocking commands when context exceeds the configured threshold (`120K` default).
+- **Micro-Skills Extractor (`extract-micro-skills.mjs`)**: Scans session transcripts to extract recurring failed→succeeded retry patterns into `.agents/micro-skills.md`.
+
+### 6. Dev Toolbox (`modules/dev-toolbox/` → `agy-toolkit_tools`)
+| Tool | Purpose |
+| :--- | :--- |
+| `fast_search` | Native `ripgrep` (`rg`) search capped under `<8KB` so outputs never truncate. |
+| `fast_find` | Native `fd` file/directory listing (replaces slow shell `Get-ChildItem`/`ls`). |
+| `img_inspect` | Batch-inspects up to 24 images: RGBA alpha stats, non-transparent bbox, and numeric diff vs. golden reference. |
+| `img_contact_sheet` | Builds labeled `<=1280px` checkerboard contact sheets (1–16 images) for single-read visual QA. |
+| `bin_inspect` | Header magic detection (`ELF`/`TIM`/`TIM2`/`ISO9660`/`BIN2352`/`PNG`/`RIFF`), hexdump, `struct` unpack, hex search, and ASCII/UTF-8/Shift-JIS string extraction. |
+| `read_session_clean` | Reads another Antigravity conversation `transcript.jsonl` by UUID with thinking/noise stripped (~80% fewer tokens). |
+
+### 7. Recomp Lab (`modules/recomp-lab/` → `agy-toolkit_lab` + `scripts/preparo-medicao.ps1`)
+| Tool / Script | Purpose |
+| :--- | :--- |
+| `queue_status` | Instant read of `%LOCALAPPDATA%\fila-build` points, running/waiting jobs, and history. |
+| `build_and_test` | Executes builds/tests via `fila-build.ps1 -Resumo`, returning lean JSON (unique errors, warnings, tail, log path) with guaranteed process-tree termination on timeout. |
+| `game_smoke` | Runs hidden-window game smoke scripts (`jogo.py` + `imagem.py` golden diff, blocking reserved port `4370`). |
+| `perf_run` | Chains `preparo-medicao.ps1` (5-min clean CPU/GPU window + power plan + GPU clock lock) + `fila-build.ps1 -Sozinho` + `medir.py`, guaranteeing power/GPU restoration on exit or timeout. |
+
+### 8. Portable `ripwire` Code Intelligence (`modules/shared/ripwire-launcher.mjs` → `agy-toolkit_code`)
+- Lean 11-tool C++/Rust MCP server (`for`, `find_symbol`, `find_referencing_symbols`, `fetch_body`, `impact`, `affected`, `slice`, `edit_check`, `quality_delta`, `doc_drift`, `batch`).
+- Automatically locates `ripwire.exe` via `RIPWIRE_BIN`, `%LOCALAPPDATA%\Programs\ripwire`, Cargo, WinGet, or `PATH` — zero hardcoded paths or usernames.
+
+### 9. 11 Built-In Workflow Skills (`skills/`)
+| Skill | Workflow |
+| :--- | :--- |
+| `agent-desktop` | Inspect and control native Windows apps via UI Accessibility tree without screenshots or focus stealing. |
+| `analise` | Mandatory clean-context post-commit and pre-merge code review (`ponytail-review` + language guides + `ripwire` pre-check). |
+| `auditoria` | Whole-repository quality/security/bloat audit tracked in `docs/AUDITORIA.md`. |
+| `compactar` | Prepares a lean preservation anchor before running `/compact`. |
+| `desempenho` | Measurement-first CPU/GPU performance study and attack sheet before optimizing. |
+| `documento` | High-density technical documentation format optimized for AI consumption. |
+| `inserir-iso` | Validated PS1/PS2 ISO/BIN+CUE translation reinsertion (pixel-width VWF, LBA/ECC integrity, dual 1x/4x textures, hidden smoke test, `.xdelta`/`.ppf`). |
+| `ocr` | Game texture OCR, graphical translation, RGBA rendering, and interactive side-by-side HTML review form. |
+| `recomp` | Static recompilation workflow guidelines (PS1/PS2, hidden-window tests, dual manuals, clean legal packaging). |
+| `traducao` | Full narrative-grade game localization pipeline (Bible + Glossary, multi-model tiering, texture QA, export packs). |
+| `watcher` | Objective post-task read-only supervisor validating real diffs, test outputs, and acceptance criteria. |
+
+---
+
+## Dependencies & Third-Party References
+
+On **first-time installation**, `scripts/install.ps1` inspects every dependency below and asks whether you want to install all missing ones automatically (with **SHA-256 verification** for GitHub releases).
+
+### Runtime Prerequisites
+| Dependency | Minimum Version | Role | Source |
+| :--- | :--- | :--- | :--- |
+| **Node.js** | `>= 22.5` (`node:sqlite`) | Runs all MCP servers, hooks, dashboard backend, and test runner | [nodejs.org](https://nodejs.org/) |
+| **PowerShell** | `7.0+` (`pwsh`) | Runs `install.ps1`, `uninstall.ps1`, `preparo-medicao.ps1`, and lab scripts | [PowerShell/PowerShell](https://github.com/PowerShell/PowerShell) |
+| **Python** | `3.10+` | Runs `img_helper.py` (`Pillow`) and optional Recomp Lab scripts | [python.org](https://www.python.org/) |
+| **WinGet** | Built into Windows 10/11 | Auto-installs native CLI packages (`rg`, `fd`, `ffmpeg`, `Python`) | [microsoft/winget-cli](https://github.com/microsoft/winget-cli) |
+
+### Auto-Installed Dependencies (Checked by Live Monitor Health 7/7)
+| Dependency | Used By | Auto-Install Method (`install.ps1`) | Official Reference |
+| :--- | :--- | :--- | :--- |
+| **ripgrep (`rg`)** | `dev-toolbox` (`fast_search`) | `winget install -e --id BurntSushi.ripgrep.MSVC` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) |
+| **fd (`fd-find`)** | `dev-toolbox` (`fast_find`) | `winget install -e --id sharkdp.fd` | [sharkdp/fd](https://github.com/sharkdp/fd) |
+| **FFmpeg** | `media-slim` (image/video/audio compression) | `winget install -e --id Gyan.FFmpeg` | [ffmpeg.org](https://ffmpeg.org/) |
+| **Pillow (`PIL`)** | `dev-toolbox` (`img_inspect`, `img_contact_sheet`) | `python -m pip install --upgrade pillow` | [python-pillow.org](https://python-pillow.org/) |
+| **ripwire** | `agy-toolkit_code` (C++/Rust symbol & impact MCP) | Latest GitHub Release + SHA-256 → `%LOCALAPPDATA%\Programs\ripwire` | [redhat-et/ripwire](https://github.com/redhat-et/ripwire) |
+| **ai-memory** | `inbox-and-cache-guard` + Live Monitor Inbox + `hooks.json` | Latest GitHub Release + SHA-256 + `ai-memory setup --agent antigravity-cli` | [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory) |
+| **RTK (Rust Token Killer)** | Shell output compaction hooks + `%APPDATA%\rtk\config.toml` | Latest GitHub Release + SHA-256 + `rtk init -g --agent antigravity` | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) |
+
+### Recommended Companion Plugins & Optional Helpers
+| Project | Purpose | Reference |
+| :--- | :--- | :--- |
+| **Antigravity Quota Guard (`agy-guard`)** | Context/quota protection (`config-templates/agy-guard.json`) | [Yaraill/antigravity-quota-guard](https://github.com/Yaraill/antigravity-quota-guard) |
+| **Antigravity Usage Monitor** | Live titlebar tokens/sec & weekly quota capsule | [yuhuan-dev/antigravity-usage-monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor) |
+| **External Recomp Lab Scripts** *(optional)* | `fila-build.ps1`, `medir.py`, `jogo.py`, `imagem.py` in `~/.claude/scripts/` | Used by `recomp-lab` when installed |
+
+---
+
+## Installation & First-Time Setup
+
+Clone the repository and run the installer:
 
 ```powershell
-pwsh -NoProfile -File K:\src\agy-toolkit\scripts\install.ps1 -RemoverLegados
+git clone https://github.com/maliquem/agy-toolkit.git
+cd agy-toolkit
+pwsh -NoProfile -File .\scripts\install.ps1
 ```
 
-*(Adicione `-AplicarConfigs` em uma máquina nova para aplicar também `agy-guard.json`, `hooks.json` e `rtk/config.toml`.)*
+On **first-time install**, the script detects your language automatically, shows a checklist of all 7 dependencies, and prompts:
 
-## Testes
+> `First-time install detected! Would you like to automatically install all N missing dependency(ies) now? [Y/n]`
+
+### Installer Flags
 
 ```powershell
-pwsh -NoProfile -Command 'foreach ($t in Get-ChildItem K:\src\agy-toolkit\modules -Recurse -Filter "*.test.mjs") { node --no-warnings --test $t.FullName; if ($LASTEXITCODE) { exit $LASTEXITCODE } }'
-pwsh -NoProfile -File K:\src\agy-toolkit\scripts\preparo-medicao.ps1 -Acao selftest
+# Force English or Portuguese and save preference to ~/.gemini/config/agy-toolkit.json
+pwsh -NoProfile -File .\scripts\install.ps1 -Lang en
+
+# Unattended full setup: install all missing deps + remove legacy split plugins + safe config merge
+pwsh -NoProfile -File .\scripts\install.ps1 -InstallDeps -RemoveLegacy -ApplyConfigs -Yes
+
+# Skip dependency prompt
+pwsh -NoProfile -File .\scripts\install.ps1 -SkipDeps
+
+# Only check and install missing dependencies (also launched by the Live Monitor banner)
+pwsh -NoProfile -File .\scripts\install.ps1 -InstallDepsOnly
 ```
+
+> **Safe config merge (`-ApplyConfigs`):** Creates timestamped `.bak.*` backups before touching existing files and merges only the `ai-memory` block into `~/.gemini/config/hooks.json` without overwriting other plugins.
+
+---
+
+## Configuration Files
+
+All user settings live in `~/.gemini/config/` and can be adjusted live from the **Controls** tab:
+
+| File | Key Settings |
+| :--- | :--- |
+| `agy-toolkit.json` | `language` (`"auto"` \| `"en"` \| `"pt-BR"`), `dismissedOnboarding` |
+| `model-router.json` | `enabled`, `minTier`, `maxTier`, `allowCarbonOnExplicitRequest`, `logDecisions` |
+| `media-slim.json` | `enabled`, `optimizeUploads`, `optimizeReadFileImages`, `maxImageEdge` (`1280`) |
+| `inbox-and-cache-guard.json` | `enabled`, `checkInbox`, `cacheWarnTokens` (`120000`), `longCmdMinTokens` (`120000`) |
+
+---
+
+## Uninstall
+
+```powershell
+pwsh -NoProfile -File .\scripts\uninstall.ps1
+# Add -PurgeData to also remove agy-toolkit configs and activity logs
+```
+
+## Testing
+
+```powershell
+npm test
+```
+
+Runs all 6 test suites (`45` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.

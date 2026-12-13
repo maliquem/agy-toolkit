@@ -1,41 +1,66 @@
 ---
 name: analise
-description: Revisão do trabalho antes de entregar um branch ou fazer merge — um subagente de contexto limpo (Model pro/inherit) roda o ponytail-review sobre o diff com as regras da usuária (guias de linguagem, só leitura, duas partes, itens não julgados), e a sessão atual confere e corrige tudo que se confirma. Usar ao terminar uma implementação/commit antes do merge, ou quando a usuária pedir /analise.
+description: Revisão obrigatória após cada commit e antes de entregar um branch ou fazer merge — um subagente de contexto limpo (TypeName research, Model pro/inherit) roda ponytail-review sobre o diff materializado com os guias de linguagem do agy-toolkit, pré-check ripwire, duas partes e itens não julgados, e a sessão atual confere e corrige todos os pontos confirmados. Usar após cada commit de implementação/feature/fix, antes de merge, ou quando a usuária pedir /analise.
 ---
 
-# Analise (Revisão de Contexto Limpo)
+# Analise (Revisão de Contexto Limpo Pós-Commit e Pré-Merge)
 
-Opcionalmente aceita o commit base como argumento; vazio = onde o branch atual saiu de `master`/`main`.
+Aceita opcionalmente `<base>` (commit/ref base) como argumento.
+- **Pós-commit (padrão após cada commit):** sem argumento → revisa `HEAD~1..HEAD` (em commit inicial sem pai: `git show HEAD`).
+- **Pré-merge (branch inteiro):** com `<base>` informado → `<base>..HEAD`; se chamado para revisar um branch inteiro sem `<base>` → `git merge-base HEAD master` (ou `main`) `..HEAD`.
+- **Anti-loop:** não rodar `/analise` sobre o commit de correção gerado pela própria `/analise` (só repetir se a correção mudou o desenho/arquitetura) nem em commit puramente de registro (ex.: `auditoria R<n>`).
 
-## 1. Preparar
+## 1. Preparar (sessão principal)
 
-- Tudo commitado antes (`git status --porcelain` sem arquivos rastreados alterados); se não, commitar primeiro.
-- Base: o commit base informado, ou `git merge-base HEAD master` (ou `main`). Diff vazio: avisar em uma linha e parar.
-- Pedido original da usuária: as palavras dela, ou o texto que abriu a tarefa, copiados sem resumir.
-- Linguagens no diff (`git diff --name-only <base>..HEAD`): `.rs` → `rust.md`; `.c` ou `.h` → `c.md`; `.cpp`, `.hpp` ou `.cc` → `cpp.md`.
+- **Árvore limpa:** `git status --porcelain` sem modificações pendentes e sem arquivos novos relevantes não rastreados (`??`, fora `.gitignore`); se houver, commitar ou limpar antes.
+- **Faixa do diff:** definir `<base>..HEAD` conforme o modo acima. Diff vazio → avisar em 1 linha e parar.
+- **Diff materializado:** gravar o diff limpo em `<Artifact Directory Path>/scratch/analise-diff.patch` excluindo ruído (`:(exclude)*lock*`, `:(exclude)build*`, `:(exclude)target`, `:(exclude)_deps`, `:(exclude)vendor`, `:(exclude)third_party`, código gerado e binários), junto do `git diff --stat <base>..HEAD`.
+- **Pré-check determinístico (`agy-toolkit_code` / `ripwire`):** quando o repositório for suportado, rodar `quality_delta`, `affected` (nos arquivos alterados) e `doc_drift`; anexar a saída **bruta** (sem interpretações nem desculpas da sessão).
+- **Pedido original da usuária:** copiar literal, sem resumir.
+- **Linguagens e UI no diff** (`git diff --name-only <base>..HEAD`):
+  - `.rs` → `rust.md`; `.c`/`.h` → `c.md`; `.cpp`/`.hpp`/`.cc`/`.cxx` → `cpp.md`; `.js`/`.mjs`/`.cjs`/`.ts`/`.tsx` → `js-ts.md`; `.py` → `python.md`; `.ps1`/`.psm1` → `powershell.md`.
+  - Se o diff tocar UI/HTML/CSS/layout: marcar `UI_TOUCHED=sim` (exige evidência de conferência visual por subagente).
 
 ## 2. Revisor (subagente de contexto limpo)
 
-Chame `invoke_subagent` com `TypeName: "research"` (ou `"self"`), `Model: "pro"` (ou `"inherit"`), `Role: "Clean Code Reviewer"`. O brief leva só isto, nunca o resumo nem as justificativas de quem implementou:
+Chame `invoke_subagent` com `TypeName: "research"`, `Model: "pro"` (ou `"inherit"`), `Role: "Clean Code Reviewer"`.
+O brief leva **só isto**, nunca o resumo nem as justificativas de quem implementou:
 
 ```text
-Repositório <raiz>, branch <branch>, diff <base>..<HEAD>.
-Pedido original dela: <texto>
-1. Se o diff tem Rust, C ou C++: leia antes ~/.claude/pacotes/guias-revisao/AVISOS.md e <guias da linguagem>.
-2. Rode a skill ponytail-review sobre esse diff.
-Regras: só leitura (não altere arquivos nem o git, não rode build). Não abra subagentes nem chame analise novamente. Comentário `shortcut:` ou `ponytail:` só dispensa um ponto se o limite declarado for real e não estiver ultrapassado.
-Relatório em duas partes: "fez o que ela pediu" (falta, parcial, a mais, errado) e "qualidade" (o ponytail-review).
-No fim, "não julgado": o que deixou de lado, uma linha cada, com o motivo. Devolva o relatório inteiro.
+/analise — pre-merge review / post-commit review (ponytail-review).
+Repositório: <raiz> | Branch: <branch> | Diff: <base>..<HEAD> | UI tocada: <sim|não>
+Diff salvo em: <Artifact Directory Path>/scratch/analise-diff.patch
+Resumo de arquivos (--stat):
+<saída de git diff --stat>
+
+Pré-check ripwire (saída bruta, se disponível):
+<saída bruta ou "não aplicável">
+
+Pedido original dela:
+<texto literal>
+
+Instruções:
+1. Leia antes ~/.gemini/config/plugins/agy-toolkit/skills/analise/references/guias/AVISOS.md e os guias das linguagens tocadas (<lista em .../references/guias/>). Se ~/.claude/pacotes/guias-revisao/ existir na máquina, leia-o também como complemento.
+2. Siga a skill ponytail-review (~/.gemini/config/plugins/ponytail/skills/ponytail-review/SKILL.md; fallback se ausente: ~/.gemini/config/plugins/agy-toolkit/skills/analise/references/ponytail-review.md) sobre o diff salvo e o código conectado (leia arquivos ao redor, callers e testes — não só as linhas +/- do diff).
+3. Use o pré-check ripwire (se presente) como pista verificável no código real.
+4. Regras: só leitura (não altere arquivos/git, não rode build, não abra subagentes nem chame /analise). Comentário `shortcut:` ou `ponytail:` só dispensa um ponto se o limite declarado for real e ainda não estiver ultrapassado. Todo achado exige `arquivo::função` (ou `arquivo:linha`), severidade (`Must`/`Should`/`Nice`) e caso concreto de falha — sem gosto pessoal nem preocupações vagas.
+5. Saída:
+   - Se 0 pontos nas duas partes: responda apenas `APROVADO — 0 pontos` + 1 linha com o que foi conferido.
+   - Senão, duas partes: "Fez o que ela pediu" (falta, parcial, a mais, errado; se UI tocada=sim, conferir evidência de verificação visual) e "Qualidade" (ponytail-review por Must/Should/Nice).
+   - No fim, "Não julgado": o que ficou de fora, 1 linha por item + motivo.
+   - Se o relatório passar de ~80 linhas (diff grande ou >8 achados), grave o texto completo em <Artifact Directory Path>/scratch/analise-<branch>.md e devolva resumo compacto com todos os IDs, severidades e o caminho do arquivo.
 ```
 
 ## 3. Corrigir (esta sessão)
 
-- Conferir cada ponto no código. Corrigir **TODOS** os que se confirmam, não só os mais importantes e sem perguntar qual.
-- "Falta" e "parcial" da parte "fez o que ela pediu" se implementam agora, nunca viram "não corrigido" nem "fica para depois". Só fica de fora o que ela já aprovou cortar, ou o que está travado de verdade e já foi avisado.
-- Decidir um a um os itens "não julgado": corrigir, ou dizer por que fica.
-- Build e testes pela fila (`fila-build.ps1`); commitar.
-- Uma rodada só: não rodar `analise` de novo até sair limpo. Só repetir se a correção mudou o desenho da solução.
+- Se o revisor retornar `APROVADO — 0 pontos`: encerrar e reportar em 1 linha.
+- Conferir cada ponto no código real. Corrigir **TODOS** os confirmados (não só os `Must` e sem perguntar qual); exceção apenas para refactor especulativo fora de escopo que arrisque regressão (registrar em `não corrigido` com motivo objetivo).
+- `falta` e `parcial` da parte "Fez o que ela pediu" se implementam agora — nunca viram "fica para depois" (salvo corte já aprovado pela usuária ou bloqueio real já avisado).
+- Para cada bug lógico confirmado, adicionar teste pequeno de regressão quando o projeto tiver suíte.
+- Decidir um a um os itens de "Não julgado": corrigir, verificar ou justificar por que fica.
+- Rodar build e testes **após a última edição** via `agy-toolkit_lab/build_and_test` (usa `fila-build.ps1` se instalado ou executa direto com log resumido); commitar as correções.
+- **Uma rodada só:** não rodar `/analise` novamente sobre o commit de correção gerado aqui; só repetir se a correção mudou o desenho/arquitetura da solução.
 
 ## 4. Relatório
 
-No relatório da sessão, uma linha por ponto: corrigido (commit), falso (por quê) ou não corrigido (por quê), e o que foi decidido nos itens não julgados.
+Uma linha por ponto: `corrigido (<commit>)`, `falso (<por quê>)` ou `não corrigido (<por quê>)`, mais o que foi decidido nos itens de "Não julgado".

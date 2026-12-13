@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -333,5 +334,117 @@ test('14. Regression: Portuguese write verbs, bare "analise" in research, and sa
   );
   assert.equal(pipedHttp.changed, true);
   assert.match(pipedHttp.commandLine, /\| jq '\{id\}'$/);
+});
+
+test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark opt-out, and Carbon escalation', () => {
+  // Read-only English log summary -> Hydrogen Low (flash_lite)
+  const enRead = classifyTask({
+    prompt: 'Summarize the build log warnings and list all files in src.',
+    typeName: 'research',
+    kind: 'subagent',
+    lang: 'en',
+    config: cfgNoLog,
+  });
+  assert.equal(enRead.modelId, 'gemini-4-hydrogen-low');
+  assert.equal(enRead.subagentModel, 'flash_lite');
+
+  // Visual screenshot QA in English -> capped at flash (Hydrogen Medium/High)
+  const enVisual = classifyTask({
+    prompt: 'Take screenshots of the settings page in empty state and check alignment, clipped text, and hover/focus.',
+    role: 'UI Visual Reviewer',
+    kind: 'subagent',
+    lang: 'en',
+    config: cfgNoLog,
+  });
+  assert.equal(enVisual.subagentModel, 'flash');
+
+  // Localization bible & narrative prose in English -> Neon Medium+ (pro)
+  const enProse = classifyTask({
+    prompt: 'Create a localization bible and glossary with high prose quality to translate dialogues for chapter 1.',
+    kind: 'session',
+    lang: 'en',
+    config: cfgNoLog,
+  });
+  assert.ok(enProse.tierIndex >= 3, `expected >= tier 3, got ${enProse.modelId}`);
+  assert.equal(enProse.subagentModel, 'pro');
+
+  // Deep pre-merge code review in English -> Neon High+ (pro)
+  const enReview = classifyTask({
+    prompt: 'Run a deep code review of the diff looking for subtle edge cases and race conditions.',
+    typeName: 'research',
+    kind: 'subagent',
+    lang: 'en',
+    config: cfgNoLog,
+  });
+  assert.equal(enReview.subagentModel, 'pro');
+
+  // English A/B benchmark opt-out
+  const enBench = classifyTask({
+    prompt: 'Implement transactional WAL',
+    lastUserInput: 'Run an A/B test to compare models Neon High and Hydrogen High',
+    lang: 'en',
+    config: cfgNoLog,
+  });
+  assert.equal(enBench.skipped, true);
+
+  // Explicit English Carbon request and third-attempt escalation
+  const enCarbonExplicit = classifyTask({
+    prompt: 'Final editorial review of opening cutscene dialogues, use carbon for maximum literary prose.',
+    kind: 'session',
+    lang: 'en',
+    config: cfgNoLog,
+  });
+  assert.equal(enCarbonExplicit.modelId, 'gemini-4-carbon-high');
+
+  const enCarbonRetry = classifyTask({
+    prompt: 'The fix failed again on attempt 3 and neon failed to resolve the deadlock, escalate it.',
+    kind: 'session',
+    lang: 'en',
+    config: cfgNoLog,
+  });
+  assert.equal(enCarbonRetry.modelId, 'gemini-4-carbon-high');
+});
+
+test('16. /analise post-commit review, /auditoria briefs, and bundled review guides stay intact', () => {
+  const analiseBrief = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    prompt: '/analise — pre-merge review / post-commit review (ponytail-review). Diff salvo em scratch/analise-diff.patch.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(analiseBrief.subagentModel, 'pro');
+  assert.ok(analiseBrief.tierIndex >= 4, `expected Neon High+, got ${analiseBrief.modelId}`);
+
+  const auditBrief = classifyTask({
+    role: 'Repo Auditor core',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    prompt: 'Auditoria de repositório (ponytail-audit). Área: modules/.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(auditBrief.subagentModel, 'pro');
+  assert.equal(auditBrief.modelId, 'gemini-4-neon-xhigh');
+
+  const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
+  for (const rel of [
+    'skills/analise/SKILL.md',
+    'skills/analise/references/ponytail-review.md',
+    'skills/analise/references/guias/AVISOS.md',
+    'skills/analise/references/guias/rust.md',
+    'skills/analise/references/guias/c.md',
+    'skills/analise/references/guias/cpp.md',
+    'skills/analise/references/guias/js-ts.md',
+    'skills/analise/references/guias/python.md',
+    'skills/analise/references/guias/powershell.md',
+    'skills/auditoria/SKILL.md',
+    'skills/auditoria/references/ponytail-audit.md',
+  ]) {
+    const full = path.join(repoRoot, rel);
+    assert.ok(fs.existsSync(full), `missing bundled review dependency: ${rel}`);
+    assert.ok(fs.statSync(full).size > 200, `empty bundled review dependency: ${rel}`);
+  }
 });
 
