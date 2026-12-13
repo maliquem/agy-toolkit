@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -165,12 +165,6 @@ export const QUICK_SETTING_SPECS = Object.freeze({
     max: 6,
     defaultVal: ROUTER_DEFAULTS.maxTier,
   },
-  allowCarbonOnExplicitRequest: {
-    file: 'model-router.json',
-    key: 'allowCarbonOnExplicitRequest',
-    type: 'bool',
-    defaultVal: ROUTER_DEFAULTS.allowCarbonOnExplicitRequest,
-  },
 });
 
 export function getQuickSettings() {
@@ -191,10 +185,6 @@ export function getQuickSettings() {
     cacheWarnTokens: numOr(cacheCfg.cacheWarnTokens, CACHE_DEFAULTS.cacheWarnTokens, 40_000, 500_000),
     maxImageEdge: numOr(mediaCfg.maxImageEdge, MEDIA_DEFAULTS.maxImageEdge, 512, 4096),
     maxTier: numOr(routerCfg.maxTier, ROUTER_DEFAULTS.maxTier, 0, 6),
-    allowCarbonOnExplicitRequest:
-      typeof routerCfg.allowCarbonOnExplicitRequest === 'boolean'
-        ? routerCfg.allowCarbonOnExplicitRequest
-        : ROUTER_DEFAULTS.allowCarbonOnExplicitRequest,
   };
 }
 
@@ -454,6 +444,27 @@ export function getOnboardingInfo(health = [], settings = loadToolkitSettings(),
   };
 }
 
+export function resolvePwshBin() {
+  if (Object.hasOwn(process.env, 'AGY_PWSH_BIN')) {
+    const envVal = String(process.env.AGY_PWSH_BIN || '').trim();
+    return envVal && fs.existsSync(envVal) ? envVal : '';
+  }
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const known = [
+    path.join(pf, 'PowerShell', '7', 'pwsh.exe'),
+    path.join(pf, 'PowerShell', '7-preview', 'pwsh.exe'),
+  ];
+  for (const p of known) {
+    if (fs.existsSync(p)) return p;
+  }
+  try {
+    execFileSync('pwsh.exe', ['--version'], { stdio: 'ignore', timeout: 2000, windowsHide: true });
+    return 'pwsh.exe';
+  } catch {
+    return '';
+  }
+}
+
 export function launchDepsInstaller(langPref) {
   const scriptPath = resolveInstallScriptPath();
   if (!scriptPath) {
@@ -466,32 +477,28 @@ export function launchDepsInstaller(langPref) {
     throw new Error('Invalid installer script path.');
   }
   const lang = resolveLanguage(langPref) === 'pt-BR' ? 'pt' : 'en';
+  const command = `pwsh -NoProfile -File "${scriptPath}" -InstallDepsOnly -Lang ${lang}`;
   if (process.platform !== 'win32') {
-    return { launched: false, scriptPath, command: `pwsh -NoProfile -File "${scriptPath}" -InstallDepsOnly -Lang ${lang}` };
+    return { launched: false, scriptPath, command };
   }
 
-  // Launch visible interactive PowerShell window so user can monitor install & approve prompts
+  // scripts/install.ps1 requires PowerShell 7+; verify pwsh exists before claiming success
+  const pwshBin = resolvePwshBin();
+  if (!pwshBin) {
+    return { launched: false, reason: 'pwsh_missing', scriptPath, command };
+  }
+
   const psArgs = ['-NoProfile', '-NoExit', '-File', scriptPath, '-InstallDepsOnly', '-Lang', lang];
-  const shellExe = 'pwsh.exe';
   try {
-    const child = spawn('cmd.exe', ['/c', 'start', '""', shellExe, ...psArgs], {
+    const child = spawn('cmd.exe', ['/c', 'start', '""', pwshBin, ...psArgs], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
     });
-    child.on('error', () => {
-      // Fallback to Windows PowerShell if pwsh is not on PATH
-      const fb = spawn('cmd.exe', ['/c', 'start', '""', 'powershell.exe', ...psArgs], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      fb.on('error', () => {});
-      fb.unref();
-    });
+    child.on('error', () => {});
     child.unref();
   } catch {
-    return { launched: false, scriptPath, command: `pwsh -NoProfile -File "${scriptPath}" -InstallDepsOnly -Lang ${lang}` };
+    return { launched: false, scriptPath, command };
   }
 
   logActivity({
@@ -524,7 +531,7 @@ export function buildDiagnosticsText(snap) {
     `AGY Toolkit Diagnostics`,
     `Version: ${version} | Node: ${process.version} | OS: ${process.platform} ${os.release()} (${os.arch()})`,
     `Language: ${snap.language} (setting: ${snap.languageSetting})`,
-    `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}, allowCarbon=${snap.settings?.allowCarbonOnExplicitRequest}`,
+    `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}`,
     `Queue: ${snap.queue?.usedPoints ?? 0}/${snap.queue?.maxPoints ?? 4} pts (paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0})`,
     `Power: ${snap.power?.activePlan || 'unknown'} (perfActive=${Boolean(snap.power?.perfActive)})`,
     `Toggles:`,

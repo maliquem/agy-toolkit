@@ -20,6 +20,7 @@ import {
   getQuickSettings,
   getSystemHealth,
   getToggleStates,
+  launchDepsInstaller,
   runDashboardAction,
   setQuickSetting,
   setToggleState,
@@ -598,5 +599,18 @@ test('9. portable ripwire-launcher and bilingual abrir-windows MCP aliases work 
     assert.match(res.content[0].text, /Shortcuts ready/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('10. launchDepsInstaller returns launched=false with copyable command when pwsh is unavailable', () => {
+  const prev = process.env.AGY_PWSH_BIN;
+  process.env.AGY_PWSH_BIN = '';
+  try {
+    const res = launchDepsInstaller('en');
+    assert.equal(res.launched, false);
+    assert.match(res.command, /install\.ps1.*-InstallDepsOnly -Lang en/);
+  } finally {
+    if (prev === undefined) delete process.env.AGY_PWSH_BIN;
+    else process.env.AGY_PWSH_BIN = prev;
   }
 });

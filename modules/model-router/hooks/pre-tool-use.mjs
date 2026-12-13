@@ -5,6 +5,7 @@ import { appendRoutingLog, loadRouterConfig } from '../lib/catalog.mjs';
 import { classifyTask } from '../lib/classifier.mjs';
 import { rewriteAgyCliCommand, rewriteCreateConversationCommand } from '../lib/rewriter.mjs';
 import { logActivity } from '../../shared/activity.mjs';
+import { resolveLanguage } from '../../shared/settings.mjs';
 
 function readStdinSync() {
   try {
@@ -62,7 +63,7 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
         module: 'model-router',
         action: needsOverwrite ? 'route_override' : 'route_keep',
         status: 'ok',
-        title: `Subagente · ${args.Role || args.TypeName || 'task'}`,
+        title: `${resolveLanguage() === 'en' ? 'Subagent' : 'Subagente'} · ${args.Role || args.TypeName || 'task'}`,
         detail: `${requestedModel} → ${decision.subagentModel} (${decision.label}${decision.reasons?.[0] ? ` · ${decision.reasons[0]}` : ''})`,
         meta: { kind: 'invoke_subagent', overwritten: needsOverwrite, chosenModel: decision.subagentModel },
       });
@@ -72,9 +73,12 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
       return { decision: 'allow' };
     }
 
+    const isEn = resolveLanguage() === 'en';
     return {
       decision: 'allow',
-      reason: `model-router ajustou subagente (${args.Role || args.TypeName || 'task'}) de ${requestedModel} para ${decision.subagentModel} [${decision.label}: ${decision.reasons.join('; ')}]`,
+      reason: isEn
+        ? `model-router routed subagent (${args.Role || args.TypeName || 'task'}) from ${requestedModel} to ${decision.subagentModel} [${decision.label}: ${decision.reasons.join('; ')}]`
+        : `model-router ajustou subagente (${args.Role || args.TypeName || 'task'}) de ${requestedModel} para ${decision.subagentModel} [${decision.label}: ${decision.reasons.join('; ')}]`,
       overwrite: {
         Model: decision.subagentModel,
       },
@@ -126,9 +130,12 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
       return { decision: 'allow' };
     }
 
+    const isEnSwarm = resolveLanguage() === 'en';
     return {
       decision: 'allow',
-      reason: `model-router definiu worker ${args.name || ''} como ${decision.modelId} (${decision.reasons.join('; ')})`,
+      reason: isEnSwarm
+        ? `model-router set worker ${args.name || ''} to ${decision.modelId} (${decision.reasons.join('; ')})`
+        : `model-router definiu worker ${args.name || ''} como ${decision.modelId} (${decision.reasons.join('; ')})`,
       overwrite: {
         model: decision.modelId,
       },
@@ -146,18 +153,22 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
           overwritten: true,
           reasons: cliResult.decision.reasons,
         });
+        const isEnCli = resolveLanguage() === 'en';
         logActivity({
           module: 'model-router',
           action: 'route_override',
           status: 'ok',
-          title: 'CLI agy · sessão reescrita',
+          title: isEnCli ? 'CLI agy · session rewritten' : 'CLI agy · sessão reescrita',
           detail: `→ ${cliResult.decision.modelId}${cliResult.decision.reasons?.[0] ? ` (${cliResult.decision.reasons[0]})` : ''}`,
           meta: { kind: 'agy_cli', overwritten: true, chosenModel: cliResult.decision.modelId },
         });
       }
       return {
         decision: 'allow',
-        reason: `model-router ajustou comando agy para --model ${cliResult.decision.modelId}`,
+        reason:
+          resolveLanguage() === 'en'
+            ? `model-router routed agy CLI command to --model ${cliResult.decision.modelId}`
+            : `model-router ajustou comando agy para --model ${cliResult.decision.modelId}`,
         overwrite: { CommandLine: cliResult.commandLine },
       };
     }
@@ -182,7 +193,10 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
       }
       return {
         decision: 'allow',
-        reason: `model-router ajustou CreateConversation para ${httpResult.decision.modelId}`,
+        reason:
+          resolveLanguage() === 'en'
+            ? `model-router routed CreateConversation to ${httpResult.decision.modelId}`
+            : `model-router ajustou CreateConversation para ${httpResult.decision.modelId}`,
         overwrite: { CommandLine: httpResult.commandLine },
       };
     }

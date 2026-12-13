@@ -5,30 +5,32 @@ import { imgContactSheet, imgInspect } from '../lib/images.mjs';
 import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
 import { logActivity } from '../../shared/activity.mjs';
+import { resolveLanguage } from '../../shared/settings.mjs';
 
 function summarizeToolActivity(name, args, data) {
+  const isEn = resolveLanguage() === 'en';
   if (name === 'fast_search') {
     const hits = data?.totalReturned ?? data?.matches?.length ?? data?.files?.length ?? 0;
-    return `rg "${String(args.pattern || '').slice(0, 40)}" · ${hits} resultado(s)${data?.truncated ? ' (cap)' : ''}`;
+    return `rg "${String(args.pattern || '').slice(0, 40)}" · ${hits} ${isEn ? 'match(es)' : 'resultado(s)'}${data?.truncated ? ' (cap)' : ''}`;
   }
   if (name === 'fast_find') {
     const count = data?.totalReturned ?? data?.files?.length ?? 0;
-    return `fd em ${path.basename(String(args.path || '')) || args.path} · ${count} item(ns)`;
+    return `fd ${isEn ? 'in' : 'em'} ${path.basename(String(args.path || '')) || args.path} · ${count} ${isEn ? 'item(s)' : 'item(ns)'}`;
   }
   if (name === 'img_inspect') {
     const n = Array.isArray(data?.images) ? data.images.length : 1;
     const pct = data?.images?.[0]?.compare?.diffPct;
     const diff = typeof pct === 'number' ? ` · diff ${pct}%` : '';
-    return `${n} imagem(ns)${diff}`;
+    return `${n} ${isEn ? 'image(s)' : 'imagem(ns)'}${diff}`;
   }
   if (name === 'img_contact_sheet') {
-    return `Grade ${data?.count ?? 0} img(s) → ${path.basename(String(data?.outputPath || 'grade'))}`;
+    return `${isEn ? 'Grid' : 'Grade'} ${data?.count ?? 0} img(s) → ${path.basename(String(data?.outputPath || (isEn ? 'grid' : 'grade')))}`;
   }
   if (name === 'bin_inspect') {
-    return `${data?.magic || 'binário'} · ${path.basename(String(args.path || ''))}`;
+    return `${data?.magic || (isEn ? 'binary' : 'binário')} · ${path.basename(String(args.path || ''))}`;
   }
   if (name === 'read_session_clean') {
-    return `Sessão ${String(args.conversationId || '').replace(/^conversation:\/\//, '').slice(0, 8)} (${args.mode || 'summary'})`;
+    return `${isEn ? 'Session' : 'Sessão'} ${String(args.conversationId || '').replace(/^conversation:\/\//, '').slice(0, 8)} (${args.mode || 'summary'})`;
   }
   return name;
 }
@@ -204,7 +206,7 @@ rl.on('line', async (line) => {
         else if (name === 'img_contact_sheet') data = imgContactSheet(args);
         else if (name === 'bin_inspect') data = binInspect(args);
         else if (name === 'read_session_clean') data = await readSessionClean(args);
-        else throw new Error(`Tool desconhecida: ${name}`);
+        else throw new Error(`Unknown tool: ${name}`);
       } catch (err) {
         logActivity({
           module: 'tools',
@@ -231,7 +233,7 @@ rl.on('line', async (line) => {
         content: [{ type: 'text', text }],
       });
     } else {
-      writeResponse(id, null, new Error(`Método não suportado: ${method}`));
+      writeResponse(id, null, new Error(`Unsupported method: ${method}`));
     }
   } catch (err) {
     writeResponse(id, null, err);

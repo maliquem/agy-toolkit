@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/tests-45%2F45%20passing-16a34a?style=flat-square" alt="Tests 45/45 passing" />
+  <img src="https://img.shields.io/badge/tests-49%2F49%20passing-16a34a?style=flat-square" alt="Tests 49/49 passing" />
 </p>
 
 <p align="center">
@@ -140,7 +140,7 @@ On **first-time installation**, `scripts/install.ps1` inspects every dependency 
 | **Python** | `3.10+` | Runs `img_helper.py` (`Pillow`) and optional Recomp Lab scripts | [python.org](https://www.python.org/) |
 | **WinGet** | Built into Windows 10/11 | Auto-installs native CLI packages (`rg`, `fd`, `ffmpeg`, `Python`) | [microsoft/winget-cli](https://github.com/microsoft/winget-cli) |
 
-### Auto-Installed Dependencies (Checked by Live Monitor Health 7/7)
+### Auto-Installed Dependencies (8 Checked by `install.ps1` · 7 Monitored Live)
 | Dependency | Used By | Auto-Install Method (`install.ps1`) | Official Reference |
 | :--- | :--- | :--- | :--- |
 | **ripgrep (`rg`)** | `dev-toolbox` (`fast_search`) | `winget install -e --id BurntSushi.ripgrep.MSVC` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) |
@@ -150,6 +150,7 @@ On **first-time installation**, `scripts/install.ps1` inspects every dependency 
 | **ripwire** | `agy-toolkit_code` (C++/Rust symbol & impact MCP) | Latest GitHub Release + SHA-256 → `%LOCALAPPDATA%\Programs\ripwire` | [redhat-et/ripwire](https://github.com/redhat-et/ripwire) |
 | **ai-memory** | `inbox-and-cache-guard` + Live Monitor Inbox + `hooks.json` | Latest GitHub Release + SHA-256 + `ai-memory setup --agent antigravity-cli` | [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory) |
 | **RTK (Rust Token Killer)** | Shell output compaction hooks + `%APPDATA%\rtk\config.toml` | Latest GitHub Release + SHA-256 + `rtk init -g --agent antigravity` | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) |
+| **Ponytail (Full mode)** | `analise` (`ponytail-review`) & `auditoria` (`ponytail-audit`) skills | `agy plugin install https://github.com/DietrichGebert/ponytail` + Full mode rules | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) |
 
 ### Recommended Companion Plugins & Optional Helpers
 | Project | Purpose | Reference |
@@ -170,7 +171,7 @@ cd agy-toolkit
 pwsh -NoProfile -File .\scripts\install.ps1
 ```
 
-On **first-time install**, the script detects your language automatically, shows a checklist of all 7 dependencies, and prompts:
+On **first-time install**, the script detects your language automatically, shows a checklist of all 8 dependencies, and prompts:
 
 > `First-time install detected! Would you like to automatically install all N missing dependency(ies) now? [Y/n]`
 
@@ -220,4 +221,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Runs all 6 test suites (`45` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.
+Runs all 6 test suites (`49` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.

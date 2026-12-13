@@ -232,6 +232,53 @@ function Ensure-RtkConfig {
     $text | Set-Content -LiteralPath $tomlPath -Encoding utf8NoBOM
 }
 
+function Refresh-ProcessPath {
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $merged = @($machine, $user, $env:Path) -join ';'
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $clean = @()
+    foreach ($p in ($merged -split ';')) {
+        $t = $p.Trim()
+        if ($t -and $seen.Add($t)) { $clean += $t }
+    }
+    $env:Path = $clean -join ';'
+}
+
+function Resolve-PythonExe {
+    $candidates = @()
+    $cmd = Get-Command python -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -and ($cmd.Source -notmatch '\\Microsoft\\WindowsApps\\python\.exe$')) {
+        $candidates += $cmd.Source
+    }
+    foreach ($root in @(
+        (Join-Path $env:LOCALAPPDATA 'Programs\Python'),
+        (Join-Path $env:ProgramFiles 'Python*'),
+        'C:\Python*'
+    )) {
+        Get-ChildItem -Path $root -Filter 'python.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            ForEach-Object { $candidates += $_.FullName }
+    }
+    foreach ($py in ($candidates | Select-Object -Unique)) {
+        if (Test-Path -LiteralPath $py) {
+            try {
+                $null = & $py --version 2>&1
+                if ($LASTEXITCODE -eq 0) { return $py }
+            } catch {}
+        }
+    }
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        try {
+            $resolved = (& py -3 -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1)
+            if ($LASTEXITCODE -eq 0 -and $resolved -and (Test-Path -LiteralPath $resolved.Trim())) {
+                return $resolved.Trim()
+            }
+        } catch {}
+    }
+    return ''
+}
+
 function Test-CommandExists([string]$Cmd, [string[]]$ArgsList = @('--version')) {
     try {
         $null = & $Cmd @ArgsList 2>&1
@@ -258,10 +305,13 @@ function Get-DependencyStatus {
     }
 
     $pillowOk = $false
-    try {
-        $null = & python -I -c "import PIL" 2>&1
-        if ($LASTEXITCODE -eq 0) { $pillowOk = $true }
-    } catch {}
+    $pyExe = Resolve-PythonExe
+    if ($pyExe) {
+        try {
+            $null = & $pyExe -I -c "import PIL" 2>&1
+            if ($LASTEXITCODE -eq 0) { $pillowOk = $true }
+        } catch {}
+    }
 
     $ripwireOk = (Test-Path (Join-Path $localApp 'Programs\ripwire\ripwire.exe')) -or
                  (Test-Path (Join-Path $HOME '.cargo\bin\ripwire.exe')) -or
@@ -405,20 +455,26 @@ function Install-MissingDependencies($Deps) {
     if ($missingIds -contains 'ffmpeg') { $null = Install-WingetPackage 'Gyan.FFmpeg' 'ffmpeg' }
 
     if ($missingIds -contains 'pillow') {
-        $hasPy = Test-CommandExists 'python' @('--version')
-        if (-not $hasPy) {
+        $pyExe = Resolve-PythonExe
+        if (-not $pyExe) {
             $null = Install-WingetPackage 'Python.Python.3.12' 'Python 3.12'
+            Refresh-ProcessPath
+            $pyExe = Resolve-PythonExe
         }
-        Write-Host "[install] $(T 'InstallingDep' @('Python + Pillow'))" -ForegroundColor Cyan
-        try {
-            & python -m pip install --upgrade pillow
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "[install] $(T 'DepInstalled' @('Python + Pillow'))" -ForegroundColor Green
-            } else {
-                Write-Warning "[install] $(T 'DepFailed' @('Python + Pillow', "pip exit $LASTEXITCODE"))"
+        if (-not $pyExe) {
+            Write-Warning "[install] $(T 'DepFailed' @('Python + Pillow', 'python.exe not found after install'))"
+        } else {
+            Write-Host "[install] $(T 'InstallingDep' @('Python + Pillow'))" -ForegroundColor Cyan
+            try {
+                & $pyExe -m pip install --upgrade pillow
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "[install] $(T 'DepInstalled' @('Python + Pillow'))" -ForegroundColor Green
+                } else {
+                    Write-Warning "[install] $(T 'DepFailed' @('Python + Pillow', "pip exit $LASTEXITCODE"))"
+                }
+            } catch {
+                Write-Warning "[install] $(T 'DepFailed' @('Python + Pillow', $_.Exception.Message))"
             }
-        } catch {
-            Write-Warning "[install] $(T 'DepFailed' @('Python + Pillow', $_.Exception.Message))"
         }
     }
 
@@ -428,12 +484,17 @@ function Install-MissingDependencies($Deps) {
 
     if ($missingIds -contains 'ai-memory') {
         $aiExe = Join-Path $env:LOCALAPPDATA 'Programs\ai-memory\ai-memory.exe'
-        if (-not (Test-Path -LiteralPath $aiExe) -and -not (Test-CommandExists 'ai-memory')) {
+        $aiCmd = if (Test-Path -LiteralPath $aiExe) { $aiExe } else { (Get-Command ai-memory -ErrorAction SilentlyContinue)?.Source }
+        if (-not $aiCmd) {
             $null = Install-GitHubZipBinary 'akitaonrails/ai-memory' 'windows.*(x86_64|amd64|x64).*\.zip$' 'ai-memory.exe' (Join-Path $env:LOCALAPPDATA 'Programs\ai-memory') 'ai-memory'
+            if (Test-Path -LiteralPath $aiExe) { $aiCmd = $aiExe }
         }
-        if (Test-Path -LiteralPath $aiExe) {
+        if ($aiCmd) {
             try {
-                & $aiExe setup --agent antigravity-cli --yes --absolute-paths
+                & $aiCmd setup --agent antigravity-cli --yes --absolute-paths
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "[install] $(T 'DepFailed' @('ai-memory setup', "exit $LASTEXITCODE"))"
+                }
             } catch {
                 Write-Warning "[install] $(T 'DepFailed' @('ai-memory setup', $_.Exception.Message))"
             }
@@ -444,18 +505,23 @@ function Install-MissingDependencies($Deps) {
 
     if ($missingIds -contains 'rtk') {
         $rtkExe = Join-Path $env:LOCALAPPDATA 'Programs\rtk\rtk.exe'
-        if (-not (Test-Path -LiteralPath $rtkExe) -and -not (Test-CommandExists 'rtk')) {
+        $rtkCmd = if (Test-Path -LiteralPath $rtkExe) { $rtkExe } else { (Get-Command rtk -ErrorAction SilentlyContinue)?.Source }
+        if (-not $rtkCmd) {
             $null = Install-GitHubZipBinary 'rtk-ai/rtk' '(x86_64|amd64|x64).*windows.*\.zip$|windows.*(x86_64|amd64|x64).*\.zip$' 'rtk.exe' (Join-Path $env:LOCALAPPDATA 'Programs\rtk') 'rtk'
+            if (Test-Path -LiteralPath $rtkExe) { $rtkCmd = $rtkExe }
         }
-        Ensure-RtkConfig
-        $rtkCmd = if (Test-Path -LiteralPath $rtkExe) { $rtkExe } elseif (Get-Command rtk -ErrorAction SilentlyContinue) { 'rtk' } else { '' }
         if ($rtkCmd) {
             try {
                 & $rtkCmd init -g --agent antigravity --auto-patch
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "[install] $(T 'DepFailed' @('rtk init', "exit $LASTEXITCODE"))"
+                }
             } catch {
                 Write-Warning "[install] $(T 'DepFailed' @('rtk init', $_.Exception.Message))"
             }
         }
+        # Apply Windows PowerShell-safe exclude_commands = ["ls"] AFTER rtk init so init never overwrites it
+        Ensure-RtkConfig
     }
 
     if ($missingIds -contains 'ponytail') {
@@ -465,6 +531,9 @@ function Install-MissingDependencies($Deps) {
                 Write-Host "[install] $(T 'InstallingDep' @('Ponytail'))" -ForegroundColor Cyan
                 try {
                     & agy plugin install https://github.com/DietrichGebert/ponytail
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Warning "[install] $(T 'DepFailed' @('Ponytail', "agy exit $LASTEXITCODE"))"
+                    }
                 } catch {
                     Write-Warning "[install] $(T 'DepFailed' @('Ponytail', $_.Exception.Message))"
                 }

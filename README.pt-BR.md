@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/idiomas-PT--BR%20%7C%20EN-22c55e?style=flat-square" alt="Idiomas PT-BR | EN" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/testes-45%2F45%20passando-16a34a?style=flat-square" alt="Testes 45/45 passando" />
+  <img src="https://img.shields.io/badge/testes-49%2F49%20passando-16a34a?style=flat-square" alt="Testes 49/49 passando" />
 </p>
 
 <p align="center">
@@ -140,7 +140,7 @@ Na **primeira instalação**, `scripts/install.ps1` verifica todas as dependênc
 | **Python** | `3.10+` | Executa `img_helper.py` (`Pillow`) e scripts opcionais do Recomp Lab | [python.org](https://www.python.org/) |
 | **WinGet** | Nativo do Windows 10/11 | Instala automaticamente pacotes CLI nativos (`rg`, `fd`, `ffmpeg`, `Python`) | [microsoft/winget-cli](https://github.com/microsoft/winget-cli) |
 
-### Dependências Instaladas Automaticamente (Checadas na Saúde 7/7)
+### Dependências Instaladas Automaticamente (8 no `install.ps1` · 7 na Saúde ao Vivo)
 | Dependência | Usada Por | Instalação Automática (`install.ps1`) | Referência Oficial |
 | :--- | :--- | :--- | :--- |
 | **ripgrep (`rg`)** | `dev-toolbox` (`fast_search`) | `winget install -e --id BurntSushi.ripgrep.MSVC` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) |
@@ -150,6 +150,7 @@ Na **primeira instalação**, `scripts/install.ps1` verifica todas as dependênc
 | **ripwire** | `agy-toolkit_code` (MCP de símbolos/impacto C++/Rust) | Release oficial GitHub + SHA-256 → `%LOCALAPPDATA%\Programs\ripwire` | [redhat-et/ripwire](https://github.com/redhat-et/ripwire) |
 | **ai-memory** | `inbox-and-cache-guard` + Inbox do Monitor + `hooks.json` | Release oficial GitHub + SHA-256 + `ai-memory setup --agent antigravity-cli` | [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory) |
 | **RTK (Rust Token Killer)** | Compactação de saída de shell + `%APPDATA%\rtk\config.toml` | Release oficial GitHub + SHA-256 + `rtk init -g --agent antigravity` | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) |
+| **Ponytail (modo Full)** | Skills `analise` (`ponytail-review`) e `auditoria` (`ponytail-audit`) | `agy plugin install https://github.com/DietrichGebert/ponytail` + regras modo Full | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) |
 
 ### Ecossistema Recomendado e Scripts Opcionais
 | Projeto | Finalidade | Referência |
@@ -170,7 +171,7 @@ cd agy-toolkit
 pwsh -NoProfile -File .\scripts\install.ps1
 ```
 
-Na **primeira instalação**, o script detecta o idioma automaticamente, exibe o status das 7 dependências e pergunta:
+Na **primeira instalação**, o script detecta o idioma automaticamente, exibe o status das 8 dependências e pergunta:
 
 > `Primeira instalação detectada! Deseja instalar automaticamente todas as N dependência(s) faltante(s) agora? [S/n]`
 
@@ -220,4 +221,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Executa as 6 suítes (`45` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.
+Executa as 6 suítes (`49` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.

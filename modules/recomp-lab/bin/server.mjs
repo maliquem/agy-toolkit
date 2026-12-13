@@ -2,23 +2,27 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { buildAndTest, gameSmoke, perfRun, queueStatus } from '../lib/runners.mjs';
 import { logActivity } from '../../shared/activity.mjs';
+import { resolveLanguage } from '../../shared/settings.mjs';
 
 function summarizeLabActivity(name, args, data) {
+  const isEn = resolveLanguage() === 'en';
   if (name === 'queue_status') {
     const used = data?.usedPoints ?? 0;
     const max = data?.capacity ?? 4;
     const run = Array.isArray(data?.running) ? data.running.length : 0;
     const wait = Array.isArray(data?.waiting) ? data.waiting.length : 0;
-    return `${used}/${max} pts · ${run} rodando, ${wait} aguardando${data?.paused ? ' (pausada)' : ''}`;
+    return isEn
+      ? `${used}/${max} pts · ${run} running, ${wait} waiting${data?.paused ? ' (paused)' : ''}`
+      : `${used}/${max} pts · ${run} rodando, ${wait} aguardando${data?.paused ? ' (pausada)' : ''}`;
   }
   if (name === 'build_and_test') {
-    return `${args.command || 'build'} · ${data?.ok ? 'passou' : `exit ${data?.exitCode ?? '?'}`}`;
+    return `${args.command || 'build'} · ${data?.ok ? (isEn ? 'passed' : 'passou') : `exit ${data?.exitCode ?? '?'}`}`;
   }
   if (name === 'game_smoke') {
-    return `${path.basename(String(args.exe || 'jogo'))} · ${data?.ok ? 'OK' : 'falhou'}`;
+    return `${path.basename(String(args.exe || (isEn ? 'game' : 'jogo')))} · ${data?.ok ? 'OK' : (isEn ? 'failed' : 'falhou')}`;
   }
   if (name === 'perf_run') {
-    return `${args.name || 'medição'} · ${data?.ok ? 'concluída' : 'falhou'}`;
+    return `${args.name || (isEn ? 'perf' : 'medição')} · ${data?.ok ? (isEn ? 'completed' : 'concluída') : (isEn ? 'failed' : 'falhou')}`;
   }
   return name;
 }
@@ -160,7 +164,7 @@ rl.on('line', async (line) => {
         else if (name === 'build_and_test') data = await buildAndTest(args);
         else if (name === 'game_smoke') data = await gameSmoke(args);
         else if (name === 'perf_run') data = await perfRun(args);
-        else throw new Error(`Tool desconhecida: ${name}`);
+        else throw new Error(`Unknown tool: ${name}`);
       } catch (err) {
         logActivity({
           module: 'lab',
@@ -186,7 +190,7 @@ rl.on('line', async (line) => {
         content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
       });
     } else {
-      writeResponse(id, null, new Error(`Método não suportado: ${method}`));
+      writeResponse(id, null, new Error(`Unsupported method: ${method}`));
     }
   } catch (err) {
     writeResponse(id, null, err);

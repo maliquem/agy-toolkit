@@ -13,6 +13,7 @@ import {
   buildGameSmokeArgs,
   buildPerfInvocationArgs,
   extractFotoPathFromSteps,
+  parseDirectBuildOutput,
   parseFilaResumo,
   perfRun,
   queueStatus,
@@ -259,4 +260,20 @@ test('6. build_and_test falls back to direct execution with summarized log when 
     if (okLog) fs.rmSync(okLog, { force: true });
     if (failLog) fs.rmSync(failLog, { force: true });
   }
+});
+
+test('7. parseDirectBuildOutput ignores zero-error/zero-failed summary lines while keeping real errors', () => {
+  const cleanSummary = [
+    'test result: ok. 42 passed; 0 failed; 0 ignored; 0 errors; 0 warnings',
+    '100% tests passed, 0 tests failed out of 18',
+    'Build succeeded: errors: 0, failed: 0',
+  ].join('\n');
+  const parsedClean = parseDirectBuildOutput(cleanSummary);
+  assert.equal(parsedClean.errors.length, 0);
+  assert.equal(parsedClean.warnings.length, 0);
+
+  const realFail = 'src/main.cpp(12): error C2065: undeclared\nwarning C4100: unused param';
+  const parsedFail = parseDirectBuildOutput(realFail);
+  assert.equal(parsedFail.errors.length, 1);
+  assert.equal(parsedFail.warnings.length, 1);
 });

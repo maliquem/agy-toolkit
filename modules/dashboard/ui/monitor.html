@@ -1705,6 +1705,11 @@
       if (state.domSig.settings !== settingsSig) {
         state.domSig.settings = settingsSig;
         const opt = (val, cur, label) => `<option value="${esc(val)}" ${String(val) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
+        const withCustom = (presets, curVal) => (presets.includes(curVal) ? presets : [...presets, curVal].sort((a, b) => a - b));
+        const tierLabels = { 0: 'Hydrogen Low', 1: 'Hydrogen Med', 2: 'Hydrogen High', 3: 'Neon Med', 4: 'Neon High', 5: 'Neon XHigh', 6: 'Carbon High' };
+        const cacheOpts = withCustom([80000, 100000, 120000, 160000, 200000], cfg.cacheWarnTokens || 120000);
+        const imgOpts = withCustom([768, 1024, 1280, 1600, 1920], cfg.maxImageEdge || 1280);
+        const tierOpts = withCustom([2, 4, 5, 6], cfg.maxTier ?? 5);
         $('settingsList').innerHTML = `
           <div class="setting-row">
             <div class="setting-info">
@@ -1723,7 +1728,7 @@
               <div class="setting-desc">${esc(t.setCacheDesc)}</div>
             </div>
             <select class="setting-select" data-setting="cacheWarnTokens" aria-label="${esc(t.setCacheName)}" ${state.busySettings.has('cacheWarnTokens') ? 'disabled' : ''}>
-              ${[80000, 100000, 120000, 160000, 200000].map((v) => opt(v, cfg.cacheWarnTokens || 120000, `${v / 1000}K`)).join('')}
+              ${cacheOpts.map((v) => opt(v, cfg.cacheWarnTokens || 120000, `${Math.round(v / 1000)}K`)).join('')}
             </select>
           </div>
           <div class="setting-row">
@@ -1732,7 +1737,7 @@
               <div class="setting-desc">${esc(t.setImgDesc)}</div>
             </div>
             <select class="setting-select" data-setting="maxImageEdge" aria-label="${esc(t.setImgName)}" ${state.busySettings.has('maxImageEdge') ? 'disabled' : ''}>
-              ${[768, 1024, 1280, 1600, 1920].map((v) => opt(v, cfg.maxImageEdge || 1280, `${v}px`)).join('')}
+              ${imgOpts.map((v) => opt(v, cfg.maxImageEdge || 1280, `${v}px`)).join('')}
             </select>
           </div>
           <div class="setting-row">
@@ -1741,10 +1746,7 @@
               <div class="setting-desc">${esc(t.setTierDesc)}</div>
             </div>
             <select class="setting-select" data-setting="maxTier" aria-label="${esc(t.setTierName)}" ${state.busySettings.has('maxTier') ? 'disabled' : ''}>
-              ${opt(2, cfg.maxTier ?? 5, 'Hydrogen High')}
-              ${opt(4, cfg.maxTier ?? 5, 'Neon High')}
-              ${opt(5, cfg.maxTier ?? 5, 'Neon XHigh')}
-              ${opt(6, cfg.maxTier ?? 5, 'Carbon High')}
+              ${tierOpts.map((v) => opt(v, cfg.maxTier ?? 5, tierLabels[v] || `Tier ${v}`)).join('')}
             </select>
           </div>`;
         $('settingsList').querySelectorAll('[data-setting]').forEach((sel) => {
@@ -1954,6 +1956,7 @@
             </div>`;
         }).join('');
         $('healthFooter').classList.toggle('show', failCount > 0);
+        $('btnHealthInstall').style.display = ob.scriptAvailable === false ? 'none' : 'inline-flex';
         if (failCount > 0) {
           $('healthHint').textContent = t.healthMissingHint(failCount);
         }

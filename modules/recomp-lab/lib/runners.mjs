@@ -296,7 +296,9 @@ export function buildFilaCommandArgs({ name, ambiente = 'auto', peso, tipo, sozi
   return pwshArgs;
 }
 
-function parseDirectBuildOutput(rawText) {
+const ZERO_ERROR_SUMMARY_RE = /\b(?:0\s+(?:errors?|failed|failures?|tests?\s+failed)|(?:errors?|failed|failures?)\s*[:=]\s*0)\b/i;
+
+export function parseDirectBuildOutput(rawText) {
   const lines = String(rawText || '').split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
   const errors = [];
   const warnings = [];
@@ -304,12 +306,12 @@ function parseDirectBuildOutput(rawText) {
   const seenWarn = new Set();
   for (const line of lines) {
     const clipped = line.slice(0, 260);
-    if (/\b(?:error|fatal|failed|exception|assertionerror|panic)\b|^\s*not ok\b/i.test(line)) {
+    if (/\b(?:error|fatal|failed|exception|assertionerror|panic)\b|^\s*not ok\b/i.test(line) && !ZERO_ERROR_SUMMARY_RE.test(line)) {
       if (!seenErr.has(clipped) && errors.length < 20) {
         seenErr.add(clipped);
         errors.push(clipped);
       }
-    } else if (/\bwarn(?:ing)?\b/i.test(line)) {
+    } else if (/\bwarn(?:ing)?\b/i.test(line) && !/\b0\s+warnings?\b/i.test(line)) {
       const wClip = line.slice(0, 220);
       if (!seenWarn.has(wClip) && warnings.length < 10) {
         seenWarn.add(wClip);
