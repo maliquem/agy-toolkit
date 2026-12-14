@@ -246,17 +246,25 @@ function Refresh-ProcessPath {
 }
 
 function Resolve-PythonExe {
-    $candidates = @()
     $cmd = Get-Command python -ErrorAction SilentlyContinue
     if ($cmd -and $cmd.Source -and ($cmd.Source -notmatch '\\Microsoft\\WindowsApps\\python\.exe$')) {
-        $candidates += $cmd.Source
+        try {
+            $null = & $cmd.Source --version 2>&1
+            if ($LASTEXITCODE -eq 0) { return $cmd.Source }
+        } catch {}
     }
+    $candidates = @()
     foreach ($root in @(
         (Join-Path $env:LOCALAPPDATA 'Programs\Python'),
         (Join-Path $env:ProgramFiles 'Python*'),
         'C:\Python*'
     )) {
-        Get-ChildItem -Path $root -Filter 'python.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+        # Resolve matching root dirs first; -Path with wildcards + -Recurse walks the entire parent drive.
+        Get-Item -Path $root -ErrorAction SilentlyContinue |
+            Where-Object { $_.PSIsContainer } |
+            ForEach-Object {
+                Get-ChildItem -LiteralPath $_.FullName -Filter 'python.exe' -Recurse -Depth 1 -ErrorAction SilentlyContinue
+            } |
             Sort-Object FullName -Descending |
             ForEach-Object { $candidates += $_.FullName }
     }
