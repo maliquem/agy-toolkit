@@ -44,13 +44,20 @@ Barreira: 2 resultados longe do esperado, ou erro que volta → parar e voltar a
 
 ## 4. Ferramentas
 
-- **Pré-voo obrigatório antes de qualquer medição (FPS, frametime, Nsight, RenderDoc, WPA, `medir.py`):**
-  1. Reservar os **4 lugares da fila** (`sozinho: true` / `-Sozinho` via `agy-toolkit_lab/perf_run` ou `build_and_test`) e rodar `pwsh -NoProfile -File ~/.claude/scripts/preparo-medicao.ps1 -Acao preparar` (ou envolver o comando com `preparo-medicao.ps1 -- <comando>`).
+- **Pré-voo obrigatório antes de qualquer medição (`perfhelper`, FPS, frametime, Nsight, RenderDoc, WPA, `medir.py`):**
+  1. Reservar os **4 lugares da fila** (`sozinho: true` / `-Sozinho` via `perfhelper`, `agy-toolkit_lab/perf_run` ou `build_and_test`) e rodar `preparo-medicao.ps1` (`perf_preflight` com `action="preparar"`, `perf_compare` com `run_preflight: true`, ou `pwsh -NoProfile -File ~/.claude/scripts/preparo-medicao.ps1 -- <comando>`).
   2. Ele **espera CPU (< 15%) e GPU (< 10%) ficarem livres por pelo menos 30 segundos contínuos** (30 s); se algum processo externo ao Antigravity (`llama-server`, jogo, etc.) continuar ocupando, aborta listando PID/% para avisar a usuária.
   3. Troca o plano de energia do Windows para **`Prisma Jogo`** e coloca a GPU em performance máxima se houver privilégio (`nvidia-smi -lgc` quando Admin; caso contrário mantém ASPM desligado + PowerMizer).
-  4. Ao terminar a bateria, restaurar o plano anterior com `pwsh -NoProfile -File ~/.claude/scripts/preparo-medicao.ps1 -Acao restaurar` (automático ao usar `-- <comando>`).
-- **GPU:** Nsight Graphics (GPU Trace; contadores só como administrador: pedir a ela), Nsight Systems (linha do tempo CPU e GPU, envios), RenderDoc (um quadro), timestamps do Vulkan por passe dentro do exe (a medida mais barata; criar se o projeto não tiver).
-- **CPU:** Nsight Systems, WPR e WPA (amostragem do Windows), contadores do próprio runtime.
-- **Referência:** o emulador na mesma cena, também capturado no Nsight ou RenderDoc.
-- **A contra B e repetição:** `python -I ~/.claude/scripts/medir.py` (pela fila com `-Sozinho`, após `preparo-medicao.ps1`): N execuções com aquecimento, mediana/mín/máx, A e B alternados com veredito de ruído, número lido da saída por `--regex`; JSON.
-- Os scripts de captura do projeto (por exemplo `build/<etapa>/prof/`) ficam anotados no estudo, para reusar.
+  4. Ao terminar a bateria, restaurar o plano anterior (`perf_preflight` `action="restaurar"` ou `preparo-medicao.ps1 -Acao restaurar`; automático no `-- <comando>` e no `perf_compare` com `run_preflight: true`).
+- **`perfhelper` (MCP padrão — usar primeiro em todo jogo/recomp/emulador, sempre passando `repo=<pasta>`):**
+  - `perf_profile`: captura única headless (Vulkan Layer por passe/barreiras/SPIR-V + CPU/JIT simbolizado + ETW Kernel/DXGI quando Admin + guarda térmico NVML 20 Hz); lê `perfhelper.toml` do repo (`scene`) ou aceita `exe` direto; suporta `shader_override_dir` para testar shader sem rebuild; devolve resumo enxuto + `run_id`.
+  - `perf_drill`: aprofunda no gargalo sem re-executar (`pass:<nome>`, `shader:<hash>`, `func:<simbolo>` com disassembly `iced-x86`, `thread:<nome>`).
+  - `perf_sweep`: matriz de ablação (variações de env/args na mesma cena sob fila 4/4) em tabela única.
+  - `perf_compare`: A/B alternado com Mann-Whitney, guarda térmico e diff atribuído por passe/função (usar `run_preflight: true` nas corridas oficiais; ou `run_a`/`run_b` para diff offline).
+  - `perf_ledger`: fecha a Conta do Atraso multi-cena (`≤ 10%` não explicado) a partir dos `run_id`; `perf_history`: histórico do repo.
+- **Deep-dive complementar (quando `perfhelper` não cobrir, ex. contadores HW de GPU ou inspeção de pixel/recurso):**
+  - **GPU:** Nsight Graphics (GPU Trace; contadores só como administrador: pedir a ela), Nsight Systems (linha do tempo CPU e GPU, envios), RenderDoc (um quadro).
+  - **CPU:** Nsight Systems, WPR e WPA (amostragem do Windows), contadores do próprio runtime.
+  - **Referência:** o emulador na mesma cena, medido via `perf_profile`/`perf_compare` (Vulkan Layer ou ETW/DXGI) e, se necessário, Nsight/RenderDoc.
+  - **Fallback CLI (benchmarks não gráficos):** `python -I ~/.claude/scripts/medir.py` (pela fila com `-Sozinho`, após `preparo-medicao.ps1`): N execuções com aquecimento, mediana/mín/máx, A e B alternados com veredito de ruído, número lido da saída por `--regex`; JSON.
+- Os scripts de captura do projeto (por exemplo `perfhelper.toml` ou `build/<etapa>/prof/`) ficam anotados no estudo, para reusar.
