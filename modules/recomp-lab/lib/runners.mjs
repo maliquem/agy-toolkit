@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
+import { acquireQueueSlot, getFilaDir, readQueueSnapshot } from './queue.mjs';
+
+export { getFilaDir };
 
 export function getScriptsDir() {
   return process.env.RECOMP_LAB_SCRIPTS_DIR || path.join(os.homedir(), '.claude', 'scripts');
@@ -55,6 +58,7 @@ export function runSpawnAsync(file, args, opts = {}) {
       cwd: opts.cwd,
       env: { ...process.env, PYTHONUTF8: '1', ...(opts.env || {}) },
       windowsHide: true,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -95,127 +99,8 @@ export function runSpawnAsync(file, args, opts = {}) {
   });
 }
 
-function isPidAlive(pid) {
-  const n = Number(pid);
-  if (!Number.isInteger(n) || n <= 0) return false;
-  try {
-    process.kill(n, 0);
-    return true;
-  } catch (err) {
-    return err?.code === 'EPERM';
-  }
-}
-
-export function getFilaDir() {
-  if (process.env.FILA_BUILD_DIR) return process.env.FILA_BUILD_DIR;
-  const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  return path.join(localApp, 'fila-build');
-}
-
 export function queueStatus(args = {}) {
-  const dir = getFilaDir();
-  const fichasDir = path.join(dir, 'fichas');
-  const histPath = path.join(dir, 'historico.jsonl');
-  const paused = fs.existsSync(path.join(dir, 'pausa'));
-  const rawLimit = args.recentHistory;
-  const recentLimit = rawLimit === 0 ? 0 : Math.max(1, Math.min(20, Number(rawLimit) || 8));
-
-  const running = [];
-  const waiting = [];
-  let usedPoints = 0;
-
-  // Also count legacy lock/lock2 folders if present with live owner
-  for (const legacy of ['lock', 'lock2']) {
-    const ownerFile = path.join(dir, legacy, 'dono.txt');
-    if (fs.existsSync(ownerFile)) {
-      try {
-        const parts = fs.readFileSync(ownerFile, 'utf8').trim().split('|');
-        if (isPidAlive(parts[0])) {
-          usedPoints += 2;
-          running.push({
-            id: legacy,
-            nome: parts[1] || legacy,
-            tipo: 'Lock',
-            peso: 2,
-            pid: Number(parts[0]) || null,
-            prioridade: false,
-            cmd: parts.slice(2).join(' | ').slice(0, 120),
-            inicio: null,
-          });
-        }
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  if (fs.existsSync(fichasDir)) {
-    for (const f of fs.readdirSync(fichasDir)) {
-      if (!f.endsWith('.json')) continue;
-      let o;
-      try {
-        o = JSON.parse(fs.readFileSync(path.join(fichasDir, f), 'utf8'));
-      } catch {
-        continue;
-      }
-      if (!o || !isPidAlive(o.pid)) continue;
-      const peso = Number(o.peso) || 1;
-      const item = {
-        id: o.id,
-        nome: o.nome,
-        tipo: o.tipo,
-        peso,
-        pid: Number(o.pid) || null,
-        prioridade: Boolean(o.prioridade),
-        cmd: String(o.cmd || '').slice(0, 120),
-        inicio: o.inicio || o.criado || null,
-      };
-      if (o.estado === 'rodando') {
-        usedPoints += peso;
-        running.push(item);
-      } else {
-        waiting.push(item);
-      }
-    }
-  }
-
-  let recentHistory = [];
-  if (recentLimit > 0 && fs.existsSync(histPath)) {
-    try {
-      const lines = fs.readFileSync(histPath, 'utf8').trim().split(/\r?\n/).filter(Boolean);
-      recentHistory = lines
-        .slice(-recentLimit)
-        .map((l) => {
-          try {
-            const h = JSON.parse(l);
-            return {
-              nome: h.nome,
-              tipo: h.tipo,
-              codigo: h.codigo,
-              duracaoS: h.segundos ?? h.duracaoS ?? h.duracao ?? null,
-              fim: h.fim || null,
-            };
-          } catch {
-            return null;
-          }
-        })
-        .filter(Boolean);
-    } catch {
-      // ignore malformed history
-    }
-  }
-
-  return {
-    queueDir: dir,
-    paused,
-    usedPoints,
-    capacity: 4,
-    runningCount: running.length,
-    waitingCount: waiting.length,
-    running,
-    waiting,
-    recentHistory,
-  };
+  return readQueueSnapshot(args);
 }
 
 export function parseFilaResumo(rawText) {
@@ -322,8 +207,24 @@ export function parseDirectBuildOutput(rawText) {
   return { totalLines: lines.length, errors, warnings, tail: lines.slice(-25).map((l) => l.slice(0, 260)) };
 }
 
-async function runBuildDirect(cmd, cmdArgs, cwd, timeoutMs) {
-  const run = await runSpawnAsync(cmd, cmdArgs, { cwd, timeout: timeoutMs });
+async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {}) {
+  const fullCmd = [cmd, ...cmdArgs].join(' ');
+  const slot = await acquireQueueSlot({
+    nome: queueOpts.name || path.basename(cwd) || 'recomp-lab',
+    tipo: queueOpts.tipo,
+    peso: queueOpts.peso,
+    sozinho: Boolean(queueOpts.sozinho),
+    cmd: fullCmd,
+    waitTimeoutMs: timeoutMs,
+  });
+
+  let run;
+  try {
+    run = await runSpawnAsync(cmd, cmdArgs, { cwd, timeout: timeoutMs });
+  } finally {
+    slot.release(run ? run.exitCode : 1);
+  }
+
   const combined = [run.stdout, run.stderr].filter(Boolean).join('\n');
   const logDir = path.join(os.tmpdir(), 'recomp-lab-logs');
   fs.mkdirSync(logDir, { recursive: true });
@@ -340,8 +241,10 @@ async function runBuildDirect(cmd, cmdArgs, cwd, timeoutMs) {
     exitCode: run.exitCode,
     timedOut: run.timedOut,
     elapsedSec: run.elapsedSec,
+    waitedSec: Number((slot.waitedMs / 1000).toFixed(2)),
     cwd,
     viaFila: false,
+    queueMode: 'builtin',
     totalLines: parsed.totalLines,
     logPath,
     errors,
@@ -358,7 +261,12 @@ export async function buildAndTest(args = {}) {
   const timeoutMs = parseFiniteNum(args.timeoutSec, 600, 'timeoutSec', 5, 3600) * 1000;
 
   if (!fs.existsSync(getFilaScript())) {
-    return runBuildDirect(cmd, cmdArgs, cwd, timeoutMs);
+    return runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, {
+      name: args.name || path.basename(cwd),
+      peso: args.peso,
+      tipo: args.tipo,
+      sozinho: Boolean(args.sozinho),
+    });
   }
 
   const pwshArgs = buildFilaCommandArgs({
@@ -389,6 +297,7 @@ export async function buildAndTest(args = {}) {
     elapsedSec: run.elapsedSec,
     cwd,
     viaFila: true,
+    queueMode: 'fila-build.ps1',
     totalLines: parsed.totalLines,
     logPath: parsed.logPath || null,
     errors,
@@ -448,18 +357,33 @@ export async function gameSmoke(args = {}) {
   const diffLimPct = parseFiniteNum(args.diffLimPct, 0.1, 'diffLimPct', 0, 100);
   const previewMax = Math.trunc(parseFiniteNum(args.previewMax, 1000, 'previewMax', 128, 2048));
 
-  const pwshArgs = buildFilaCommandArgs({
-    name: args.name || `smoke-${porta}`,
-    ambiente: 'nenhum',
-    tipo: 'Jogo',
-    peso: 1,
-    resumo: false,
-    command: 'python',
-    args: pyArgs,
-  });
-
   const timeoutMs = parseFiniteNum(args.timeoutSec, 180, 'timeoutSec', 10, 600) * 1000;
-  const run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs });
+  let run;
+  if (fs.existsSync(getFilaScript())) {
+    const pwshArgs = buildFilaCommandArgs({
+      name: args.name || `smoke-${porta}`,
+      ambiente: 'nenhum',
+      tipo: 'Jogo',
+      peso: 1,
+      resumo: false,
+      command: 'python',
+      args: pyArgs,
+    });
+    run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs });
+  } else {
+    const slot = await acquireQueueSlot({
+      nome: args.name || `smoke-${porta}`,
+      tipo: 'Jogo',
+      peso: 1,
+      cmd: `python ${pyArgs.join(' ')}`,
+      waitTimeoutMs: timeoutMs,
+    });
+    try {
+      run = await runSpawnAsync('python', pyArgs, { cwd, timeout: timeoutMs });
+    } finally {
+      slot.release(run ? run.exitCode : 1);
+    }
+  }
 
   // Clean up orphaned game instance if timed out or errored
   if (!run.ok) {
@@ -550,7 +474,7 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
   ];
 
   if (args.skipPreflight === true) {
-    return { exe: 'pwsh', argv: filaArgs, preflightUsed: false };
+    return { exe: 'pwsh', argv: filaArgs, preflightUsed: false, medirArgs };
   }
 
   const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 300, 'janelaSegundos', 5, 3600));
@@ -566,7 +490,7 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
     'pwsh',
     ...filaArgs,
   ];
-  return { exe: 'pwsh', argv: preparoArgs, preflightUsed: true };
+  return { exe: 'pwsh', argv: preparoArgs, preflightUsed: true, medirArgs };
 }
 
 export async function perfRun(args = {}) {
@@ -578,9 +502,34 @@ export async function perfRun(args = {}) {
     : path.join(outDir, `medir-${crypto.randomUUID().slice(0, 8)}.json`);
   const logPath = jsonPath.replace(/\.json$/i, '.log');
 
-  const { exe, argv, preflightUsed } = buildPerfInvocationArgs({ ...args, cwd }, jsonPath);
+  const { exe, argv, preflightUsed, medirArgs } = buildPerfInvocationArgs({ ...args, cwd }, jsonPath);
   const timeoutMs = parseFiniteNum(args.timeoutSec, 1800, 'timeoutSec', 15, 3600) * 1000;
-  const run = await runSpawnAsync(exe, argv, { cwd, timeout: timeoutMs });
+  let run;
+  if (fs.existsSync(getFilaScript())) {
+    run = await runSpawnAsync(exe, argv, { cwd, timeout: timeoutMs });
+  } else {
+    const slot = await acquireQueueSlot({
+      nome: args.name || 'perf-run',
+      tipo: 'Medição',
+      sozinho: true,
+      cmd: `python ${medirArgs.join(' ')}`,
+      waitTimeoutMs: timeoutMs,
+    });
+    try {
+      if (preflightUsed) {
+        const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 300, 'janelaSegundos', 5, 3600));
+        run = await runSpawnAsync(
+          'pwsh',
+          ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'executar', '-JanelaSegundos', String(janela), '--', 'python', ...medirArgs],
+          { cwd, timeout: timeoutMs },
+        );
+      } else {
+        run = await runSpawnAsync('python', medirArgs, { cwd, timeout: timeoutMs });
+      }
+    } finally {
+      slot.release(run ? run.exitCode : 1);
+    }
+  }
 
   // Guarantee Windows power plan / GPU clock restoration if preflighted process timed out or crashed
   if (preflightUsed && (!run.ok || run.timedOut)) {

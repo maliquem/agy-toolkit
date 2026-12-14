@@ -38,6 +38,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "node --no-warnings modules/recomp-lab/hooks/pre-tool-use.mjs",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "node --no-warnings modules/inbox-and-cache-guard/hooks/pre-tool-use.mjs",
             "timeout": 5
           }

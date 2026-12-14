@@ -116,7 +116,7 @@ export function readLatestContextMetrics(transcriptPath) {
 }
 
 export const LONG_WAIT_CMD_RE =
-  /\b(preparo-medicao\.ps1|fila-build\.ps1\b.*(?:-Sozinho|\b(?:cargo|cmake|ninja|msbuild|medir\.py)\b)|medir\.py\b)/i;
+  /\b(preparo-medicao\.ps1|(?:fila-build\.ps1|fila-exec\.mjs)\b.*(?:-Sozinho|--sozinho|\b(?:cargo|cmake|ninja|msbuild|medir\.py)\b)|medir\.py\b)/i;
 
 export function isLongBlockingCommand(commandLine) {
   const s = String(commandLine || '');

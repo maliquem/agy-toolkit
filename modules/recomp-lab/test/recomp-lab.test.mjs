@@ -19,6 +19,8 @@ import {
   queueStatus,
   runSpawnAsync,
 } from '../lib/runners.mjs';
+import { acquireQueueSlot, detectHeavyBuildCommand } from '../lib/queue.mjs';
+import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
@@ -222,10 +224,13 @@ test('5. MCP stdio handshake, tools/list, and queue_status call succeed', () => 
   assert.equal(q.capacity, 4);
 });
 
-test('6. build_and_test falls back to direct execution with summarized log when fila-build.ps1 is absent', async () => {
+test('6. build_and_test uses built-in queue with summarized log when fila-build.ps1 is absent', async () => {
   const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-qdir-'));
   const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
+  const prevFila = process.env.FILA_BUILD_DIR;
   process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
+  process.env.FILA_BUILD_DIR = tmpFila;
   let okLog = '';
   let failLog = '';
   try {
@@ -238,6 +243,7 @@ test('6. build_and_test falls back to direct execution with summarized log when 
     okLog = okRes.logPath || '';
     assert.equal(okRes.ok, true);
     assert.equal(okRes.viaFila, false);
+    assert.equal(okRes.queueMode, 'builtin');
     assert.equal(okRes.exitCode, 0);
     assert.equal(okRes.warnings.length, 1);
     assert.ok(okLog && fs.existsSync(okLog));
@@ -251,12 +257,20 @@ test('6. build_and_test falls back to direct execution with summarized log when 
     failLog = failRes.logPath || '';
     assert.equal(failRes.ok, false);
     assert.equal(failRes.viaFila, false);
+    assert.equal(failRes.queueMode, 'builtin');
     assert.equal(failRes.exitCode, 2);
     assert.ok(failRes.errors.some((e) => e.includes('fatal error: boom')));
+
+    const st = queueStatus({ recentHistory: 5 });
+    assert.equal(st.usedPoints, 0);
+    assert.equal(st.recentHistory.length, 2);
   } finally {
     if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
     else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
+    if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
+    else process.env.FILA_BUILD_DIR = prevFila;
     fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
     if (okLog) fs.rmSync(okLog, { force: true });
     if (failLog) fs.rmSync(failLog, { force: true });
   }
@@ -276,4 +290,183 @@ test('7. parseDirectBuildOutput ignores zero-error/zero-failed summary lines whi
   const parsedFail = parseDirectBuildOutput(realFail);
   assert.equal(parsedFail.errors.length, 1);
   assert.equal(parsedFail.warnings.length, 1);
+});
+
+test('8. queueStatus reads PowerShell UTF-8 BOM, UTF-16LE BOM, PascalCase fichas, and BOM dono.txt', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-bom-'));
+  const prevDir = process.env.FILA_BUILD_DIR;
+  process.env.FILA_BUILD_DIR = tmp;
+  try {
+    fs.mkdirSync(path.join(tmp, 'fichas'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'lock'), { recursive: true });
+
+    // UTF-8 BOM + PascalCase PowerShell object
+    fs.writeFileSync(
+      path.join(tmp, 'fichas', 'ps51-utf8.json'),
+      '\uFEFF' + JSON.stringify({ Id: 'ps1', Nome: 'ShadowHearts', Tipo: 'Build', Peso: 2, Estado: 'Rodando', Pid: process.pid, Cmd: 'cmake --build' }),
+      'utf8',
+    );
+    // UTF-16LE BOM waiting ficha
+    const utf16Json = JSON.stringify({ id: 'ps2', nome: 'BoF4', tipo: 'Teste', peso: 1, estado: 'espera', pid: process.pid, cmd: 'ctest' });
+    fs.writeFileSync(
+      path.join(tmp, 'fichas', 'ps51-utf16.json'),
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(utf16Json, 'utf16le')]),
+    );
+    // UTF-8 BOM dono.txt
+    fs.writeFileSync(path.join(tmp, 'lock', 'dono.txt'), `\uFEFF${process.pid}|LegacyBuild|ninja`, 'utf8');
+    // UTF-8 BOM historico.jsonl
+    fs.writeFileSync(
+      path.join(tmp, 'historico.jsonl'),
+      '\uFEFF' + JSON.stringify({ nome: 'old-build', tipo: 'Build', codigo: 0, segundos: 9.5 }) + '\n',
+      'utf8',
+    );
+
+    const st = queueStatus({ recentHistory: 5 });
+    assert.equal(st.runningCount, 2); // 1 ficha (2pt) + 1 legacy lock (2pt)
+    assert.equal(st.usedPoints, 4);
+    assert.equal(st.waitingCount, 1);
+    assert.equal(st.running.find((r) => r.id === 'ps1')?.nome, 'ShadowHearts');
+    assert.equal(st.waiting[0].nome, 'BoF4');
+    assert.equal(st.recentHistory.length, 1);
+    assert.equal(st.recentHistory[0].nome, 'old-build');
+  } finally {
+    if (prevDir === undefined) delete process.env.FILA_BUILD_DIR;
+    else process.env.FILA_BUILD_DIR = prevDir;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('9. built-in queue serializes concurrent sozinho builds, enforces 4-pt cap, prunes dead PIDs, and respects pausa', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila2-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-ser-'));
+  const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
+  const prevFila = process.env.FILA_BUILD_DIR;
+  process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
+  process.env.FILA_BUILD_DIR = tmpFila;
+
+  const eventsFile = path.join(tmpFila, 'events.jsonl');
+  try {
+    // Seed a dead-PID stale ficha that MUST be auto-pruned rather than wedging the queue
+    fs.mkdirSync(path.join(tmpFila, 'fichas'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpFila, 'fichas', 'stale-dead.json'),
+      JSON.stringify({ id: 'stale-dead', nome: 'ghost', tipo: 'Build', peso: 4, estado: 'rodando', pid: 999999, cmd: 'cmake' }),
+    );
+
+    // Two concurrent sozinho (4 pt) builds must NEVER overlap
+    const script =
+      'const fs=require("fs");' +
+      'const [file,tag]=process.argv.slice(1);' +
+      'fs.appendFileSync(file, JSON.stringify({tag, ev:"start", ts:Date.now()})+"\\n");' +
+      'setTimeout(()=>{fs.appendFileSync(file, JSON.stringify({tag, ev:"end", ts:Date.now()})+"\\n");}, 160);';
+
+    const p1 = buildAndTest({ cwd: PLUGIN_ROOT, name: 'job-A', sozinho: true, command: 'node', args: ['-e', script, eventsFile, 'A'], timeoutSec: 30 });
+    await new Promise((r) => setTimeout(r, 40));
+    const p2 = buildAndTest({ cwd: PLUGIN_ROOT, name: 'job-B', sozinho: true, command: 'node', args: ['-e', script, eventsFile, 'B'], timeoutSec: 30 });
+
+    // While running, queueStatus must show 1 running (4 pts) and 1 waiting (not empty!)
+    await new Promise((r) => setTimeout(r, 40));
+    const mid = queueStatus();
+    assert.equal(mid.usedPoints, 4);
+    assert.equal(mid.runningCount, 1);
+    assert.equal(mid.waitingCount, 1);
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+
+    const evs = fs.readFileSync(eventsFile, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    const aEnd = evs.find((e) => e.tag === 'A' && e.ev === 'end').ts;
+    const bStart = evs.find((e) => e.tag === 'B' && e.ev === 'start').ts;
+    assert.ok(bStart >= aEnd, `Expected job B (${bStart}) to start after job A ended (${aEnd})`);
+    assert.ok(!fs.existsSync(path.join(tmpFila, 'fichas', 'stale-dead.json')), 'dead-PID ficha must be pruned');
+
+    // Respect pausa flag
+    fs.writeFileSync(path.join(tmpFila, 'pausa'), '');
+    let resumed = false;
+    const pausedPromise = acquireQueueSlot({ nome: 'paused-job', peso: 1, pollMs: 50 }).then((slot) => {
+      resumed = true;
+      slot.release(0);
+    });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(resumed, false, 'job must wait while pausa file exists');
+    fs.rmSync(path.join(tmpFila, 'pausa'), { force: true });
+    await pausedPromise;
+    assert.equal(resumed, true);
+  } finally {
+    if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
+    else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
+    if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
+    else process.env.FILA_BUILD_DIR = prevFila;
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
+
+test('10. PreToolUse hook detects heavy unqueued builds, skips safe commands, and fila-exec runs end-to-end', () => {
+  // Heavy commands detected
+  assert.equal(detectHeavyBuildCommand('cmake --build build-dev --config Release')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('cargo test --workspace')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('rtk cargo +nightly clippy --all-targets')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -Command "ninja -C out"')?.tipo, 'Build');
+
+  // Safe / already-queued / opted-out commands skipped
+  assert.equal(detectHeavyBuildCommand('git commit -m "fix cmake --build bug"'), null);
+  assert.equal(detectHeavyBuildCommand('rg -n "cargo test" modules/'), null);
+  assert.equal(detectHeavyBuildCommand('cmake --version'), null);
+  assert.equal(detectHeavyBuildCommand('pwsh -File ~/.claude/scripts/fila-build.ps1 cmake --build out'), null);
+  assert.equal(detectHeavyBuildCommand('cmake --build out', 'rodar direto [no-queue]'), null);
+
+  // Hook rewrites heavy run_command into fila-exec.mjs
+  const hookOut = processPreToolUse({
+    cwd: '/tmp/my-recomp',
+    toolCall: { name: 'run_command', args: { CommandLine: 'cmake --build build-dev --target game' } },
+  });
+  assert.equal(hookOut.decision, 'allow');
+  assert.match(hookOut.overwrite?.CommandLine || '', /fila-exec\.mjs.*--nome my-recomp.*--tipo Build.*--peso 2.*--cmd-b64 /);
+
+  // Live stdin hook subprocess execution passes cleanly
+  const hookStdinOut = JSON.parse(
+    execFileSync('node', ['--no-warnings', path.join(PLUGIN_ROOT, 'hooks', 'pre-tool-use.mjs')], {
+      cwd: PLUGIN_ROOT,
+      input: JSON.stringify({
+        cwd: '/tmp/my-recomp',
+        toolCall: { name: 'run_command', args: { CommandLine: 'cargo build --release' } },
+      }),
+      encoding: 'utf8',
+    }),
+  );
+  assert.equal(hookStdinOut.decision, 'allow');
+  assert.match(hookStdinOut.overwrite?.CommandLine || '', /fila-exec\.mjs.*--cmd-b64 /);
+
+  // Live fila-exec.mjs execution updates history & passes stdout + exit code
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-exec-'));
+  try {
+    const b64 = Buffer.from('node -e "console.log(\'exec-ok\')"', 'utf8').toString('base64');
+    const out = execFileSync(
+      process.execPath,
+      [path.join(PLUGIN_ROOT, 'bin', 'fila-exec.mjs'), '--nome', 'hook-job', '--tipo', 'Build', '--peso', '2', '--cmd-b64', b64],
+      {
+        cwd: PLUGIN_ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, FILA_BUILD_DIR: tmpFila },
+      },
+    );
+    assert.match(out, /exec-ok/);
+
+    const prevDir = process.env.FILA_BUILD_DIR;
+    process.env.FILA_BUILD_DIR = tmpFila;
+    try {
+      const st = queueStatus({ recentHistory: 5 });
+      assert.equal(st.usedPoints, 0);
+      assert.equal(st.recentHistory.length, 1);
+      assert.equal(st.recentHistory[0].nome, 'hook-job');
+      assert.equal(st.recentHistory[0].codigo, 0);
+    } finally {
+      if (prevDir === undefined) delete process.env.FILA_BUILD_DIR;
+      else process.env.FILA_BUILD_DIR = prevDir;
+    }
+  } finally {
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
 });

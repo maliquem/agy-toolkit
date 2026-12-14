@@ -10,7 +10,7 @@ const TASK_LOG_TAIL_BYTES = 2048;
 const MAX_CACHE_ENTRIES = 128;
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
-const QUEUE_TASK_RE = /\b(fila-build\.ps1|build_and_test|game_smoke|perf_run)\b/i;
+const QUEUE_TASK_RE = /\b(fila-build\.ps1|fila-exec\.mjs|build_and_test|game_smoke|perf_run)\b/i;
 const START_TASK_RE = /^Created At:[^\r\n]+\r?\nTool is running as a background task with task id:\s*([^\s"'<>]+)/i;
 const RESTART_RE = /All your (?:subagents and )?background tasks have been stopped due to server restart/i;
 
