@@ -614,3 +614,63 @@ test('10. launchDepsInstaller returns launched=false with copyable command when 
     else process.env.AGY_PWSH_BIN = prev;
   }
 });
+
+test('11. install.ps1 Resolve-PythonExe skips WindowsApps stub, falls back to py -3, and avoids slow drive scan', () => {
+  const pwshVer = spawnSync('pwsh', ['--version'], { encoding: 'utf8', timeout: 5000 });
+  if (pwshVer.status !== 0) return;
+
+  const tmp = makeTempDir('agy-py-res-');
+  try {
+    const installPs1 = path.resolve(__dirname, '..', '..', '..', 'scripts', 'install.ps1');
+    const stubDir = path.join(tmp, 'Microsoft', 'WindowsApps');
+    const localPyDir = path.join(tmp, 'local', 'Programs', 'Python', 'Python399');
+    const pyShimDir = path.join(tmp, 'pyshim');
+    fs.mkdirSync(stubDir, { recursive: true });
+    fs.mkdirSync(localPyDir, { recursive: true });
+    fs.mkdirSync(pyShimDir, { recursive: true });
+
+    // node.exe exits 0 on --version, letting us test real binary resolution without external Python
+    const stubPy = path.join(stubDir, 'python.exe');
+    const localPy = path.join(localPyDir, 'python.exe');
+    const pyTarget = path.join(tmp, 'py-target.exe');
+    fs.copyFileSync(process.execPath, stubPy);
+    fs.copyFileSync(process.execPath, localPy);
+    fs.writeFileSync(pyTarget, '', 'utf8');
+    fs.writeFileSync(path.join(pyShimDir, 'py.cmd'), `@echo off\r\necho ${pyTarget}\r\n`, 'utf8');
+
+    const psScript = `
+      $tokens = $null; $errors = $null
+      $ast = [System.Management.Automation.Language.Parser]::ParseFile('${installPs1.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors)
+      if ($errors.Count -gt 0) { throw "Parse error in install.ps1" }
+      $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Resolve-PythonExe' }, $true)
+      Invoke-Expression $fn.Extent.Text
+
+      # Case 1: WindowsApps stub on PATH must be skipped; resolves LOCALAPPDATA\\Programs\\Python quickly
+      $env:PATH = '${stubDir.replace(/'/g, "''")}'
+      $env:LOCALAPPDATA = '${path.join(tmp, 'local').replace(/'/g, "''")}'
+      $env:ProgramFiles = '${path.join(tmp, 'pf').replace(/'/g, "''")}'
+      $r1 = Resolve-PythonExe
+
+      # Case 2: No PATH python and no folder match -> falls back to py -3 preserving $LASTEXITCODE
+      $env:LOCALAPPDATA = '${path.join(tmp, 'empty').replace(/'/g, "''")}'
+      $env:PATH = '${stubDir.replace(/'/g, "''")};${pyShimDir.replace(/'/g, "''")};${process.env.SystemRoot}\\System32'
+      function Get-Item {
+        param([string[]]$Path, [switch]$Force)
+        if ($Path -like 'C:\\Python*') { return @() }
+        Microsoft.PowerShell.Management\\Get-Item @PSBoundParameters
+      }
+      $r2 = Resolve-PythonExe
+      Write-Output "R1=$r1"
+      Write-Output "R2=$r2"
+    `;
+    const proc = spawnSync('pwsh', ['-NoProfile', '-Command', psScript], {
+      encoding: 'utf8',
+      timeout: 8000,
+    });
+    assert.equal(proc.status, 0, proc.stderr);
+    assert.ok(proc.stdout.includes(`R1=${localPy}`), proc.stdout);
+    assert.ok(proc.stdout.includes(`R2=${pyTarget}`), proc.stdout);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

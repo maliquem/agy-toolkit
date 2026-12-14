@@ -278,9 +278,10 @@ function Resolve-PythonExe {
     }
     if (Get-Command py -ErrorAction SilentlyContinue) {
         try {
-            $resolved = (& py -3 -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1)
-            if ($LASTEXITCODE -eq 0 -and $resolved -and (Test-Path -LiteralPath $resolved.Trim())) {
-                return $resolved.Trim()
+            $pyOut = @(& py -3 -c "import sys; print(sys.executable)" 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $pyOut.Count -gt 0) {
+                $resolved = "$($pyOut[0])".Trim()
+                if ($resolved -and (Test-Path -LiteralPath $resolved)) { return $resolved }
             }
         } catch {}
     }
