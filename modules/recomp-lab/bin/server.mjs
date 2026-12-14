@@ -95,7 +95,7 @@ const TOOLS = [
   {
     name: 'perf_run',
     description:
-      'Runs performance measurement chaining preparo-medicao.ps1 (5-min clean CPU/GPU window + power plan + max GPU) + fila-build.ps1 -Sozinho + medir.py, returning median, noise, and Mann-Whitney verdict in JSON.',
+      'Runs performance measurement reserving all 4 queue slots (-Sozinho) and chaining preparo-medicao.ps1 (30s clean CPU/GPU window + power plan + max GPU) + medir.py, returning median, noise, and Mann-Whitney verdict in JSON.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -109,7 +109,7 @@ const TOOLS = [
         maiorMelhor: { type: 'boolean', description: 'If true (e.g., FPS), higher values are better.' },
         n: { type: 'integer', description: 'Number of measured runs (default 10).' },
         aquecer: { type: 'integer', description: 'Warmup runs discarded (default 1).' },
-        janelaSegundos: { type: 'integer', description: 'Clean CPU/GPU window in seconds (default 300 = 5m).' },
+        janelaSegundos: { type: 'integer', description: 'Clean CPU/GPU window in seconds (default 30).' },
         jsonPath: { type: 'string', description: 'Optional path to save medir.py JSON output.' },
         skipPreflight: { type: 'boolean', description: 'For smoke/selftest only; false (default) enforces preparo-medicao.ps1.' },
         timeoutSec: { type: 'integer', description: 'Total timeout in seconds (default 1800).' },

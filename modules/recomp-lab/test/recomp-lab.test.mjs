@@ -154,6 +154,7 @@ test('4. build_and_test and perf_run execute live via isolated fila-build.ps1 + 
     const wrapped = buildPerfInvocationArgs({ cmdA: 'echo 1', cmdB: 'echo 2' }, path.join(tmpFila, 'm.json'));
     assert.equal(wrapped.preflightUsed, true);
     assert.ok(wrapped.argv.some((a) => a.includes('preparo-medicao.ps1')));
+    assert.equal(wrapped.argv[wrapped.argv.indexOf('-JanelaSegundos') + 1], '30');
 
     // Live build_and_test through fila-build.ps1
     const buildRes = await buildAndTest({

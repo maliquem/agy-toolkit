@@ -1,16 +1,16 @@
 ﻿<#
 .SYNOPSIS
 Preflight obrigatório antes de medições de performance (medir.py, Nsight, RenderDoc, WPA, jogo).
-1) Confere se CPU e GPU estão livres de processos externos ao Antigravity por 5 minutos contínuos (relógio real).
+1) Confere se CPU e GPU estão livres de processos externos ao Antigravity por 30 segundos contínuos (relógio real).
 2) Troca o esquema de energia do Windows para "Prisma Jogo" (salvando o anterior sem sobrescrever se já ativo).
 3) Coloca a GPU em performance máxima quando houver privilégio Admin (nvidia-smi -lgc), sem falhar se não-Admin.
 #>
 param(
     [ValidateSet('executar', 'preparar', 'restaurar', 'checar', 'selftest')]
     [string]$Acao = 'executar',
-    [int]$JanelaSegundos = 300,
+    [int]$JanelaSegundos = 30,
     [int]$IntervaloSegundos = 5,
-    [int]$MaxEsperaSegundos = 600,
+    [int]$MaxEsperaSegundos = 180,
     [int]$OcupadoLimiteSegundos = 90,
     [double]$MaxCpuPct = 15.0,
     [double]$MaxGpuPct = 10.0,

@@ -45,8 +45,8 @@ Barreira: 2 resultados longe do esperado, ou erro que volta → parar e voltar a
 ## 4. Ferramentas
 
 - **Pré-voo obrigatório antes de qualquer medição (FPS, frametime, Nsight, RenderDoc, WPA, `medir.py`):**
-  1. Rodar `pwsh -NoProfile -File ~/.claude/scripts/preparo-medicao.ps1 -Acao preparar` (ou envolver o comando com `preparo-medicao.ps1 -- <comando>`).
-  2. Ele **espera CPU (< 15%) e GPU (< 10%) ficarem livres por pelo menos 5 minutos contínuos** (300 s); se algum processo externo ao Antigravity (`llama-server`, jogo, etc.) continuar ocupando, aborta listando PID/% para avisar a usuária.
+  1. Reservar os **4 lugares da fila** (`sozinho: true` / `-Sozinho` via `agy-toolkit_lab/perf_run` ou `build_and_test`) e rodar `pwsh -NoProfile -File ~/.claude/scripts/preparo-medicao.ps1 -Acao preparar` (ou envolver o comando com `preparo-medicao.ps1 -- <comando>`).
+  2. Ele **espera CPU (< 15%) e GPU (< 10%) ficarem livres por pelo menos 30 segundos contínuos** (30 s); se algum processo externo ao Antigravity (`llama-server`, jogo, etc.) continuar ocupando, aborta listando PID/% para avisar a usuária.
   3. Troca o plano de energia do Windows para **`Prisma Jogo`** e coloca a GPU em performance máxima se houver privilégio (`nvidia-smi -lgc` quando Admin; caso contrário mantém ASPM desligado + PowerMizer).
   4. Ao terminar a bateria, restaurar o plano anterior com `pwsh -NoProfile -File ~/.claude/scripts/preparo-medicao.ps1 -Acao restaurar` (automático ao usar `-- <comando>`).
 - **GPU:** Nsight Graphics (GPU Trace; contadores só como administrador: pedir a ela), Nsight Systems (linha do tempo CPU e GPU, envios), RenderDoc (um quadro), timestamps do Vulkan por passe dentro do exe (a medida mais barata; criar se o projeto não tiver).

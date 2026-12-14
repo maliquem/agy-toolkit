@@ -477,7 +477,7 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
     return { exe: 'pwsh', argv: filaArgs, preflightUsed: false, medirArgs };
   }
 
-  const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 300, 'janelaSegundos', 5, 3600));
+  const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 30, 'janelaSegundos', 5, 3600));
   const preparoArgs = [
     '-NoProfile',
     '-File',
@@ -517,7 +517,7 @@ export async function perfRun(args = {}) {
     });
     try {
       if (preflightUsed) {
-        const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 300, 'janelaSegundos', 5, 3600));
+        const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 30, 'janelaSegundos', 5, 3600));
         run = await runSpawnAsync(
           'pwsh',
           ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'executar', '-JanelaSegundos', String(janela), '--', 'python', ...medirArgs],
