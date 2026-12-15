@@ -10,7 +10,8 @@ Pipeline automatizado para encaixar textos e texturas traduzidas de volta no jog
 ## 0. Pré-checagem e Mapeamento Estrutural (antes de gravar qualquer byte)
 
 1. **Nunca alterar a ISO/BIN+CUE original:** trabalhar sempre sobre uma cópia/saída dedicada, mantendo a imagem limpa intacta para diff e geração de patch.
-2. **Mapear estrutura da imagem e do jogo:**
+2. **Perfil e regras nativas via `gametrans` (obrigatório em jogos orientais):** rodar `insert_init --preset <plataforma>` (cria `.gametrans/insertion_profile.toml` com herança opcional de `series_profile`, caixas, encoding, normalização e `[[game.quirks]]` críticos) → `insert_rules` (checa PT-BR em Shift-JIS, `tategaki`, SOV→SVO, fonte fixa e FMV pendente) → `insert_font_plan` (auditoria de glifos, DTE/MTE, remap `.tbl`, atlas + `font_widths.json` + tiles `1/2/4/8bpp`) → `insert_prepare` (só avança com `gate_passed=true`) → `insert_apply` (para alvos declarativos) ou adaptador fino do jogo consumindo `prepared_<lang>.json` → `disc_pack` (`inspect`/`rebuild`/`verify`/`xdelta` para ISO9660 e PS1 `MODE2/2352`). Guia completo: `docs/REGRAS_INSERCAO_OCIDENTAL.md` (no repo `gametrans`).
+3. **Mapear estrutura da imagem e do jogo:**
    - Identificar formato (PS1 `.bin/.cue` Mode 2/2352 com XA/EDC/ECC vs. PS2 `.iso` ISO9660/UDF 2048).
    - Detectar se o jogo carrega arquivos pelo **filesystem** ou por **tabela fixa de LBA/setores** no executável (`SLUS`/`SLPS`/`SLES`) ou TOC interno.
    - Identificar compressão (LZSS, RLE, Huffman, etc.), formato de fonte (fixa vs. VWF) e formato de texturas (`TIM`, `TM2`, `CLUT` 4bpp/8bpp, swizzle GS, escala de alfa PS2 `0..128`).
@@ -32,7 +33,8 @@ Antes de empacotar qualquer script:
 3. **Integridade de setores:**
    - Em PS1 `.bin/.cue` (Mode 2 / 2352 bytes): recalcular **EDC/ECC** de todos os setores modificados e validar o `.cue`.
    - Em PS2 `.iso`: preservar alinhamento de setores (2048 bytes), LBA de arquivos críticos e estrutura ISO9660/UDF.
-4. **Relatório pré-boot:** confirmar 0 erros de ponteiro, 0 overflows, 0 arquivos truncados e tamanho final coerente.
+4. **FMV / Undub (quando houver legendas embutidas):** exigir `fmv_index.json` aprovado (`gametrans` `fmv_apply_edits --approve`), pular entradas com `skip: true`, nunca confiar em smoke test mudo para sincronia e validar pós-build que **100%** dos setores de áudio originais seguem idênticos bit-a-bit e que os frames de vídeo alterados batem exatamente com `start_frame..end_frame` (`extra=0`, `missing=0`).
+5. **Relatório pré-boot:** confirmar 0 erros de ponteiro, 0 overflows, 0 arquivos truncados e tamanho final coerente.
 
 ## 3. Duas Trilhas Automáticas para Texturas Traduzidas
 

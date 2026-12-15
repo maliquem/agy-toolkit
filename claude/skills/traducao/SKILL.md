@@ -142,3 +142,12 @@ Gere **um único notebook `.ipynb`** pronto para rodar com **Executar tudo** (`H
 - **Formulário HTML de conferência manual do Outpainting (obrigatório):**
   - Gerar um formulário HTML interativo seguindo o mesmo padrão de [template_conferencia.html](../../../skills/ocr/template_conferencia.html) (topbar fixa, contadores Aprovadas/Recusadas/Pendentes, filtros, fundo xadrez, links `abrir 1:1`, justificativa em `localStorage` e **Exportar TSV**) exibindo lado a lado **`Original 4:3 (montada)`** vs. **`Outpainting 16:9 (montada)`** para todas as cenas expandidas (sempre montadas caso a textura venha quebrada em partes no jogo).
   - Entregar o HTML chamando `mostrar_atalhos` (MCP `windows` do agy-toolkit) para a usuária abrir no navegador padrão; ao receber o `.tsv` de volta, refazer apenas as cenas marcadas como `recusado` seguindo a `justificativa` e gerar a Rodada N+1 até 100% aprovado.
+
+## 8. Undub e Legendas de FMV (Obrigatório via `gametrans`)
+
+- **Proibido chutar timestamps com LLM** ouvindo MP3/WAV inteiro (1–5 min) ou confiar em teste mudo de emulador para sincronia.
+- **Fluxo obrigatório (`gametrans`):** `fmv_init` (preferir `.wav` sem compressão para evitar ~26 ms de atraso do MP3 + FPS exato) → `fmv_align` (Demucs `htdemucs` + scan independente Whisper `large-v3` + alinhamento forçado **por blocos** com Silero VAD, fallback em áudio cru para gritos/sussurros e recorte de `suspect_clips`) → auditar **todos** os recortes suspeitos com subagente `haiku` (incluindo checar grunhidos/rugidos sem fala real para marcar `skip: true` **sem renumerar `line_id`**) → `fmv_review_html` (abrir com `mostrar_atalhos` para a usuária conferir/ajustar) → `fmv_apply_edits(approve=true)` para liberar `fmv_index.json` e `.srt`.
+
+## 9. Perfil de Inserção Ocidental em Jogos Orientais (`gametrans`)
+
+- **Criar antes de traduzir:** rodar `insert_init --preset <plataforma>` + `insert_rules` para registrar encoding (`.tbl`/Shift-JIS/UTF-8), direção (`tategaki`), acentos PT-BR, tags ordenadas (SOV→SVO), limites de caixa e `[[game.quirks]]` em `.gametrans/insertion_profile.toml` — `text_lint` e `scene_context_pack` passam a aplicar/exibir essas restrições automaticamente desde o Passo 1.

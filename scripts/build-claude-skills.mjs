@@ -47,6 +47,7 @@ export const SKILLS = {
     ['**Alternativo — Direto no Antigravity:**', '**Alternativo — Direto no Claude:**'],
     ['use subagentes nativos (`invoke_subagent`) ou `run_workflow` seguindo', 'use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-4-hydrogen` → `haiku`, `gemini-4-neon` → `sonnet`, `gemini-4-carbon` → `opus`), seguindo'],
     SUB_HAIKU,
+    ['com subagente `flash` (incluindo', 'com subagente `haiku` (incluindo'],
     ['Pós-Colab (`gemini-4-hydrogen`)', 'Pós-Colab (subagente `haiku`)'],
     ['(../ocr/template_conferencia.html)', '(../../../skills/ocr/template_conferencia.html)'],
   ],
