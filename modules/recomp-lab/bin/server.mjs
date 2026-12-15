@@ -178,6 +178,8 @@ async function callTool(name, args, ctrl) {
   if (args.jobId) {
     const job = jobs.get(String(args.jobId));
     if (!job) throw new Error(`Unknown jobId: ${args.jobId} (jobs end when the server restarts).`);
+    // Stop in the app cancels this wait, not the original call: it must still stop the job.
+    ctrl.signal.addEventListener('abort', () => job.ctrl.abort(), { once: true });
     return resultOrJobId(job);
   }
   const data = queueStatus(args);

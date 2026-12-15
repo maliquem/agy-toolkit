@@ -756,6 +756,14 @@ test('13. long build_and_test answers with a jobId, keeps running, and queue_sta
     assert.equal((await call('queue_status', { jobId: first.jobId })).exitCode, 3, 'result can be read again');
     assert.match((await call('queue_status', { jobId: 'nope' })).error, /Unknown jobId/);
 
+    // Cancelling the wait stops the build, as cancelling the original call does.
+    const stopped = await build('setTimeout(() => {}, 25000)');
+    const wait = call('queue_status', { jobId: stopped.jobId });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id } }) + '\n');
+    let cancelled = await wait;
+    for (let i = 0; i < 20 && cancelled.running; i++) cancelled = await call('queue_status', { jobId: stopped.jobId });
+    assert.equal(cancelled.exitCode, 130);
+
     // Closing the client must not leave a detached build behind.
     const orphan = await build('setTimeout(() => {}, 25000)');
     assert.equal(orphan.running, true);
