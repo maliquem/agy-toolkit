@@ -11,8 +11,6 @@ function parseCliArgs(argv) {
     sozinho: false,
     prioridade: false,
     cmdB64: '',
-    cmd: '',
-    shell: '',
     directArgs: [],
   };
 
@@ -26,8 +24,6 @@ function parseCliArgs(argv) {
     if (a === '--tipo' && i + 1 < argv.length) { opts.tipo = argv[++i]; continue; }
     if (a === '--peso' && i + 1 < argv.length) { opts.peso = Number(argv[++i]); continue; }
     if (a === '--cmd-b64' && i + 1 < argv.length) { opts.cmdB64 = argv[++i]; continue; }
-    if (a === '--cmd' && i + 1 < argv.length) { opts.cmd = argv[++i]; continue; }
-    if (a === '--shell' && i + 1 < argv.length) { opts.shell = argv[++i]; continue; }
     if (a === '--sozinho') { opts.sozinho = true; continue; }
     if (a === '--prioridade') { opts.prioridade = true; continue; }
     opts.directArgs = argv.slice(i);
@@ -52,23 +48,7 @@ function findPwshOnWindows() {
   }
 }
 
-function findGitBash() {
-  // Never fall back to a bare "bash": on Windows that can be WSL's, with another filesystem.
-  const cands = [
-    process.env.CLAUDE_CODE_GIT_BASH_PATH,
-    process.env.SHELL,
-    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe'),
-    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Git', 'bin', 'bash.exe'),
-  ];
-  return cands.find((c) => c && /bash\.exe$/i.test(c) && fs.existsSync(c)) || '';
-}
-
-function resolveShellInvocation(commandLine, shell = '') {
-  if (shell === 'bash' && process.platform === 'win32') {
-    const bash = findGitBash();
-    if (!bash) throw new Error('Git Bash not found (set CLAUDE_CODE_GIT_BASH_PATH).');
-    return { file: bash, args: ['-c', commandLine], windowsVerbatimArguments: false };
-  }
+function resolveShellInvocation(commandLine) {
   if (process.platform !== 'win32') {
     const sh = fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
     return { file: sh, args: ['-c', commandLine], windowsVerbatimArguments: false };
@@ -92,6 +72,25 @@ function resolveShellInvocation(commandLine, shell = '') {
   return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', commandLine], windowsVerbatimArguments: false };
 }
 
+// npm, npx, tsc etc. are .cmd/.ps1 shims that spawn() cannot start on Windows: let pwsh resolve them.
+function resolveDirectInvocation([file, ...args]) {
+  const direct = { file, args, windowsVerbatimArguments: false };
+  if (process.platform !== 'win32' || /\.exe$/i.test(file)) return direct;
+  // Windows would open a .sh in its associated app and return 0 at once.
+  if (/\.sh$/i.test(file)) throw new Error(`Run it through bash: -- bash ${file}`);
+  const dirs = /[\\/]/.test(file) ? [''] : (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  if (dirs.some((d) => fs.existsSync(path.join(d, `${file}.exe`)))) return direct;
+  const pwshBin = findPwshOnWindows();
+  if (!pwshBin) return direct;
+  // -File keeps `-Release` a parameter name; quoted after `&` it would become a plain value.
+  if (/\.ps1$/i.test(file)) return { file: pwshBin, args: ['-NoProfile', '-File', file, ...args], windowsVerbatimArguments: false };
+  // PowerShell also accepts typographic single quotes as string delimiters.
+  const quoted = [file, ...args].map((a) => `'${a.replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'`).join(' ');
+  // Without the catch, a missing command would leave $LASTEXITCODE empty and look like success.
+  const script = `try { & ${quoted} } catch { [Console]::Error.WriteLine($_); exit 1 }; exit $LASTEXITCODE`;
+  return { file: pwshBin, args: ['-NoProfile', '-Command', script], windowsVerbatimArguments: false };
+}
+
 function killTree(pid) {
   if (!pid) return;
   try {
@@ -111,10 +110,10 @@ function killTree(pid) {
 
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
-  const shellCmd = opts.cmdB64 ? Buffer.from(opts.cmdB64, 'base64').toString('utf8') : opts.cmd;
+  const shellCmd = opts.cmdB64 ? Buffer.from(opts.cmdB64, 'base64').toString('utf8') : '';
   const hasDirect = opts.directArgs.length > 0;
   if (!shellCmd && !hasDirect) {
-    process.stderr.write('[fila-exec] Missing command (--cmd, --cmd-b64 or -- <exe> <args>).\n');
+    process.stderr.write('[fila-exec] Missing command (--cmd-b64 or -- <exe> <args>).\n');
     process.exit(2);
   }
 
@@ -144,13 +143,10 @@ async function main() {
   process.on('SIGTERM', onSig);
   if (process.platform !== 'win32') process.on('SIGHUP', onSig);
 
-  // Set by the Claude hook only to keep Git Bash from rewriting --cmd; the build must not inherit it.
-  if (opts.shell === 'bash') delete process.env.MSYS2_ARG_CONV_EXCL;
-
   try {
     const inv = shellCmd
-      ? resolveShellInvocation(shellCmd, opts.shell)
-      : { file: opts.directArgs[0], args: opts.directArgs.slice(1), windowsVerbatimArguments: false };
+      ? resolveShellInvocation(shellCmd)
+      : resolveDirectInvocation(opts.directArgs);
 
     exitCode = await new Promise((resolve) => {
       child = spawn(inv.file, inv.args, {

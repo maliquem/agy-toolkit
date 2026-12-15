@@ -440,7 +440,12 @@ test('10. PreToolUse hook detects heavy unqueued builds, skips safe commands, an
     'Teste',
   );
 
+  assert.equal(detectHeavyBuildCommand('EXE=./target/debug/prisma.exe; "$EXE" --test-page=x')?.tipo, 'Teste');
+
   // Safe / already-queued / opted-out commands skipped
+  assert.equal(detectHeavyBuildCommand("$exe = 'C:\\src\\Prisma\\target\\debug\\prisma.exe'; Test-Path $exe"), null);
+  assert.equal(detectHeavyBuildCommand("$exe = 'C:\\x\\target\\debug\\a.exe'; node \"C:/x/fila-exec.mjs\" --peso 4 -- $exe --test-page=x"), null);
+  assert.equal(detectHeavyBuildCommand('EXE=./target/debug/a.exe; node "C:/x/fila-exec.mjs" --peso 4 -- "$EXE" --test-page=x'), null);
   assert.equal(detectHeavyBuildCommand('git commit -m "fix cmake --build bug"'), null);
   assert.equal(detectHeavyBuildCommand('rg -n "cargo test" modules/'), null);
   assert.equal(detectHeavyBuildCommand('cmake --version'), null);

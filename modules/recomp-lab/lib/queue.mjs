@@ -634,6 +634,10 @@ function extractSimplePsVars(cmd) {
   while ((m = re.exec(cmd)) !== null) {
     vars.set(m[1].toLowerCase(), (m[2] ?? m[3] ?? '').trim());
   }
+  // Bash: NAME=value
+  for (const b of cmd.matchAll(/(?:^|[\s;&])([A-Za-z_]\w*)=(?:"([^"$`\r\n]+)"|'([^'\r\n]+)'|([^\s;&|"'$`]+))/g)) {
+    vars.set(b[1].toLowerCase(), b[2] ?? b[3] ?? b[4]);
+  }
   return vars;
 }
 
@@ -879,7 +883,11 @@ function classifyScriptFile(scriptRaw, rest) {
   return null;
 }
 
+// `$exe = 'x.exe'` or `EXE=x.exe` alone runs nothing; the later use is resolved through psVars.
+const LITERAL_ASSIGNMENT_RE = /^(?:\$[\w:]+\s*=\s*|(?:export\s+)?[A-Za-z_]\w*=)(?:"[^"$`]*"|'[^']*'|[^\s;&|"'$`(]+)$/;
+
 function inspectSingleSegment(rawSeg, psVars = new Map()) {
+  if (LITERAL_ASSIGNMENT_RE.test(String(rawSeg).trim())) return null;
   const seg = unwrapSegment(rawSeg);
   if (!seg) return null;
 
@@ -897,9 +905,8 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
   const firstTokenMatch = seg.match(/^("[^"]+"|'[^']+'|[A-Za-z]:[\\/][^"\r\n]*?\.(?:exe|cmd|bat|ps1)(?=\s|$)|\S+)/i);
   if (!firstTokenMatch) return null;
   let binRaw = stripLeadingQuotes(firstTokenMatch[1]);
-  if (binRaw.startsWith('$') && psVars.has(binRaw.slice(1).toLowerCase())) {
-    binRaw = psVars.get(binRaw.slice(1).toLowerCase());
-  }
+  const varName = binRaw.match(/^\$\{?(\w+)\}?$/)?.[1].toLowerCase();
+  if (psVars.has(varName)) binRaw = psVars.get(varName);
   const binBase = path.basename(binRaw).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/i, '');
   const rest = seg.slice(firstTokenMatch[0].length).trim();
 
