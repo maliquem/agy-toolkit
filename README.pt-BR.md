@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/idiomas-PT--BR%20%7C%20EN-22c55e?style=flat-square" alt="Idiomas PT-BR | EN" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/testes-64%2F64%20passando-16a34a?style=flat-square" alt="Testes 64/64 passando" />
+  <img src="https://img.shields.io/badge/testes-66%2F66%20passando-16a34a?style=flat-square" alt="Testes 66/66 passando" />
 </p>
 
 <p align="center">
@@ -94,9 +94,10 @@ O AGY Toolkit reúne **5 servidores MCP**, **5 hooks de ciclo de vida**, **2 MCP
 | :--- | :--- |
 | `fast_search` | Busca texto/regex com `ripgrep` (`rg`) nativo com teto `<8KB` sem truncamento. |
 | `fast_find` | Listagem rápida de arquivos/pastas com `fd` nativo (substitui `Get-ChildItem`/`ls`). |
-| `img_inspect` | Inspeciona até 24 imagens em 1 chamada: transparência RGBA, bbox não-transparente e diff numérico contra referência dourada. |
+| `data_query` | Lê JSON, JSONL, CSV e TSV sem Python avulso, em um arquivo ou num glob: estrutura, filtros, campos escolhidos, contagem por grupo com soma/média/mín/máx e ordenação. A resposta fica abaixo de `12KB`. |
+| `img_inspect` | Inspeciona até 24 imagens em 1 chamada: transparência RGBA, bbox não-transparente, cores mais frequentes e diff numérico contra referência dourada, na imagem inteira ou numa região. `saveTo` recorta, reduz e converte. |
 | `img_contact_sheet` | Gera grade rotulada (`<=1280px` com fundo xadrez) de 1 a 16 imagens para QA visual em 1 leitura. |
-| `bin_inspect` | Detecta cabeçalhos (`ELF`/`TIM`/`TIM2`/`ISO9660`/`BIN2352`/`PNG`/`RIFF`), hexdump, unpack `struct`, busca hex e strings ASCII/UTF-8/Shift-JIS. |
+| `bin_inspect` | Detecta cabeçalhos (`ELF`/`TIM`/`TIM2`/`ISO9660`/`BIN2352`/`PNG`/`RIFF`), hexdump, unpack `struct` (um registro ou uma tabela), busca de vários padrões hex ou texto de uma vez e strings ASCII/UTF-8/Shift-JIS. |
 | `read_session_clean` | Lê o `transcript.jsonl` de outra conversa pelo UUID removendo thinking/ruído (~80% menos tokens). |
 
 ### 7. Recomp Lab (`modules/recomp-lab/` → `agy-toolkit_lab` + `scripts/preparo-medicao.ps1`)
@@ -104,7 +105,7 @@ O AGY Toolkit reúne **5 servidores MCP**, **5 hooks de ciclo de vida**, **2 MCP
 | :--- | :--- |
 | `queue_status` | Consulta instantânea da fila `%LOCALAPPDATA%\fila-build` (pontos, rodando/esperando e histórico). Com `jobId`, espera uma tarefa longa e devolve o resultado. |
 | `build_and_test` | Roda builds/testes pela `fila-build.ps1 -Resumo` retornando JSON enxuto (erros únicos, avisos, cauda, log) com encerramento completo da árvore em timeout. Depois de 150 s, esta ferramenta, `game_smoke` e `perf_run` respondem com um `jobId` e continuam rodando, então o limite de 3 minutos por chamada do app não mata mais o build. |
-| `game_smoke` | Executa roteiros de jogo em janela oculta (`jogo.py` + diff dourado via `imagem.py`, bloqueando a porta `4370`). |
+| `game_smoke` | Roda um roteiro (`esperar 120`, `apertar start`, `foto tela.png`) num jogo psxrecomp (PS1) ou PS2Recomp oculto e no mudo, pelo `jogo.py`, com diff dourado opcional; a porta `4370` é recusada. Jogos de PS1 precisam de `PSX_DEBUG_TOOLS=ON` e jogam numa cópia temporária dos saves; os de PS2Recomp usam o memory card real. |
 | `perf_run` | Encadeia `preparo-medicao.ps1` (30 s de CPU/GPU livres + plano de energia + trava de GPU) + `fila-build.ps1 -Sozinho` + `medir.py`, garantindo restauração de energia/GPU ao terminar ou dar timeout. |
 
 ### 8. Inteligência de Código `ripwire` Portátil (`modules/shared/ripwire-launcher.mjs` → `agy-toolkit_code`)
@@ -157,7 +158,7 @@ Na **primeira instalação**, `scripts/install.ps1` verifica todas as dependênc
 | :--- | :--- | :--- |
 | **Antigravity Quota Guard (`agy-guard`)** | Proteção de contexto/cota (`config-templates/agy-guard.json`) | [Yaraill/antigravity-quota-guard](https://github.com/Yaraill/antigravity-quota-guard) |
 | **Antigravity Usage Monitor** | Barra superior ao vivo de tokens/s e uso semanal | [yuhuan-dev/antigravity-usage-monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor) |
-| **Scripts externos do Recomp Lab** *(opcional)* | `fila-build.ps1`, `medir.py`, `jogo.py`, `imagem.py` em `~/.claude/scripts/` | Não vêm neste repositório. Sem `fila-build.ps1`, vale a fila embutida; sem os outros, `game_smoke` e `perf_run` param e dizem qual arquivo falta |
+| **Seus próprios scripts do Recomp Lab** *(opcional)* | `medir.py`, `jogo.py`, `imagem.py` ou `preparo-medicao.ps1` em `~/.claude/scripts/` | Usados no lugar das cópias que vêm em `modules/recomp-lab/scripts/` e `scripts/`. Um `fila-build.ps1` ali substitui a fila embutida e precisa aceitar `-Resumo` |
 
 ---
 
@@ -205,9 +206,9 @@ claude plugin install agy-toolkit@agy-toolkit
 ```
 
 - **Hook da fila de build:** builds e testes pesados que o Claude roda (Bash ou PowerShell) usam a mesma fila do Antigravity. Fora da fila, o hook barra o comando e devolve ao Claude o prefixo `node …/fila-exec.mjs … --` para pôr antes da parte pesada; nada é reescrito, e o novo comando passa pelas permissões normais. Para pular a fila, pôr `[sem-fila]` num comentário do comando.
-- **Servidores MCP:** `windows`, `tools` (`img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`) e `perfhelper` (precisa do `perfhelper` no `PATH`).
+- **Servidores MCP:** `windows`, `tools` (`data_query`, `img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`) e `perfhelper` (precisa do `perfhelper` no `PATH`).
 - **9 skills:** todas menos `analise` e `auditoria`, que têm plugins próprios no Claude. Geradas a partir de `skills/` por `node scripts/build-claude-skills.mjs`; rodar depois de editar uma skill original.
-- **Scripts externos:** `game_smoke` precisa de `jogo.py`, `perf_run` de `medir.py` e `preparo-medicao.ps1`, em `~/.claude/scripts/`. O plugin do Claude não os instala; o `preparo-medicao.ps1` é copiado por `scripts/install.ps1`.
+- **Scripts:** `jogo.py`, `medir.py`, `imagem.py` e `preparo-medicao.ps1` vêm com o plugin; `game_smoke` e `perf_run` não precisam de mais nada em `~/.claude/scripts/`.
 - **Atualizações:** o Claude lê a versão do `plugin.json` da raiz. Subir esse número a cada entrega, senão quem instalou pelo GitHub fica na cópia antiga.
 - **Só no Antigravity:** monitor ao vivo, model router, media slim e guardas de KV cache e inbox.
 
@@ -239,4 +240,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Executa as 6 suítes (`49` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.
+Executa todas as suítes (`66` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.
