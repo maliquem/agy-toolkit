@@ -58,5 +58,5 @@ Barreira: 2 resultados longe do esperado, ou erro que volta → parar e voltar a
   - **GPU:** Nsight Graphics (GPU Trace; contadores só como administrador: pedir a ela), Nsight Systems (linha do tempo CPU e GPU, envios), RenderDoc (um quadro).
   - **CPU:** Nsight Systems, WPR e WPA (amostragem do Windows), contadores do próprio runtime.
   - **Referência:** o emulador na mesma cena, medido via `perf_profile`/`perf_compare` (Vulkan Layer ou ETW/DXGI) e, se necessário, Nsight/RenderDoc.
-  - **Fallback CLI (benchmarks não gráficos, só se o script existir):** `python -I ~/.claude/scripts/medir.py` (pela fila com `-Sozinho`, após `preparo-medicao.ps1`): N execuções com aquecimento, mediana/mín/máx, A e B alternados com veredito de ruído, número lido da saída por `--regex`; JSON.
+  - **Fallback CLI (benchmarks não gráficos):** `perf_run` do MCP `lab` (já reserva a fila e roda o `preparo-medicao.ps1` e o `medir.py`): N execuções com aquecimento, mediana/mín/máx, A e B alternados com veredito de ruído, número lido da saída por `--regex`; JSON.
 - Os scripts de captura do projeto (por exemplo `perfhelper.toml` ou `build/<etapa>/prof/`) ficam anotados no estudo, para reusar.

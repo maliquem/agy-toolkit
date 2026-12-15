@@ -74,7 +74,7 @@ const TOOLS = [
   {
     name: 'game_smoke',
     description:
-      'Runs a hidden-window game smoke script via fila-build.ps1 + jogo.py (blocking reserved port 4370), optionally diffs against a golden PNG via imagem.py, and returns a downscaled preview.',
+      'Runs a step script on a hidden, muted psxrecomp (PS1, built with PSX_DEBUG_TOOLS=ON) or PS2Recomp game, through the queue; optionally diffs against a golden PNG, and returns a downscaled preview. PS1 uses a temporary save folder; PS2Recomp uses its real memory card, so do not save in-game there.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -82,13 +82,13 @@ const TOOLS = [
         steps: {
           type: 'array',
           items: { type: 'string' },
-          description: 'jogo.py script steps (e.g., ["esperar 120", "apertar start", "foto screen.png"]).',
+          description: 'Steps in order: "esperar 120" (frames) or "esperar 2s"; "apertar start" or "apertar up+cross 6" (frames held; PS1 names: cross circle square triangle l1 r1 l2 r2 l3 r3 start select up down left right; PS2 also takes key:F); "foto screen.png" or "foto --modo hires screen.png".',
         },
         porta: { type: 'integer', description: 'Free TCP port other than 4370 (default 4377).' },
         cwd: { type: 'string', description: 'Optional working directory (defaults to exe folder).' },
         name: { type: 'string', description: 'Queue label.' },
-        renderer: { type: 'string', description: 'Optional renderer passed to --renderer.' },
-        savesDir: { type: 'string', description: 'Optional saves directory copied into isolated run.' },
+        renderer: { type: 'string', description: 'PS1 only: software, opengl or vulkan.' },
+        savesDir: { type: 'string', description: 'PS1 only: saves folder to copy into the isolated run (empty by default).' },
         som: { type: 'boolean', description: 'Enable audio (muted by default).' },
         capturePng: { type: 'string', description: 'Optional capture path (inferred from foto step if omitted).' },
         goldenPng: { type: 'string', description: 'Optional golden image for automatic diff via imagem.py.' },

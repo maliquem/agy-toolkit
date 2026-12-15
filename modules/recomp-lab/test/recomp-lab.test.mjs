@@ -3,17 +3,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import net from 'node:net';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
-  FILA_SCRIPT,
-  MEDIR_SCRIPT,
   buildAndTest,
   buildGameSmokeArgs,
   buildPerfInvocationArgs,
   extractFotoPathFromSteps,
   gameSmoke,
+  getMedirScript,
   parseDirectBuildOutput,
   parseFilaResumo,
   perfRun,
@@ -102,55 +103,41 @@ test('3. game_smoke refuses port 4370, handles foto --modo, and runSpawnAsync ki
   assert.equal(tRes.exitCode, 124);
 });
 
-test('4. build_and_test and perf_run execute live via isolated fila-build.ps1 + medir.py (with clean-PC fallback stubs)', async () => {
+test('4. build_and_test and perf_run execute live via isolated fila-build.ps1 + medir.py', async () => {
   const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-live-'));
   const prevDir = process.env.FILA_BUILD_DIR;
   const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
   process.env.FILA_BUILD_DIR = tmpFila;
   try {
-    // Use real ~/.claude/scripts if installed; otherwise spin up isolated stubs so tests pass on clean PCs too
-    const hasRealScripts = fs.existsSync(FILA_SCRIPT) && fs.existsSync(MEDIR_SCRIPT);
-    if (!hasRealScripts) {
-      const stubDir = path.join(tmpFila, 'stub-scripts');
-      fs.mkdirSync(stubDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(stubDir, 'fila-build.ps1'),
-        [
-          '$resumo = $false; $i = 0',
-          'while ($i -lt $args.Count) {',
-          '  $a = [string]$args[$i]',
-          '  if ($a -in @("-Nome", "-Ambiente", "-Tipo", "-Peso")) { $i += 2; continue }',
-          '  if ($a -eq "-Resumo") { $resumo = $true; $i += 1; continue }',
-          '  if ($a -eq "-Sozinho") { $i += 1; continue }',
-          '  break',
-          '}',
-          '$exe = [string]$args[$i]',
-          '$cmdArgs = if ($i + 1 -lt $args.Count) { @($args[($i + 1)..($args.Count - 1)]) } else { @() }',
-          '$out = & $exe @cmdArgs 2>&1; $code = $LASTEXITCODE',
-          '$logPath = Join-Path $env:FILA_BUILD_DIR "stub.log"',
-          '($out | Out-String) | Set-Content -LiteralPath $logPath -Encoding utf8',
-          'if ($resumo) {',
-          '  Write-Output "fila-build: código $code, 1 linhas; log inteiro: $logPath"',
-          '  Write-Output "-- últimas linhas:"',
-          '  $out | ForEach-Object { Write-Output $_ }',
-          '} else { $out | ForEach-Object { Write-Output $_ } }',
-          'exit $code',
-        ].join('\n'),
-        'utf8',
-      );
-      fs.writeFileSync(
-        path.join(stubDir, 'medir.py'),
-        [
-          'import json, sys',
-          'args = sys.argv[1:]',
-          'jpath = args[args.index("--json") + 1]',
-          'with open(jpath, "w", encoding="utf-8") as f:',
-          '    json.dump({"A": {"mediana": 60}, "B": {"mediana": 60}, "comparacao": {"veredito": "dentro do ruído"}}, f)',
-        ].join('\n'),
-        'utf8',
-      );
-      process.env.RECOMP_LAB_SCRIPTS_DIR = stubDir;
-    }
+    // The queue script is a stub; medir.py is the real one shipped in scripts/
+    const stubDir = path.join(tmpFila, 'stub-scripts');
+    fs.mkdirSync(stubDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(stubDir, 'fila-build.ps1'),
+      [
+        '$resumo = $false; $i = 0',
+        'while ($i -lt $args.Count) {',
+        '  $a = [string]$args[$i]',
+        '  if ($a -in @("-Nome", "-Ambiente", "-Tipo", "-Peso")) { $i += 2; continue }',
+        '  if ($a -eq "-Resumo") { $resumo = $true; $i += 1; continue }',
+        '  if ($a -eq "-Sozinho") { $i += 1; continue }',
+        '  break',
+        '}',
+        '$exe = [string]$args[$i]',
+        '$cmdArgs = if ($i + 1 -lt $args.Count) { @($args[($i + 1)..($args.Count - 1)]) } else { @() }',
+        '$out = & $exe @cmdArgs 2>&1; $code = $LASTEXITCODE',
+        '$logPath = Join-Path $env:FILA_BUILD_DIR "stub.log"',
+        '($out | Out-String) | Set-Content -LiteralPath $logPath -Encoding utf8',
+        'if ($resumo) {',
+        '  Write-Output "fila-build: código $code, 1 linhas; log inteiro: $logPath"',
+        '  Write-Output "-- últimas linhas:"',
+        '  $out | ForEach-Object { Write-Output $_ }',
+        '} else { $out | ForEach-Object { Write-Output $_ } }',
+        'exit $code',
+      ].join('\n'),
+      'utf8',
+    );
+    process.env.RECOMP_LAB_SCRIPTS_DIR = stubDir;
 
     // Verify preflight wrapper is default when skipPreflight is omitted
     const wrapped = buildPerfInvocationArgs({ cmdA: 'echo 1', cmdB: 'echo 2' }, path.join(tmpFila, 'm.json'));
@@ -780,16 +767,145 @@ test('13. long build_and_test answers with a jobId, keeps running, and queue_sta
   }
 });
 
-test('14. perf_run and game_smoke name the missing helper script before doing anything', async () => {
-  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-noscripts-'));
-  const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
-  process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
+// Stands in for a psxrecomp game: same TCP commands, 1 frame per millisecond, "photos" are copies of a PNG.
+const FAKE_PS1 = `
+const net = require('net'), fs = require('fs');
+const arg = (n) => process.argv[process.argv.indexOf(n) + 1];
+const log = (x) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(x) + '\\n');
+const t0 = Date.now();
+let seq = 0;
+log({ saves: fs.readdirSync(arg('--memcard-dir')), hidden: process.argv.includes('--hidden-window'), audio: process.env.SDL_AUDIODRIVER });
+net.createServer((s) => s.on('error', () => {}).on('data', (d) => {
+  const r = JSON.parse(d);
+  const out = { id: r.id, ok: true };
+  if (r.cmd === 'frame') out.frame = Date.now() - t0;
+  else if (r.cmd === 'present_shot_seq') out.seq = seq;
+  else log(r);
+  if (r.cmd === 'present_shot') { fs.copyFileSync(process.env.FAKE_PNG, r.path); seq++; }
+  if (r.cmd === 'screenshot') { out.ok = false; out.error = 'display disabled'; }
+  s.write(JSON.stringify(out) + '\\n', () => r.cmd === 'quit' && process.exit(0));
+})).listen(Number(arg('--debug-port')), '127.0.0.1');
+`;
+
+// Stands in for PS2Recomp: reads the button file and answers the photo request file with a PPM.
+const FAKE_PS2 = `
+const fs = require('fs');
+const { PS2X_INPUT_SIM: sim, PS2X_PRESENT_DUMP_REQ: req } = process.env;
+console.error('[input] simulation from ' + sim);
+let last = '';
+setInterval(() => {
+  const now = fs.readFileSync(sim, 'utf8');
+  if (now !== last) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ buttons: last = now }) + '\\n');
+  if (!fs.existsSync(req)) return;
+  fs.writeFileSync(fs.readFileSync(req, 'utf8') + '.present.ppm', Buffer.concat([Buffer.from('P6\\n2 1\\n255\\n'), Buffer.alloc(6, 200)]));
+  fs.rmSync(req);
+}, 10);
+`;
+
+test('14. game_smoke drives PS1 and PS2 games with the bundled jogo.py and imagem.py', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-jogo-'));
+  const keep = ['RECOMP_LAB_SCRIPTS_DIR', 'FILA_BUILD_DIR', 'FAKE_LOG', 'FAKE_PNG'].map((k) => [k, process.env[k]]);
+  const log = path.join(tmp, 'log.jsonl');
+  const game = (name, source, marker = '') => {
+    fs.writeFileSync(path.join(tmp, `${name}.cjs`), source);
+    const exe = path.join(tmp, `${name}.cmd`);
+    fs.writeFileSync(exe, `@rem ${marker}\r\n@"${process.execPath}" "%~dp0${name}.cjs" %*\r\n`);
+    return exe;
+  };
+  const takeLog = () => {
+    const lines = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    fs.rmSync(log);
+    return lines;
+  };
+  Object.assign(process.env, {
+    RECOMP_LAB_SCRIPTS_DIR: path.join(tmp, 'vazia'),
+    FILA_BUILD_DIR: path.join(tmp, 'fila'),
+    FAKE_LOG: log,
+    FAKE_PNG: path.join(tmp, 'tela.png'),
+  });
   try {
-    await assert.rejects(perfRun({ cwd: PLUGIN_ROOT, cmdA: 'a', cmdB: 'b' }), /medir\.py.*perfhelper/);
-    await assert.rejects(gameSmoke({ exe: process.execPath, steps: ['esperar 1'] }), /jogo\.py/);
+    const py = "import sys; from PIL import Image; Image.new('RGB', (40, 20), (9, 9, 9)).save(sys.argv[1]); Image.new('RGB', (40, 20), (90, 9, 9)).save(sys.argv[2])";
+    execFileSync('python', ['-I', '-c', py, process.env.FAKE_PNG, path.join(tmp, 'outra.png')]);
+    const saves = path.join(tmp, 'saves');
+    fs.mkdirSync(saves);
+    fs.writeFileSync(path.join(saves, 'card1.mcd'), 'x');
+    const free = await new Promise((resolve) => {
+      const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+    });
+    const ps1 = { exe: game('ps1', FAKE_PS1), porta: free, savesDir: saves, timeoutSec: 60 };
+
+    const ok = await gameSmoke({ ...ps1, steps: ['esperar 50', 'apertar up+cross 3', 'foto fotos ação/a 1.png'], goldenPng: process.env.FAKE_PNG });
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+    assert.equal(ok.goldenCompare.passed, true);
+    assert.ok(ok.previewPath && fs.existsSync(path.join(tmp, 'fotos ação', 'a 1.png')));
+    const [start, press, , quit] = takeLog();
+    assert.deepEqual(start, { saves: ['card1.mcd'], hidden: true, audio: 'dummy' });
+    assert.deepEqual([press.cmd, press.buttons, press.frames], ['press', 0xffff & ~(1 << 4) & ~(1 << 14), 3]);
+    assert.equal(quit.cmd, 'quit');
+
+    const different = await gameSmoke({ ...ps1, steps: ['foto b.png'], goldenPng: path.join(tmp, 'outra.png') });
+    assert.equal(different.ok, false);
+    assert.match(different.goldenCompare.summary, /^FALHOU: 100\.0% diferente/);
+
+    // A refused command and a bad step fail with the reason; a bad step never opens the game
+    const refused = await gameSmoke({ ...ps1, steps: ['foto --modo vram c.png'] });
+    assert.match(refused.outputTail.join('\n'), /recusou screenshot: display disabled/);
+    takeLog();
+    const bad = await gameSmoke({ ...ps1, steps: ['apertar stat'] });
+    assert.match(bad.outputTail.join('\n'), /botão desconhecido/);
+    assert.equal(fs.existsSync(log), false);
+
+    // A port in use belongs to somebody else's game: refuse and leave it alone
+    const other = net.createServer((s) => s.destroy()).listen(free, '127.0.0.1');
+    await once(other, 'listening');
+    const busy = await gameSmoke({ ...ps1, steps: ['esperar 1'] });
+    assert.match(busy.outputTail.join('\n'), /já está em uso/);
+    assert.equal(other.listening, true);
+    await new Promise((resolve) => other.close(resolve));
+
+    // Stopped halfway: the game closes with it
+    const late = await gameSmoke({ ...ps1, timeoutSec: 10, steps: ['esperar 100000'] });
+    assert.equal(late.timedOut, true);
+    await assert.rejects(once(net.connect(free, '127.0.0.1'), 'connect'), /ECONNREFUSED/);
+    takeLog();
+
+    const ps2 = await gameSmoke({ exe: game('ps2', FAKE_PS2, 'PS2X_INPUT_SIM'), porta: free, steps: ['apertar cross+key:F', 'foto p.png'], timeoutSec: 60 });
+    assert.equal(ps2.ok, true, JSON.stringify(ps2));
+    assert.deepEqual(takeLog(), [{ buttons: 'pad:a key:F' }, { buttons: '' }]);
+    assert.equal(fs.readFileSync(path.join(tmp, 'p.png')).subarray(1, 4).toString(), 'PNG');
   } finally {
-    if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
-    else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
-    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    for (const [k, v] of keep) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('15. bundled medir.py tells a real difference from noise and stops on a failing command', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-medir-'));
+  const prev = process.env.RECOMP_LAB_SCRIPTS_DIR;
+  process.env.RECOMP_LAB_SCRIPTS_DIR = tmp;
+  const json = path.join(tmp, 'm.json');
+  const run = (...args) => {
+    const r = spawnSync('python', ['-I', getMedirScript(), '--json', json, ...args], { encoding: 'utf8' });
+    return { ...r, data: r.status === 0 ? JSON.parse(fs.readFileSync(json, 'utf8')) : null };
+  };
+  try {
+    // Each side counts its own runs in a file: values drift a little, the warmup one is an outlier
+    fs.writeFileSync(path.join(tmp, 'v.cjs'), 'const fs=require("fs");const [f,base]=process.argv.slice(2);fs.appendFileSync(f,"x");const n=fs.readFileSync(f).length;console.log("fps "+(n===1?9999:Number(base)+n%3));');
+    const side = (name, base) => `node v.cjs ${name} ${base}`;
+    const fps = ['-n', '8', '--aquecer', '1', '--cwd', tmp, '--regex', 'fps (\\d+)', '--maior-melhor'];
+    const better = run(...fps, '--a', side('a1', 50), '--b', side('b1', 80)).data;
+    assert.equal(better.comparacao.veredito, 'B melhor');
+    assert.equal(better.A.n, 8);
+    assert.ok(better.A.max < 60, 'warmup run is discarded');
+    assert.equal(run(...fps, '--a', side('a2', 80), '--b', side('b2', 50)).data.comparacao.veredito, 'B pior');
+    assert.equal(run(...fps, '--a', side('a3', 50), '--b', side('b3', 50)).data.comparacao.veredito, 'dentro do ruído');
+    assert.ok(run('-n', '2', '--', 'node', '-e', '0').data.A.mediana > 0);
+    const failed = run('-n', '1', '--', 'node', '-e', 'process.exit(3)');
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /código 3/);
+  } finally {
+    if (prev === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
+    else process.env.RECOMP_LAB_SCRIPTS_DIR = prev;
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

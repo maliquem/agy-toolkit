@@ -10,21 +10,20 @@ export { getFilaDir };
 export function getScriptsDir() {
   return process.env.RECOMP_LAB_SCRIPTS_DIR || path.join(os.homedir(), '.claude', 'scripts');
 }
+
+const BUNDLED_DIR = path.join(import.meta.dirname, '..', 'scripts');
+
+// A script of the same name in the user's folder wins over the one shipped here.
+function resolveScript(name, bundledDir = BUNDLED_DIR) {
+  const own = path.join(getScriptsDir(), name);
+  return fs.existsSync(own) ? own : path.join(bundledDir, name);
+}
 export function getFilaScript() { return path.join(getScriptsDir(), 'fila-build.ps1'); }
-export function getJogoScript() { return path.join(getScriptsDir(), 'jogo.py'); }
-export function getImagemScript() { return path.join(getScriptsDir(), 'imagem.py'); }
-export function getMedirScript() { return path.join(getScriptsDir(), 'medir.py'); }
-export function getPreparoScript() { return path.join(getScriptsDir(), 'preparo-medicao.ps1'); }
-
-const SCRIPTS_DIR = path.join(os.homedir(), '.claude', 'scripts');
-export const FILA_SCRIPT = path.join(SCRIPTS_DIR, 'fila-build.ps1');
-export const JOGO_SCRIPT = path.join(SCRIPTS_DIR, 'jogo.py');
-export const IMAGEM_SCRIPT = path.join(SCRIPTS_DIR, 'imagem.py');
-export const MEDIR_SCRIPT = path.join(SCRIPTS_DIR, 'medir.py');
-export const PREPARO_SCRIPT = path.join(SCRIPTS_DIR, 'preparo-medicao.ps1');
-
-function assertScript(file, hint = '') {
-  if (!fs.existsSync(file)) throw new Error(`Script não encontrado: ${file}.${hint}`);
+export function getJogoScript() { return resolveScript('jogo.py'); }
+export function getImagemScript() { return resolveScript('imagem.py'); }
+export function getMedirScript() { return resolveScript('medir.py'); }
+export function getPreparoScript() {
+  return resolveScript('preparo-medicao.ps1', path.join(import.meta.dirname, '..', '..', '..', 'scripts'));
 }
 
 function killProcessTree(pid) {
@@ -357,7 +356,7 @@ export function extractFotoPathFromSteps(steps, cwd) {
     if (!/^foto\b/i.test(s)) continue;
     // Strip leading `foto` and optional `--modo <val>`
     const stripped = s.replace(/^foto\s+/i, '').replace(/--modo(?:=|\s+)\S+\s*/gi, '').trim();
-    const m = stripped.match(/^"([^"]+)"|^'([^']+)'|^(\S+)/);
+    const m = stripped.match(/^"([^"]+)"|^'([^']+)'|^(.+)$/);
     if (m) return path.resolve(cwd, m[1] || m[2] || m[3]);
   }
   return '';
@@ -396,8 +395,6 @@ export function buildGameSmokeArgs(args = {}, { checkExists = false } = {}) {
 
 export async function gameSmoke(args = {}, runtimeOpts = {}) {
   const { porta, exe, pyArgs } = buildGameSmokeArgs(args, { checkExists: true });
-  assertScript(getJogoScript());
-  if (args.goldenPng) assertScript(getImagemScript());
   const cwd = args.cwd ? assertAbsDir(args.cwd, 'cwd') : path.dirname(exe);
   const diffTol = Math.trunc(parseFiniteNum(args.diffTol, 16, 'diffTol', 0, 255));
   const diffLimPct = parseFiniteNum(args.diffLimPct, 0.1, 'diffLimPct', 0, 100);
@@ -437,8 +434,8 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
     }
   }
 
-  // Clean up orphaned game instance if timed out or errored
-  if (!run.ok) {
+  // Only an interrupted run leaves a game behind; after a plain error the port may belong to another session's run.
+  if (run.timedOut || run.exitCode === 130) {
     await runSpawnAsync('python', ['-I', getJogoScript(), '--porta', String(porta), 'fechar'], { cwd, timeout: 10_000 });
   }
 
@@ -547,9 +544,6 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
 
 export async function perfRun(args = {}, runtimeOpts = {}) {
   const cwd = assertAbsDir(args.cwd, 'cwd');
-  // Before the preflight: it would change the power plan and wait for an idle machine for nothing.
-  assertScript(getMedirScript(), ' Para medir sem ele, use o MCP `perfhelper` (perf_profile, perf_compare).');
-  if (args.skipPreflight !== true) assertScript(getPreparoScript());
   const outDir = path.join(os.tmpdir(), 'recomp-lab-perf');
   fs.mkdirSync(outDir, { recursive: true });
   const jsonPath = args.jsonPath
