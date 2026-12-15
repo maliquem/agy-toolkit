@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/idiomas-PT--BR%20%7C%20EN-22c55e?style=flat-square" alt="Idiomas PT-BR | EN" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/testes-49%2F49%20passando-16a34a?style=flat-square" alt="Testes 49/49 passando" />
+  <img src="https://img.shields.io/badge/testes-64%2F64%20passando-16a34a?style=flat-square" alt="Testes 64/64 passando" />
 </p>
 
 <p align="center">
@@ -102,10 +102,10 @@ O AGY Toolkit reúne **5 servidores MCP**, **5 hooks de ciclo de vida**, **2 MCP
 ### 7. Recomp Lab (`modules/recomp-lab/` → `agy-toolkit_lab` + `scripts/preparo-medicao.ps1`)
 | Tool / Script | Função |
 | :--- | :--- |
-| `queue_status` | Consulta instantânea da fila `%LOCALAPPDATA%\fila-build` (pontos, rodando/esperando e histórico). |
-| `build_and_test` | Roda builds/testes pela `fila-build.ps1 -Resumo` retornando JSON enxuto (erros únicos, avisos, cauda, log) com encerramento completo da árvore em timeout. |
+| `queue_status` | Consulta instantânea da fila `%LOCALAPPDATA%\fila-build` (pontos, rodando/esperando e histórico). Com `jobId`, espera uma tarefa longa e devolve o resultado. |
+| `build_and_test` | Roda builds/testes pela `fila-build.ps1 -Resumo` retornando JSON enxuto (erros únicos, avisos, cauda, log) com encerramento completo da árvore em timeout. Depois de 150 s, esta ferramenta, `game_smoke` e `perf_run` respondem com um `jobId` e continuam rodando, então o limite de 3 minutos por chamada do app não mata mais o build. |
 | `game_smoke` | Executa roteiros de jogo em janela oculta (`jogo.py` + diff dourado via `imagem.py`, bloqueando a porta `4370`). |
-| `perf_run` | Encadeia `preparo-medicao.ps1` (5 min CPU/GPU livres + plano de energia + trava de GPU) + `fila-build.ps1 -Sozinho` + `medir.py`, garantindo restauração de energia/GPU ao terminar ou dar timeout. |
+| `perf_run` | Encadeia `preparo-medicao.ps1` (30 s de CPU/GPU livres + plano de energia + trava de GPU) + `fila-build.ps1 -Sozinho` + `medir.py`, garantindo restauração de energia/GPU ao terminar ou dar timeout. |
 
 ### 8. Inteligência de Código `ripwire` Portátil (`modules/shared/ripwire-launcher.mjs` → `agy-toolkit_code`)
 - Servidor MCP enxuto com 11 verbos C++/Rust (`for`, `find_symbol`, `find_referencing_symbols`, `fetch_body`, `impact`, `affected`, `slice`, `edit_check`, `quality_delta`, `doc_drift`, `batch`).
@@ -157,7 +157,7 @@ Na **primeira instalação**, `scripts/install.ps1` verifica todas as dependênc
 | :--- | :--- | :--- |
 | **Antigravity Quota Guard (`agy-guard`)** | Proteção de contexto/cota (`config-templates/agy-guard.json`) | [Yaraill/antigravity-quota-guard](https://github.com/Yaraill/antigravity-quota-guard) |
 | **Antigravity Usage Monitor** | Barra superior ao vivo de tokens/s e uso semanal | [yuhuan-dev/antigravity-usage-monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor) |
-| **Scripts externos do Recomp Lab** *(opcional)* | `fila-build.ps1`, `medir.py`, `jogo.py`, `imagem.py` em `~/.claude/scripts/` | Usados por `recomp-lab` quando presentes |
+| **Scripts externos do Recomp Lab** *(opcional)* | `fila-build.ps1`, `medir.py`, `jogo.py`, `imagem.py` em `~/.claude/scripts/` | Não vêm neste repositório. Sem `fila-build.ps1`, vale a fila embutida; sem os outros, `game_smoke` e `perf_run` param e dizem qual arquivo falta |
 
 ---
 

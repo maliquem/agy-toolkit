@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/tests-49%2F49%20passing-16a34a?style=flat-square" alt="Tests 49/49 passing" />
+  <img src="https://img.shields.io/badge/tests-64%2F64%20passing-16a34a?style=flat-square" alt="Tests 64/64 passing" />
 </p>
 
 <p align="center">
@@ -102,10 +102,10 @@ AGY Toolkit unifies **5 MCP servers**, **5 lifecycle hooks**, **2 interactive MC
 ### 7. Recomp Lab (`modules/recomp-lab/` → `agy-toolkit_lab` + `scripts/preparo-medicao.ps1`)
 | Tool / Script | Purpose |
 | :--- | :--- |
-| `queue_status` | Instant read of `%LOCALAPPDATA%\fila-build` points, running/waiting jobs, and history. |
-| `build_and_test` | Executes builds/tests via `fila-build.ps1 -Resumo`, returning lean JSON (unique errors, warnings, tail, log path) with guaranteed process-tree termination on timeout. |
+| `queue_status` | Instant read of `%LOCALAPPDATA%\fila-build` points, running/waiting jobs, and history. With `jobId`, waits for a long job and returns its result. |
+| `build_and_test` | Executes builds/tests via `fila-build.ps1 -Resumo`, returning lean JSON (unique errors, warnings, tail, log path) with guaranteed process-tree termination on timeout. After 150 s, this tool, `game_smoke` and `perf_run` answer with a `jobId` and keep running, so the client's 3-minute call limit no longer kills the build. |
 | `game_smoke` | Runs hidden-window game smoke scripts (`jogo.py` + `imagem.py` golden diff, blocking reserved port `4370`). |
-| `perf_run` | Chains `preparo-medicao.ps1` (5-min clean CPU/GPU window + power plan + GPU clock lock) + `fila-build.ps1 -Sozinho` + `medir.py`, guaranteeing power/GPU restoration on exit or timeout. |
+| `perf_run` | Chains `preparo-medicao.ps1` (30 s clean CPU/GPU window + power plan + GPU clock lock) + `fila-build.ps1 -Sozinho` + `medir.py`, guaranteeing power/GPU restoration on exit or timeout. |
 
 ### 8. Portable `ripwire` Code Intelligence (`modules/shared/ripwire-launcher.mjs` → `agy-toolkit_code`)
 - Lean 11-tool C++/Rust MCP server (`for`, `find_symbol`, `find_referencing_symbols`, `fetch_body`, `impact`, `affected`, `slice`, `edit_check`, `quality_delta`, `doc_drift`, `batch`).
@@ -157,7 +157,7 @@ On **first-time installation**, `scripts/install.ps1` inspects every dependency 
 | :--- | :--- | :--- |
 | **Antigravity Quota Guard (`agy-guard`)** | Context/quota protection (`config-templates/agy-guard.json`) | [Yaraill/antigravity-quota-guard](https://github.com/Yaraill/antigravity-quota-guard) |
 | **Antigravity Usage Monitor** | Live titlebar tokens/sec & weekly quota capsule | [yuhuan-dev/antigravity-usage-monitor](https://github.com/yuhuan-dev/antigravity-usage-monitor) |
-| **External Recomp Lab Scripts** *(optional)* | `fila-build.ps1`, `medir.py`, `jogo.py`, `imagem.py` in `~/.claude/scripts/` | Used by `recomp-lab` when installed |
+| **External Recomp Lab Scripts** *(optional)* | `fila-build.ps1`, `medir.py`, `jogo.py`, `imagem.py` in `~/.claude/scripts/` | Not shipped here. Without `fila-build.ps1` the built-in queue is used; without the others, `game_smoke` and `perf_run` stop and name the missing file |
 
 ---
 
