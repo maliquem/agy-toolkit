@@ -55,7 +55,7 @@ public static class MedicaoSistema {
 
 function Is-AntigravityProcess([string]$name) {
     $low = "$name".ToLowerInvariant().Trim()
-    return ($IGNORED_PROCS -contains $low) -or ($low -like 'antigravity*') -or ($low -like 'language_server*')
+    return ($IGNORED_PROCS -contains $low) -or ($low -like 'antigravity*') -or ($low -like 'language_server*') -or ($low -like 'claude*')
 }
 
 function Get-CpuSample {
