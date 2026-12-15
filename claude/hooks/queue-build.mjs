@@ -1,39 +1,33 @@
-// PreToolUse (Bash | PowerShell): sends heavy builds and tests through the queue shared with Antigravity.
+// PreToolUse (Bash | PowerShell): keeps heavy builds and tests in the queue shared with Antigravity.
+// It blocks and suggests instead of rewriting (updatedInput): permission rules would not see the original
+// command, and auto mode can deny a call that a hook changed.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { detectHeavyBuildCommand } from '../../modules/recomp-lab/lib/queue.mjs';
+import { resolveLanguage } from '../../modules/shared/settings.mjs';
 
 const FILA_EXEC = path.resolve(import.meta.dirname, '../../modules/recomp-lab/bin/fila-exec.mjs').replace(/\\/g, '/');
-const MAX_TIMEOUT_MS = 600_000;
 
-// MSYS2_ARG_CONV_EXCL keeps Git Bash from rewriting "/c/..." and "/flag" inside --cmd.
-const SHELLS = {
-  Bash: { id: 'bash', prefix: "MSYS2_ARG_CONV_EXCL='*' ", quote: (s) => `'${s.replaceAll("'", `'\\''`)}'` },
-  PowerShell: { id: 'pwsh', prefix: '', quote: (s) => `'${s.replaceAll("'", "''")}'` },
-};
+// Heredoc text (a file or commit message being written) is not a command, unless a shell reads it.
+function dropHeredocText(cmd) {
+  return cmd.replace(/^(.*<<-?[ \t]*(['"]?)(\w+)\2.*)\r?\n(?:.*\r?\n)*?[ \t]*\3[ \t]*$/gm, (all, first) =>
+    /(?:^|[\s;&|/])(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?\s[^|;&]*<</i.test(first) || /\|\s*(?:bash|sh|zsh|pwsh)\b/i.test(first) ? all : first);
+}
 
 export function processPreToolUse(payload = {}) {
-  const shell = SHELLS[payload.tool_name];
-  const input = payload.tool_input || {};
-  const cmd = String(input.command || '');
-  const hit = shell && detectHeavyBuildCommand(cmd);
+  if (!['Bash', 'PowerShell'].includes(payload.tool_name)) return null;
+  const hit = detectHeavyBuildCommand(dropHeredocText(String(payload.tool_input?.command || '')));
   if (!hit) return null;
 
   const name = path.basename(String(payload.cwd || '')).replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 48) || 'build';
-  // The command stays readable (no base64) so the permission prompt shows what will run.
-  const command =
-    `${shell.prefix}node "${FILA_EXEC}" --nome ${shell.quote(name)} --tipo ${shell.quote(hit.tipo)} --peso ${hit.peso}` +
-    ` --shell ${shell.id} --cmd ${shell.quote(cmd)}`;
+  const prefix = `node "${FILA_EXEC}" --nome ${name} --tipo ${hit.tipo} --peso ${hit.peso} --`;
+  const reason = resolveLanguage() === 'en'
+    ? `[agy-toolkit] "${hit.tool}" must go through the build queue. Run it again with this prefix right before the heavy command only, leaving the rest as is: ${prefix} <command>. Use timeout 600000 or run in the background: it may wait for a slot. If the queue makes no sense here, put [no-queue] in a comment.`
+    : `[agy-toolkit] "${hit.tool}" precisa passar pela fila de build. Rode de novo com este prefixo só antes do comando pesado, deixando o resto igual: ${prefix} <comando>. Use timeout 600000 ou segundo plano: pode esperar vaga. Se a fila não fizer sentido aqui, ponha [sem-fila] num comentário.`;
 
   return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      // No permissionDecision: the normal permission flow still decides.
-      // Waiting for a slot counts against the foreground timeout, so ask for the maximum.
-      updatedInput: { ...input, command, ...(input.run_in_background ? {} : { timeout: MAX_TIMEOUT_MS }) },
-      additionalContext: `[agy-toolkit] "${hit.tool}" foi para a fila de build (${hit.peso}/4 pontos); um cd dentro dele não vale para o próximo comando. Para pular a fila, pôr [sem-fila] num comentário do comando.`,
-    },
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
   };
 }
 

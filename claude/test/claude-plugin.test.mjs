@@ -9,8 +9,7 @@ import { SKILLS, buildSkill } from '../../scripts/build-claude-skills.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const json = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
-const hook = (tool_name, command, extra = {}) =>
-  processPreToolUse({ tool_name, cwd: ROOT, tool_input: { command, ...extra } })?.hookSpecificOutput;
+const hook = (tool_name, command) => processPreToolUse({ tool_name, cwd: ROOT, tool_input: { command } })?.hookSpecificOutput;
 
 test('claude skills are in sync with skills/', () => {
   for (const name of Object.keys(SKILLS)) {
@@ -19,9 +18,10 @@ test('claude skills are in sync with skills/', () => {
   }
 });
 
-test('marketplace points to existing files and matches the package version', () => {
+test('marketplace points to existing files and pins no version', () => {
   const plugin = json('.claude-plugin/marketplace.json').plugins[0];
-  assert.equal(plugin.version, json('package.json').version);
+  // No version: Claude then uses the commit SHA, so every commit reaches whoever installed it.
+  assert.equal(plugin.version, undefined);
   for (const s of plugin.skills) assert.ok(fs.existsSync(path.join(ROOT, s, 'SKILL.md')), s);
   assert.ok(fs.existsSync(path.join(ROOT, plugin.mcpServers)));
   // With strict:false, Claude silently ignores a hooks file path: it must be the inline event map.
@@ -35,31 +35,45 @@ test('hook ignores light commands, [sem-fila] and other tools', () => {
   assert.equal(hook('Read', 'cargo build'), undefined);
 });
 
-test('hook never decides permission, keeps the input, and does not wrap twice', () => {
-  const out = hook('Bash', 'cargo build -j 2', { description: 'd' });
-  assert.equal(out.permissionDecision, undefined);
-  assert.equal(out.updatedInput.description, 'd');
-  assert.equal(out.updatedInput.timeout, 600_000);
-  assert.match(out.updatedInput.command, /cargo build -j 2/);
-  assert.equal(hook('Bash', out.updatedInput.command), undefined);
-  assert.equal(hook('Bash', 'cargo build', { run_in_background: true }).updatedInput.timeout, undefined);
+test('hook blocks heavy commands outside the queue and accepts the prefix it suggests', () => {
+  const out = hook('Bash', 'rm -rf dist && cargo build -j 2');
+  assert.equal(out.permissionDecision, 'deny');
+  assert.equal(out.updatedInput, undefined);
+  const prefix = out.permissionDecisionReason.match(/node "[^"]+fila-exec\.mjs" .*? --(?= )/)[0];
+  assert.ok(fs.existsSync(prefix.match(/"([^"]+)"/)[1]));
+  assert.equal(hook('Bash', `rm -rf dist && ${prefix} cargo build -j 2`), undefined);
+  // Only the unqueued part is blocked, so a queue never runs inside another one.
+  assert.ok(hook('Bash', `${prefix} cargo build && cargo test`));
 });
 
-test('wrapped command keeps quoting, shell and exit code', { skip: process.platform !== 'win32' }, (t) => {
-  const fila = fs.mkdtempSync(path.join(os.tmpdir(), 'fila-claude-'));
-  t.after(() => fs.rmSync(fila, { recursive: true, force: true }));
-  const env = { ...process.env, FILA_BUILD_DIR: fila };
-  const bash = [process.env.CLAUDE_CODE_GIT_BASH_PATH, 'C:\\Program Files\\Git\\bin\\bash.exe'].find((p) => p && fs.existsSync(p));
-  const heavy = 'node --test nada.mjs';
-  if (bash) {
-    const r = spawnSync(bash, ['-c', hook('Bash', `X='a b'; echo "$X it's /c/z"; ${heavy} >/dev/null 2>&1; exit 7`).updatedInput.command], { env, encoding: 'utf8' });
-    assert.equal(r.stdout.trim(), "a b it's /c/z");
+test('heredoc text is not a command, but a shell reading it is', () => {
+  assert.equal(hook('Bash', "cat > b.sh <<'EOF'\n#!/bin/bash\ncargo build\nEOF\necho ok"), undefined);
+  assert.equal(hook('Bash', "git commit -F - <<'EOF'\nfix: x\n\ncargo test passa\nEOF"), undefined);
+  assert.ok(hook('Bash', "bash <<'EOF'\ncargo build\nEOF"));
+  assert.ok(hook('Bash', "cat > a.txt <<'EOF'\noi\nEOF\ncargo build"));
+});
+
+test('queue prefix runs exe and .cmd tools, keeping arguments and exit code', { skip: process.platform !== 'win32' }, (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fila-claude-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'ferramenta.cmd'), '@node "%~dp0eco.mjs" %*\r\n');
+  fs.writeFileSync(path.join(dir, 'eco.mjs'), 'console.log(JSON.stringify(process.argv.slice(2))); process.exit(7);');
+  const env = { ...process.env, FILA_BUILD_DIR: path.join(dir, 'fila') };
+  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path');
+  env[pathKey] = `${dir};${env[pathKey]}`;
+  const args = ['a b', "it's", 'it\u2019s', '--x=1'];
+  const run = (...cmd) => spawnSync(process.execPath, [path.join(ROOT, 'modules/recomp-lab/bin/fila-exec.mjs'), '--nome', 't', '--peso', '4', '--', ...cmd], { env, encoding: 'utf8' });
+  assert.equal(run('comando-que-nao-existe').status, 1);
+  assert.equal(run(path.join(dir, 'build.sh')).status, 1);
+  fs.writeFileSync(path.join(dir, 'p.ps1'), 'param([string]$Config, [switch]$Release) "$Config $Release"; exit 3');
+  const ps1 = run(path.join(dir, 'p.ps1'), '-Config', 'a b', '-Release');
+  assert.equal(ps1.stdout.trim(), 'a b True', ps1.stderr);
+  assert.equal(ps1.status, 3);
+  for (const cmd of [['node', path.join(dir, 'eco.mjs')], ['ferramenta']]) {
+    const r = run(...cmd, ...args);
+    assert.deepEqual(JSON.parse(r.stdout), args, r.stderr);
     assert.equal(r.status, 7);
   }
-  const ps = hook('PowerShell', `Write-Output 'it''s "ok"'; ${heavy} *> $null; exit 5`).updatedInput.command;
-  const r = spawnSync('pwsh', ['-NoProfile', '-Command', `${ps}; exit $LASTEXITCODE`], { env, encoding: 'utf8' });
-  assert.equal(r.stdout.trim(), 'it\'s "ok"');
-  assert.equal(r.status, 5);
 });
 
 test('tools server lists only AGY_TOOLKIT_TOOLS when set', () => {

@@ -204,9 +204,10 @@ claude plugin marketplace add maliquem/agy-toolkit
 claude plugin install agy-toolkit@agy-toolkit
 ```
 
-- **Build queue hook:** heavy builds and tests run by Claude (Bash or PowerShell) enter the same queue as Antigravity. Permissions are still asked as usual. Put `[no-queue]` in a comment inside the command to skip it.
+- **Build queue hook:** heavy builds and tests run by Claude (Bash or PowerShell) use the same queue as Antigravity. Outside the queue, the hook blocks the command and gives Claude the `node …/fila-exec.mjs … --` prefix to put before the heavy part; nothing is rewritten, and the new command goes through normal permissions. Put `[no-queue]` in a comment inside the command to skip it.
 - **MCP servers:** `windows`, `tools` (`img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`), and `perfhelper` (needs `perfhelper` in `PATH`).
 - **9 skills:** all except `analise` and `auditoria`, which have their own Claude plugins. Generated from `skills/` by `node scripts/build-claude-skills.mjs`; run it after editing a source skill.
+- **External scripts:** `game_smoke` needs `jogo.py`, `perf_run` needs `medir.py` and `preparo-medicao.ps1`, in `~/.claude/scripts/`. The Claude plugin does not install them; `scripts/install.ps1` copies `preparo-medicao.ps1`.
 - **Antigravity only:** live monitor, model router, media slim, KV cache and inbox guards.
 
 ---

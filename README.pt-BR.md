@@ -204,9 +204,10 @@ claude plugin marketplace add maliquem/agy-toolkit
 claude plugin install agy-toolkit@agy-toolkit
 ```
 
-- **Hook da fila de build:** builds e testes pesados que o Claude roda (Bash ou PowerShell) entram na mesma fila do Antigravity. As permissões continuam sendo pedidas normalmente. Para pular a fila, pôr `[sem-fila]` num comentário do comando.
+- **Hook da fila de build:** builds e testes pesados que o Claude roda (Bash ou PowerShell) usam a mesma fila do Antigravity. Fora da fila, o hook barra o comando e devolve ao Claude o prefixo `node …/fila-exec.mjs … --` para pôr antes da parte pesada; nada é reescrito, e o novo comando passa pelas permissões normais. Para pular a fila, pôr `[sem-fila]` num comentário do comando.
 - **Servidores MCP:** `windows`, `tools` (`img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`) e `perfhelper` (precisa do `perfhelper` no `PATH`).
 - **9 skills:** todas menos `analise` e `auditoria`, que têm plugins próprios no Claude. Geradas a partir de `skills/` por `node scripts/build-claude-skills.mjs`; rodar depois de editar uma skill original.
+- **Scripts externos:** `game_smoke` precisa de `jogo.py`, `perf_run` de `medir.py` e `preparo-medicao.ps1`, em `~/.claude/scripts/`. O plugin do Claude não os instala; o `preparo-medicao.ps1` é copiado por `scripts/install.ps1`.
 - **Só no Antigravity:** monitor ao vivo, model router, media slim e guardas de KV cache e inbox.
 
 ---
