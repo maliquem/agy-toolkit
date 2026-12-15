@@ -45,6 +45,6 @@ Quando receber um arquivo para revisar: reescrever por estas regras sem perder n
 
 ## 6. Índice global e revisão semanal
 
-- Índice de todos os documentos de modelo, por projeto: `~/.claude/docs-indice/INDICE.md` (lista de cada projeto em `indice/<projeto>.md`). Gerado por `python -I ~/.claude/scripts/indice-docs.py gerar`; não editar à mão.
+- Índice de todos os documentos de modelo, por projeto: `~/.claude/docs-indice/INDICE.md` (lista de cada projeto em `indice/<projeto>.md`). Gerado por `python -I ~/.claude/scripts/indice-docs.py gerar`; não editar à mão. Sem esse script (não vem com o toolkit), pular o índice.
 - Documento novo entra sozinho no próximo `gerar` (lê o git de cada repositório em `K:\src` e a comum/main). Para ele aparecer já, rodar o `gerar` depois do commit.
 - Documento para gente ou de terceiros que o índice pegou por engano: pôr o padrão em `~/.claude/docs-indice/excluir.json` (`{"<repo>": ["regex"]}`).

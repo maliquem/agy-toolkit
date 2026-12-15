@@ -49,7 +49,7 @@ A partir das texturas traduzidas e aprovadas na skill `/ocr` (e HD/outpainting d
 ## 4. Smoke Test Automático Pós-Build + Geração de Patch
 
 1. **Validação visual automática em janela escondida (Subagente `gemini-4-hydrogen`):**
-   - Rodar a ISO/CUE gerada (ou o Recomp, via `fila-build.ps1` se envolver compilação) em janela escondida.
+   - Rodar a ISO/CUE gerada (ou o Recomp, via `agy-toolkit_lab/build_and_test` se envolver compilação) em janela escondida.
    - Testar boot e, quando houver savestates de telas-chave (título, menu principal, batalha, loja, diálogo), capturar frames automaticamente e conferir:
      - Boot limpo sem crash/freeze.
      - Zero glifo faltando/corrompido (`□`) e zero texto vazando da caixa.

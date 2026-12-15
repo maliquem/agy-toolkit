@@ -27,7 +27,7 @@ export const SKILLS = {
   'inserir-iso': [
     SUB_HAIKU,
     ['para `gemini-4-neon` reescrever', 'para um subagente `sonnet` reescrever'],
-    ['via `fila-build.ps1` se envolver compilação', 'via `build_and_test` do MCP `lab` se envolver compilação'],
+    ['via `agy-toolkit_lab/build_and_test` se envolver compilação', 'via `build_and_test` do MCP `lab` se envolver compilação'],
     ATALHOS,
   ],
   ocr: [

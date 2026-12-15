@@ -11,7 +11,7 @@ Use estas diretrizes sempre que estiver trabalhando em um projeto de recompilaç
 
 - Todo teste que abre o executável do jogo (imagem dourada, medição de velocidade, captura de fotos, roteiros TCP, testes automatizados) deve rodar **sempre com a janela escondida**, para não aparecer na tela da usuária nem roubar o foco.
 - Se o executável suportar `--hidden-window` (renderiza e apresenta normalmente, apenas sem exibir a janela), passe `--hidden-window`.
-- Para ferramentas ou scripts que não expõem essa flag diretamente, invoque através do wrapper:
+- Para ferramentas ou scripts que não expõem essa flag diretamente, invoque através do wrapper, se ele existir (não vem com o toolkit; sem ele, avise a usuária antes de abrir a janela):
   ```powershell
   python -I ~/.claude/scripts/jogo-oculto.py <ferramenta.py> [args]
   ```
