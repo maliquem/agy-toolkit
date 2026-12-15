@@ -138,6 +138,7 @@ async function main() {
         detached: process.platform !== 'win32',
         windowsVerbatimArguments: Boolean(inv.windowsVerbatimArguments),
       });
+      if (child.pid) slot.setChildPid(child.pid);
       child.on('error', (err) => {
         process.stderr.write(`[fila-exec] Erro ao iniciar comando: ${err.message}\n`);
         resolve(1);

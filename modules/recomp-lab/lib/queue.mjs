@@ -49,10 +49,24 @@ function writeJsonAtomicSync(filePath, obj) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${crypto.randomUUID().slice(0, 6)}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      fs.renameSync(tmp, filePath);
+      return;
+    } catch (err) {
+      if (attempt < 3 && (err?.code === 'EPERM' || err?.code === 'EBUSY' || err?.code === 'EACCES')) {
+        const until = Date.now() + 12 * (attempt + 1);
+        while (Date.now() < until) {
+          // brief Windows rename backoff
+        }
+        continue;
+      }
+      break;
+    }
+  }
   try {
-    fs.renameSync(tmp, filePath);
-  } catch {
     fs.copyFileSync(tmp, filePath);
+  } finally {
     fs.rmSync(tmp, { force: true });
   }
 }
@@ -61,6 +75,8 @@ function normalizeFicha(raw, fallbackId = '') {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const pidRaw = raw.pid ?? raw.Pid ?? raw.PID ?? raw.processId;
   const pid = Number(pidRaw);
+  const childPidRaw = raw.childPid ?? raw.ChildPid ?? raw.child_pid;
+  const childPid = Number(childPidRaw);
   const estadoRaw = String(raw.estado ?? raw.Estado ?? raw.status ?? raw.state ?? 'espera').trim().toLowerCase();
   const isRunning = estadoRaw === 'rodando' || estadoRaw === 'running' || estadoRaw === 'executando' || estadoRaw === 'active';
   const pesoNum = Number(raw.peso ?? raw.Peso ?? raw.weight ?? 1);
@@ -71,6 +87,7 @@ function normalizeFicha(raw, fallbackId = '') {
     tipo: String(raw.tipo ?? raw.Tipo ?? raw.type ?? ''),
     peso,
     pid: Number.isInteger(pid) && pid > 0 ? pid : null,
+    childPid: Number.isInteger(childPid) && childPid > 0 ? childPid : null,
     prioridade: Boolean(raw.prioridade ?? raw.Prioridade ?? raw.priority),
     cmd: String(raw.cmd ?? raw.Cmd ?? raw.command ?? '').slice(0, 120),
     inicio: raw.inicio ?? raw.Inicio ?? raw.startedAt ?? raw.criado ?? raw.Criado ?? null,
@@ -133,7 +150,8 @@ export function readQueueSnapshot(args = {}) {
         nome: item.nome,
         tipo: item.tipo,
         peso: item.peso,
-        pid: item.pid,
+        pid: item.childPid || item.pid,
+        ownerPid: item.pid,
         prioridade: item.prioridade,
         cmd: item.cmd,
         inicio: item.inicio,
@@ -142,18 +160,15 @@ export function readQueueSnapshot(args = {}) {
         usedPoints += item.peso;
         running.push(publicItem);
       } else {
-        waiting.push({ ...publicItem, _criado: item.criado || '' });
+        waiting.push({ ...publicItem, criado: item.criado || '' });
       }
     }
   }
 
-  running.sort((a, b) => String(a.inicio || '').localeCompare(String(b.inicio || '')));
-  waiting.sort((a, b) => {
-    if (Boolean(b.prioridade) !== Boolean(a.prioridade)) return b.prioridade ? 1 : -1;
-    const cmp = String(a._criado || '').localeCompare(String(b._criado || ''));
-    return cmp !== 0 ? cmp : String(a.id).localeCompare(String(b.id));
-  });
-  for (const w of waiting) delete w._criado;
+  running.sort((a, b) => compareTimestamps(a.inicio, b.inicio));
+  const sortedWaiting = sortWaitingQueue(waiting).map(({ criado: _c, ...rest }) => rest);
+  waiting.length = 0;
+  waiting.push(...sortedWaiting);
 
   let recentHistory = [];
   if (recentLimit > 0 && fs.existsSync(histPath)) {
@@ -220,7 +235,14 @@ function tryAcquireClaimLock(lockDir) {
         if (Date.now() - st.mtimeMs > CLAIM_LOCK_STALE_MS) stale = true;
       }
       if (stale) {
-        fs.rmSync(lockDir, { recursive: true, force: true });
+        // Atomically rename stale lock dir first so two contenders never delete a fresh lock
+        const staleTmp = `${lockDir}.stale.${process.pid}.${Date.now()}`;
+        try {
+          fs.renameSync(lockDir, staleTmp);
+          fs.rmSync(staleTmp, { recursive: true, force: true });
+        } catch {
+          // Another contender already renamed or released lockDir
+        }
       }
     } catch {
       // another process just released or created it
@@ -303,11 +325,32 @@ function countLegacyLockPoints(dir) {
   return pts;
 }
 
+function parseTimestampMs(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  const s = String(raw || '').trim();
+  if (!s) return Number.MAX_SAFE_INTEGER;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : Number.MAX_SAFE_INTEGER;
+}
+
+function compareTextLex(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+function compareTimestamps(a, b) {
+  const ta = parseTimestampMs(a);
+  const tb = parseTimestampMs(b);
+  if (ta !== tb) return ta - tb;
+  return compareTextLex(a, b);
+}
+
 function sortWaitingQueue(items) {
   return [...items].sort((a, b) => {
     if (Boolean(b.prioridade) !== Boolean(a.prioridade)) return b.prioridade ? 1 : -1;
-    const cmp = String(a.criado || '').localeCompare(String(b.criado || ''));
-    return cmp !== 0 ? cmp : String(a.id).localeCompare(String(b.id));
+    const cmp = compareTimestamps(a.criado, b.criado);
+    return cmp !== 0 ? cmp : compareTextLex(a.id, b.id);
   });
 }
 
@@ -323,7 +366,7 @@ export function inferJobWeightAndType(commandLine, opts = {}) {
   }
 
   const detected = detectHeavyBuildCommand(String(commandLine || ''));
-  const peso = explicitPeso ?? detected?.peso ?? 2;
+  const peso = explicitPeso ?? detected?.peso ?? QUEUE_CAPACITY;
   const tipo = opts.tipo ? String(opts.tipo) : detected?.tipo || 'Build';
   return { peso, tipo };
 }
@@ -437,6 +480,21 @@ export async function acquireQueueSlot(opts = {}) {
       });
 
       if (claimed) {
+        const setChildPid = (childPid) => {
+          if (released || !promoted) return;
+          const cp = Number(childPid);
+          if (!Number.isInteger(cp) || cp <= 0) return;
+          try {
+            writeJsonAtomicSync(fichaPath, {
+              ...baseFicha,
+              childPid: cp,
+              estado: 'rodando',
+              inicio: new Date(startedAtMs).toISOString(),
+            });
+          } catch {
+            // non-fatal
+          }
+        };
         return {
           id,
           fichaPath,
@@ -444,6 +502,7 @@ export async function acquireQueueSlot(opts = {}) {
           tipo,
           peso,
           waitedMs: Date.now() - waitStart,
+          setChildPid,
           release,
           cleanupFichaOnly,
         };
@@ -479,16 +538,28 @@ const SKIP_INSPECT_CMDS = new Set([
   'echo',
   'write-host',
   'write-output',
-  'node',
-  'npm',
-  'npx',
-  'pnpm',
-  'yarn',
   'ls',
   'dir',
   'cat',
   'type',
   'get-content',
+  'get-item',
+  'get-childitem',
+  'get-process',
+  'get-ciminstance',
+  'select-object',
+  'where-object',
+  'foreach-object',
+  'format-list',
+  'format-table',
+  'set-location',
+  'push-location',
+  'pop-location',
+  'cd',
+  'test-path',
+  'new-item',
+  'copy-item',
+  'remove-item',
   'head',
   'tail',
   'sed',
@@ -496,9 +567,41 @@ const SKIP_INSPECT_CMDS = new Set([
   'curl',
   'wget',
   'gh',
+  'taskkill',
+  'stop-process',
+  'powercfg',
+  'explorer',
+  'winget',
+  'perfhelper',
+  'ripwire',
+  'rtk',
+  'ai-memory',
+  'ffmpeg',
+  'ffprobe',
 ]);
 
-function splitCommandSegments(cmd) {
+const PS_VALUE_FLAGS =
+  '(?:-(?:ExecutionPolicy|ep|WindowStyle|WorkingDirectory|wd|ConfigurationName|OutputFormat|InputFormat|Version|SettingsFile)\\s+(?:"[^"]*"|\'[^\']*\'|\\S+)|-\\S+)';
+const SHELL_UNWRAP_RE = new RegExp(
+  `^(?:(?:cmd(?:\\.exe)?)\\s+(?:\\/[dqsa]\\s+)*\\/c|(?:pwsh|powershell)(?:\\.exe)?(?:\\s+${PS_VALUE_FLAGS})*\\s+-(?:Command|c)|(?:bash|sh|zsh)(?:\\s+-\\w+)*\\s+-lc?)\\s+([\\s\\S]+)$`,
+  'i',
+);
+const PS_FILE_RE = new RegExp(
+  `^(?:pwsh|powershell)(?:\\.exe)?(?:\\s+${PS_VALUE_FLAGS})*\\s+-File\\s+("[^"]+"|'[^']+'|\\S+)([\\s\\S]*)$`,
+  'i',
+);
+
+function extractSimplePsVars(cmd) {
+  const vars = new Map();
+  const re = /\$([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')/g;
+  let m;
+  while ((m = re.exec(cmd)) !== null) {
+    vars.set(m[1].toLowerCase(), (m[2] ?? m[3] ?? '').trim());
+  }
+  return vars;
+}
+
+function splitTopLevelSegments(cmd) {
   const segments = [];
   let cur = '';
   let quote = '';
@@ -544,6 +647,57 @@ function splitCommandSegments(cmd) {
   return segments;
 }
 
+function extractBalancedBraceBody(str, openIdx) {
+  let depth = 0;
+  let quote = '';
+  let escaped = false;
+  for (let i = openIdx; i < str.length; i++) {
+    const ch = str[i];
+    if (escaped) { escaped = false; continue; }
+    if (ch === '\\' && quote !== "'") { escaped = true; continue; }
+    if (quote) { if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return { body: str.slice(openIdx + 1, i), endIdx: i };
+    }
+  }
+  return null;
+}
+
+function expandBlockSegment(seg, out = [], depth = 0) {
+  const s = String(seg || '').trim();
+  if (!s) return out;
+  if (depth < 4) {
+    const headerMatch = s.match(
+      /^(?:try|finally|catch(?:\s*\[[^\]]+\])?|else|do|&|(?:if|elseif|while|for|foreach)\s*\([^)]*\))\s*\{/i,
+    );
+    if (headerMatch) {
+      const openIdx = headerMatch[0].length - 1;
+      const brace = extractBalancedBraceBody(s, openIdx);
+      if (brace) {
+        for (const inner of splitTopLevelSegments(brace.body)) {
+          expandBlockSegment(inner, out, depth + 1);
+        }
+        const restBlock = s.slice(brace.endIdx + 1).trim();
+        if (restBlock) expandBlockSegment(restBlock, out, depth + 1);
+        return out;
+      }
+    }
+  }
+  out.push(s);
+  return out;
+}
+
+function splitCommandSegments(cmd) {
+  const out = [];
+  for (const seg of splitTopLevelSegments(cmd)) {
+    expandBlockSegment(seg, out);
+  }
+  return out;
+}
+
 function stripLeadingQuotes(token) {
   return String(token || '').replace(/^["']|["']$/g, '');
 }
@@ -552,24 +706,25 @@ function unwrapSegment(segment) {
   let s = String(segment || '').trim();
   for (let depth = 0; depth < 4; depth++) {
     if (!s) return '';
-    // Strip leading env assignments (FOO=bar cmd ...) or PowerShell call operator `& `
+    // Strip leading env assignments (FOO=bar cmd ...) or PowerShell call operator `&`
     s = s.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+)+/, '');
-    if (s.startsWith('& ')) s = s.slice(2).trim();
+    if (/^&\s*(?=["'$A-Za-z])/.test(s)) s = s.replace(/^&\s*/, '').trim();
 
-    // Unwrap `rtk ...` or `time ...`
-    if (/^(?:rtk|time|command)\s+/i.test(s)) {
-      s = s.replace(/^(?:rtk|time|command)\s+/i, '').trim();
+    // Unwrap `rtk ...`, `time ...`, `command ...`, or `uv run ...`
+    if (/^(?:rtk|time|command|uv\s+run)\s+/i.test(s)) {
+      s = s.replace(/^(?:rtk|time|command|uv\s+run)\s+/i, '').trim();
       continue;
     }
 
-    // Unwrap `cmd /c ...` or `bash -c "..."` or `pwsh ... -Command "..."`
-    const shellBodyMatch = s.match(
-      /^(?:(?:cmd(?:\.exe)?)\s+(?:\/[dqsa]\s+)*\/c|(?:pwsh|powershell)(?:\.exe)?(?:\s+-\S+)*\s+-(?:Command|c)|(?:bash|sh|zsh)(?:\s+-\w+)*\s+-lc?)\s+([\s\S]+)$/i,
-    );
+    // Unwrap `cmd /c ...`, `bash -c "..."`, `pwsh ... -Command "..."` (or `{ ... }`)
+    const shellBodyMatch = s.match(SHELL_UNWRAP_RE);
     if (shellBodyMatch) {
-      const inner = shellBodyMatch[1].trim();
+      let inner = shellBodyMatch[1].trim();
       if ((inner.startsWith('"') && inner.endsWith('"')) || (inner.startsWith("'") && inner.endsWith("'"))) {
         return inner.slice(1, -1).trim();
+      }
+      if (inner.startsWith('{') && inner.endsWith('}')) {
+        inner = inner.slice(1, -1).trim();
       }
       s = inner;
       continue;
@@ -579,18 +734,54 @@ function unwrapSegment(segment) {
   return s;
 }
 
-function inspectSingleSegment(rawSeg) {
+function hasHelpOrVersionFlag(rest) {
+  const beforeDashDash = String(rest || '').split(/\s+--(?:\s|$)/)[0];
+  return /(?:^|\s)(?:--help|-h|--version|-v|-V|\/\?)(?:\s|$)/.test(beforeDashDash);
+}
+
+function tokenizeSimpleArgs(rest) {
+  const tokens = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(rest)) !== null) {
+    tokens.push(m[1] ?? m[2] ?? m[3]);
+  }
+  return tokens;
+}
+
+function inspectSingleSegment(rawSeg, psVars = new Map()) {
   const seg = unwrapSegment(rawSeg);
   if (!seg) return null;
 
-  // If unwrapping revealed multiple chained commands (e.g. pwsh -Command "a && b"), recurse
-  if (seg !== rawSeg.trim() && /[;&|\n]/.test(seg)) {
+  // If unwrapping revealed chained commands or control-flow blocks, recurse
+  if (seg !== rawSeg.trim() && (/[;&|\n]/.test(seg) || /^(?:try|if|while|for|foreach|&)\b/i.test(seg))) {
     return detectHeavyBuildCommand(seg);
   }
 
-  const firstTokenMatch = seg.match(/^("[^"]+"|'[^']+'|\S+)/);
+  // Handle `pwsh ... -File <script.ps1>` directly
+  const psFileMatch = seg.match(PS_FILE_RE);
+  if (psFileMatch) {
+    const scriptRaw = stripLeadingQuotes(psFileMatch[1]);
+    const scriptBase = path.basename(scriptRaw).toLowerCase();
+    const fileRest = String(psFileMatch[2] || '').trim();
+    if (
+      !hasHelpOrVersionFlag(fileRest) &&
+      scriptBase.endsWith('.ps1') &&
+      !/^(?:install|uninstall|preparo-medicao|fila-build)\.ps1$/i.test(scriptBase) &&
+      /(?:build|test|tests|bench|smoke|recomp|check|suite|gate|verify)/i.test(scriptBase)
+    ) {
+      const tipo = /(?:test|tests|smoke|gate|suite|verify|check)/i.test(scriptBase) ? 'Teste' : 'Build';
+      return { tipo, peso: QUEUE_CAPACITY, tool: scriptBase };
+    }
+    return null;
+  }
+
+  const firstTokenMatch = seg.match(/^("[^"]+"|'[^']+'|[A-Za-z]:[\\/][^"\r\n]*?\.(?:exe|cmd|bat|ps1)(?=\s|$)|\S+)/i);
   if (!firstTokenMatch) return null;
-  const binRaw = stripLeadingQuotes(firstTokenMatch[1]);
+  let binRaw = stripLeadingQuotes(firstTokenMatch[1]);
+  if (binRaw.startsWith('$') && psVars.has(binRaw.slice(1).toLowerCase())) {
+    binRaw = psVars.get(binRaw.slice(1).toLowerCase());
+  }
   const binBase = path.basename(binRaw).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/i, '');
   const rest = seg.slice(firstTokenMatch[0].length).trim();
 
@@ -598,69 +789,241 @@ function inspectSingleSegment(rawSeg) {
   if (/^(?:--version|-v|--help|-h|-\?)$/i.test(rest)) return null;
 
   if (binBase === 'cmake') {
-    if (/(?:^|\s)--build(?:\s|$)/i.test(rest)) {
-      return { tipo: 'Build', peso: 2, tool: 'cmake' };
+    if (!hasHelpOrVersionFlag(rest) && /(?:^|\s)--build(?:\s|$)/i.test(rest)) {
+      return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: 'cmake' };
     }
     return null;
   }
 
   if (binBase === 'ctest') {
-    if (/(?:^|\s)(?:--version|-V|--help|-h|-N|--show-only)(?:\s|$)/i.test(rest)) return null;
-    return { tipo: 'Teste', peso: 2, tool: 'ctest' };
+    if (hasHelpOrVersionFlag(rest) || /(?:^|\s)(?:-N|--show-only)(?:\s|$)/i.test(rest)) return null;
+    return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'ctest' };
   }
 
   if (binBase === 'ninja' || binBase === 'ninja-build' || binBase === 'samu') {
-    if (/(?:^|\s)(?:--version|-h|--help|-t)(?:\s|$)/i.test(rest)) return null;
-    return { tipo: 'Build', peso: 2, tool: binBase };
+    if (hasHelpOrVersionFlag(rest) || /(?:^|\s)-t(?:\s|$)/i.test(rest)) return null;
+    return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: binBase };
   }
 
   if (binBase === 'msbuild' || binBase === 'devenv') {
-    if (/(?:^|\s)(?:-version|--version|\/\?)(?:\s|$)/i.test(rest)) return null;
-    return { tipo: 'Build', peso: 2, tool: binBase };
+    if (hasHelpOrVersionFlag(rest) || /(?:^|\s)-version(?:\s|$)/i.test(rest)) return null;
+    return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: binBase };
   }
 
   if (binBase === 'cargo') {
+    if (hasHelpOrVersionFlag(rest)) return null;
     const subMatch = rest.match(/^(?:\+\S+\s+)?([a-zA-Z0-9_-]+)/);
     const sub = subMatch ? subMatch[1].toLowerCase() : '';
     if (['build', 'b', 'check', 'c', 'clippy', 'bench', 'doc', 'run', 'r', 'install'].includes(sub)) {
-      return { tipo: 'Build', peso: 2, tool: `cargo ${sub}` };
+      return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `cargo ${sub}` };
     }
     if (['test', 't', 'nextest'].includes(sub)) {
-      return { tipo: 'Teste', peso: 2, tool: `cargo ${sub}` };
+      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `cargo ${sub}` };
     }
     return null;
   }
 
   if (binBase === 'dotnet') {
+    if (hasHelpOrVersionFlag(rest)) return null;
     const subMatch = rest.match(/^([a-zA-Z0-9_-]+)/);
     const sub = subMatch ? subMatch[1].toLowerCase() : '';
     if (['build', 'publish', 'pack'].includes(sub)) {
-      return { tipo: 'Build', peso: 2, tool: `dotnet ${sub}` };
+      return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `dotnet ${sub}` };
     }
     if (sub === 'test') {
-      return { tipo: 'Teste', peso: 2, tool: 'dotnet test' };
+      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'dotnet test' };
     }
     return null;
   }
 
   if (binBase === 'make' || binBase === 'gmake' || binBase === 'nmake' || binBase === 'mingw32-make') {
-    if (/(?:^|\s)(?:--version|-v|-h|--help|-n|--dry-run|clean)(?:\s|$)/i.test(rest)) return null;
-    return { tipo: 'Build', peso: 2, tool: binBase };
+    if (hasHelpOrVersionFlag(rest) || /(?:^|\s)(?:-n|--dry-run|clean)(?:\s|$)/i.test(rest)) return null;
+    return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: binBase };
   }
 
-  if (binBase === 'rustc' || binBase === 'cl' || binBase === 'clang++' || binBase === 'clang' || binBase === 'g++' || binBase === 'gcc') {
-    if (!rest || /(?:^|\s)(?:--version|-v|-V|--help|-h|-E)(?:\s|$)/i.test(rest)) return null;
-    return { tipo: 'Build', peso: 2, tool: binBase };
+  if (
+    binBase === 'rustc' ||
+    binBase === 'cl' ||
+    binBase === 'clang++' ||
+    binBase === 'clang' ||
+    binBase === 'g++' ||
+    binBase === 'gcc' ||
+    binBase === 'lld-link' ||
+    binBase === 'ld.lld'
+  ) {
+    if (!rest || hasHelpOrVersionFlag(rest) || /(?:^|\s)-E(?:\s|$)/.test(rest)) return null;
+    return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: binBase };
+  }
+
+  if (binBase === 'go') {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    if (['build', 'install', 'vet'].includes(sub)) return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `go ${sub}` };
+    if (sub === 'test') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'go test' };
+    return null;
+  }
+
+  if (binBase === 'zig') {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    if (['build', 'cc', 'c++', 'build-exe', 'build-lib'].includes(sub)) {
+      return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `zig ${sub}` };
+    }
+    if (sub === 'test') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'zig test' };
+    return null;
+  }
+
+  if (binBase === 'meson') {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    if (sub === 'compile') return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: 'meson compile' };
+    if (sub === 'test') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'meson test' };
+    return null;
+  }
+
+  if (binBase === 'bazel' || binBase === 'buck2') {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    if (sub === 'build' || sub === 'run') return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `${binBase} ${sub}` };
+    if (sub === 'test') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} test` };
+    return null;
+  }
+
+  if (binBase === 'gradle' || binBase === 'gradlew' || binBase === 'mvn' || binBase === 'mvnw') {
+    if (!rest || hasHelpOrVersionFlag(rest)) return null;
+    const isTest = /\btest\b/i.test(rest);
+    return { tipo: isTest ? 'Teste' : 'Build', peso: QUEUE_CAPACITY, tool: binBase };
+  }
+
+  if (binBase === 'xmake' || binBase === 'scons' || binBase === 'maturin') {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    const isTest = /\btest\b/i.test(rest);
+    return { tipo: isTest ? 'Teste' : 'Build', peso: QUEUE_CAPACITY, tool: binBase };
+  }
+
+  if (binBase === 'just') {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    if (/^(?:test|tests|check|bench|verify|ci)$/.test(sub)) {
+      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `just ${sub}` };
+    }
+    if (/^(?:build|compile|release)$/.test(sub)) {
+      return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `just ${sub}` };
+    }
+    return null;
+  }
+
+  if (['pytest', 'py.test', 'vitest', 'jest', 'mocha', 'playwright', 'cypress'].includes(binBase)) {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: binBase };
+  }
+
+  if (binBase === 'tsc') {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: 'tsc' };
+  }
+
+  if (binBase === 'node') {
+    if (!rest || hasHelpOrVersionFlag(rest)) return null;
+    if (/(?:^|\s)(?:-e|--eval|-p|--print|--check|-c)(?:\s|$)/i.test(rest)) return null;
+    if (/\b(?:fila-exec\.mjs|pre-tool-use\.mjs|pre-invocation\.mjs|server\.mjs)\b/i.test(rest)) return null;
+    const tokens = tokenizeSimpleArgs(rest);
+    if (tokens.includes('--test')) {
+      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'node --test' };
+    }
+    const script = tokens.find((t) => !t.startsWith('-'));
+    if (script && /(?:^|[\\/_.-])(?:test|tests|spec|run-tests|bench|suite|verify)(?:[._-]|$)/i.test(script)) {
+      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `node ${path.basename(script)}` };
+    }
+    if (script && /(?:^|[\\/_.-])build(?:[._-]|$)/i.test(script)) {
+      return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `node ${path.basename(script)}` };
+    }
+    return null;
+  }
+
+  if (binBase === 'npm' || binBase === 'pnpm' || binBase === 'yarn' || binBase === 'bun' || binBase === 'deno') {
+    if (!rest || hasHelpOrVersionFlag(rest)) return null;
+    const tokens = tokenizeSimpleArgs(rest).filter((t) => !t.startsWith('-'));
+    const sub = (tokens[0] || '').toLowerCase();
+    if (sub === 'test' || sub === 't' || sub === 'bench') {
+      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} ${sub}` };
+    }
+    if (sub === 'build' || sub === 'typecheck' || sub === 'check') {
+      return { tipo: sub === 'build' ? 'Build' : 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} ${sub}` };
+    }
+    if (sub === 'run' && tokens[1]) {
+      const script = tokens[1].toLowerCase();
+      if (/(?:test|spec|e2e|smoke|check|typecheck|bench|verify)/i.test(script)) {
+        return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} run ${script}` };
+      }
+      if (/(?:build|compile|bundle)/i.test(script)) {
+        return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `${binBase} run ${script}` };
+      }
+    }
+    return null;
+  }
+
+  if (binBase === 'npx' || binBase === 'pnpx' || binBase === 'bunx') {
+    if (!rest || hasHelpOrVersionFlag(rest)) return null;
+    const tokens = tokenizeSimpleArgs(rest).filter((t) => !t.startsWith('-'));
+    const tool = (tokens[0] || '').toLowerCase().replace(/^@[^/]+\//, '');
+    if (['vitest', 'jest', 'mocha', 'playwright', 'cypress'].includes(tool)) {
+      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} ${tool}` };
+    }
+    if (['tsc', 'esbuild', 'webpack', 'rollup', 'turbo', 'nx'].includes(tool) || (tool === 'vite' && tokens[1] === 'build')) {
+      return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `${binBase} ${tool}` };
+    }
+    return null;
   }
 
   if (binBase === 'python' || binBase === 'python3' || binBase === 'py') {
-    if (/\bmedir\.py\b/i.test(rest) && !/--help|-h\b/i.test(rest)) {
+    if (!rest || hasHelpOrVersionFlag(rest)) return null;
+    if (/\bmedir\.py\b/i.test(rest)) {
       return { tipo: 'Medição', peso: QUEUE_CAPACITY, tool: 'medir.py' };
     }
-    if (/\bjogo\.py\b/i.test(rest) && !/\bfechar\b|--help|-h\b/i.test(rest)) {
-      return { tipo: 'Jogo', peso: 1, tool: 'jogo.py' };
+    if (/\bjogo\.py\b/i.test(rest) && !/\bfechar\b/i.test(rest)) {
+      return { tipo: 'Jogo', peso: 2, tool: 'jogo.py' };
+    }
+    const tokens = tokenizeSimpleArgs(rest);
+    if (tokens.includes('-c')) return null;
+    const mIdx = tokens.indexOf('-m');
+    if (mIdx >= 0 && tokens[mIdx + 1]) {
+      const mod = tokens[mIdx + 1].toLowerCase();
+      if (mod === 'pytest' || mod === 'unittest') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `python -m ${mod}` };
+      if (mod === 'build' || mod === 'compileall' || mod === 'maturin') {
+        return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `python -m ${mod}` };
+      }
+      return null;
+    }
+    // Skip option values for -W/-X before inspecting script path
+    let script = '';
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t === '-W' || t === '-X') { i += 1; continue; }
+      if (t.startsWith('-')) continue;
+      script = t;
+      break;
+    }
+    if (script && /\.py$/i.test(script)) {
+      const scriptBase = path.basename(script).toLowerCase();
+      if (/(?:^|[_.-])(?:test|tests|gate|gates|suite|bench|smoke|recomp|verify)(?:s)?(?:[_.-]|$)/i.test(scriptBase)) {
+        return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: scriptBase };
+      }
     }
     return null;
+  }
+
+  // Direct compiled test/recomp/game executables (e.g. build/.../ps2x_tests.exe, target/debug/prisma.exe --test-...)
+  const looksLikePath = /[\\/]/.test(binRaw) || /\.exe$/i.test(binRaw);
+  if (looksLikePath && !hasHelpOrVersionFlag(rest)) {
+    const inBuildOut = /(?:^|[\\/])(?:build[^\\/]*|out|target[\\/](?:debug|release))[\\/]/i.test(binRaw);
+    const isHeavyExeName = /(?:^|[_-])(?:tests?|bench|smoke|recomp)(?:$|[_-])/i.test(binBase);
+    const hasTestFlags = /--test-(?:page|shot|w|h|en)\b/i.test(rest);
+    if ((inBuildOut || isHeavyExeName || hasTestFlags) && !/^(?:install|uninstall|setup)/i.test(binBase)) {
+      const isBuild = false;
+      const tipo = /(?:game|recomp)/i.test(binBase) && !hasTestFlags && !/tests?/i.test(binBase) ? 'Jogo' : 'Teste';
+      return { tipo: isBuild ? 'Build' : tipo, peso: QUEUE_CAPACITY, tool: binBase };
+    }
   }
 
   return null;
@@ -681,10 +1044,11 @@ export function detectHeavyBuildCommand(commandLine, lastUserInput = '') {
     return null;
   }
 
+  const psVars = extractSimplePsVars(cmd);
   const segments = splitCommandSegments(cmd);
   let best = null;
   for (const seg of segments) {
-    const hit = inspectSingleSegment(seg);
+    const hit = inspectSingleSegment(seg, psVars);
     if (!hit) continue;
     if (!best || hit.peso > best.peso || (hit.peso === best.peso && hit.tipo === 'Build')) {
       best = hit;

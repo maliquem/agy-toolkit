@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { acquireQueueSlot, getFilaDir, readQueueSnapshot } from './queue.mjs';
+import { acquireQueueSlot, getFilaDir, inferJobWeightAndType, readQueueSnapshot } from './queue.mjs';
 
 export { getFilaDir };
 
@@ -61,6 +61,19 @@ export function runSpawnAsync(file, args, opts = {}) {
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    if (child.pid && typeof opts.onSpawn === 'function') {
+      opts.onSpawn(child.pid);
+    }
+
+    let aborted = false;
+    const onAbort = () => {
+      aborted = true;
+      killProcessTree(child.pid);
+    };
+    if (opts.signal) {
+      if (opts.signal.aborted) onAbort();
+      else opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
 
     const timer =
       timeoutMs > 0
@@ -81,16 +94,21 @@ export function runSpawnAsync(file, args, opts = {}) {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (opts.signal) opts.signal.removeEventListener('abort', onAbort);
       const elapsedSec = Number(((Date.now() - started) / 1000).toFixed(2));
-      const ok = !timedOut && !errMsg && exitCode === 0;
+      const ok = !timedOut && !aborted && !errMsg && exitCode === 0;
       resolve({
         ok,
-        exitCode: timedOut ? 124 : exitCode,
+        exitCode: timedOut ? 124 : aborted ? 130 : exitCode,
         timedOut,
         elapsedSec,
         stdout,
         stderr,
-        errorMessage: timedOut ? `Timeout após ${Math.round(timeoutMs / 1000)}s (árvore de processos encerrada).` : errMsg,
+        errorMessage: timedOut
+          ? `Timeout após ${Math.round(timeoutMs / 1000)}s (árvore de processos encerrada).`
+          : aborted
+            ? 'Execução cancelada (árvore de processos encerrada).'
+            : errMsg,
       });
     };
 
@@ -207,7 +225,7 @@ export function parseDirectBuildOutput(rawText) {
   return { totalLines: lines.length, errors, warnings, tail: lines.slice(-25).map((l) => l.slice(0, 260)) };
 }
 
-async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {}) {
+async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {}, runtimeOpts = {}) {
   const fullCmd = [cmd, ...cmdArgs].join(' ');
   const slot = await acquireQueueSlot({
     nome: queueOpts.name || path.basename(cwd) || 'recomp-lab',
@@ -216,11 +234,17 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
     sozinho: Boolean(queueOpts.sozinho),
     cmd: fullCmd,
     waitTimeoutMs: timeoutMs,
+    signal: runtimeOpts.signal,
   });
 
   let run;
   try {
-    run = await runSpawnAsync(cmd, cmdArgs, { cwd, timeout: timeoutMs });
+    run = await runSpawnAsync(cmd, cmdArgs, {
+      cwd,
+      timeout: timeoutMs,
+      signal: runtimeOpts.signal,
+      onSpawn: (pid) => slot.setChildPid(pid),
+    });
   } finally {
     slot.release(run ? run.exitCode : 1);
   }
@@ -253,7 +277,7 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
   };
 }
 
-export async function buildAndTest(args = {}) {
+export async function buildAndTest(args = {}, runtimeOpts = {}) {
   const cwd = assertAbsDir(args.cwd, 'cwd');
   const cmd = String(args.command || '').trim();
   if (!cmd) throw new Error('O campo `command` (executável ou comando principal) é obrigatório.');
@@ -266,21 +290,26 @@ export async function buildAndTest(args = {}) {
       peso: args.peso,
       tipo: args.tipo,
       sozinho: Boolean(args.sozinho),
-    });
+    }, runtimeOpts);
   }
 
+  const inferred = inferJobWeightAndType([cmd, ...cmdArgs].join(' '), {
+    peso: args.peso,
+    tipo: args.tipo,
+    sozinho: Boolean(args.sozinho),
+  });
   const pwshArgs = buildFilaCommandArgs({
     name: args.name || path.basename(cwd),
     ambiente: args.ambiente ?? 'auto',
-    peso: args.peso,
-    tipo: args.tipo,
+    peso: args.sozinho ? undefined : inferred.peso,
+    tipo: args.tipo ?? inferred.tipo,
     sozinho: Boolean(args.sozinho),
     resumo: true,
     command: cmd,
     args: cmdArgs,
   });
 
-  const run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs });
+  const run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
   const combined = [run.stdout, run.stderr].filter(Boolean).join('\n');
   const parsed = parseFilaResumo(combined);
   const ok = run.ok && (parsed.reportedExit === null || parsed.reportedExit === 0);
@@ -350,7 +379,7 @@ export function buildGameSmokeArgs(args = {}, { checkExists = false } = {}) {
   return { porta, exe, pyArgs };
 }
 
-export async function gameSmoke(args = {}) {
+export async function gameSmoke(args = {}, runtimeOpts = {}) {
   const { porta, exe, pyArgs } = buildGameSmokeArgs(args, { checkExists: true });
   const cwd = args.cwd ? assertAbsDir(args.cwd, 'cwd') : path.dirname(exe);
   const diffTol = Math.trunc(parseFiniteNum(args.diffTol, 16, 'diffTol', 0, 255));
@@ -369,7 +398,7 @@ export async function gameSmoke(args = {}) {
       command: 'python',
       args: pyArgs,
     });
-    run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs });
+    run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
   } else {
     const slot = await acquireQueueSlot({
       nome: args.name || `smoke-${porta}`,
@@ -377,9 +406,15 @@ export async function gameSmoke(args = {}) {
       peso: 1,
       cmd: `python ${pyArgs.join(' ')}`,
       waitTimeoutMs: timeoutMs,
+      signal: runtimeOpts.signal,
     });
     try {
-      run = await runSpawnAsync('python', pyArgs, { cwd, timeout: timeoutMs });
+      run = await runSpawnAsync('python', pyArgs, {
+        cwd,
+        timeout: timeoutMs,
+        signal: runtimeOpts.signal,
+        onSpawn: (pid) => slot.setChildPid(pid),
+      });
     } finally {
       slot.release(run ? run.exitCode : 1);
     }
@@ -493,7 +528,7 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
   return { exe: 'pwsh', argv: preparoArgs, preflightUsed: true, medirArgs };
 }
 
-export async function perfRun(args = {}) {
+export async function perfRun(args = {}, runtimeOpts = {}) {
   const cwd = assertAbsDir(args.cwd, 'cwd');
   const outDir = path.join(os.tmpdir(), 'recomp-lab-perf');
   fs.mkdirSync(outDir, { recursive: true });
@@ -506,7 +541,7 @@ export async function perfRun(args = {}) {
   const timeoutMs = parseFiniteNum(args.timeoutSec, 1800, 'timeoutSec', 15, 3600) * 1000;
   let run;
   if (fs.existsSync(getFilaScript())) {
-    run = await runSpawnAsync(exe, argv, { cwd, timeout: timeoutMs });
+    run = await runSpawnAsync(exe, argv, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
   } else {
     const slot = await acquireQueueSlot({
       nome: args.name || 'perf-run',
@@ -514,6 +549,7 @@ export async function perfRun(args = {}) {
       sozinho: true,
       cmd: `python ${medirArgs.join(' ')}`,
       waitTimeoutMs: timeoutMs,
+      signal: runtimeOpts.signal,
     });
     try {
       if (preflightUsed) {
@@ -521,10 +557,15 @@ export async function perfRun(args = {}) {
         run = await runSpawnAsync(
           'pwsh',
           ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'executar', '-JanelaSegundos', String(janela), '--', 'python', ...medirArgs],
-          { cwd, timeout: timeoutMs },
+          { cwd, timeout: timeoutMs, signal: runtimeOpts.signal, onSpawn: (pid) => slot.setChildPid(pid) },
         );
       } else {
-        run = await runSpawnAsync('python', medirArgs, { cwd, timeout: timeoutMs });
+        run = await runSpawnAsync('python', medirArgs, {
+          cwd,
+          timeout: timeoutMs,
+          signal: runtimeOpts.signal,
+          onSpawn: (pid) => slot.setChildPid(pid),
+        });
       }
     } finally {
       slot.release(run ? run.exitCode : 1);

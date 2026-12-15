@@ -128,6 +128,14 @@ function writeResponse(id, result, error) {
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const inflightControllers = new Map();
+
+rl.on('close', () => {
+  for (const ctrl of inflightControllers.values()) {
+    ctrl.abort();
+  }
+  inflightControllers.clear();
+});
 
 rl.on('line', async (line) => {
   const trimmed = line.trim();
@@ -150,6 +158,11 @@ rl.on('line', async (line) => {
       });
     } else if (method === 'notifications/initialized') {
       // no-op
+    } else if (method === 'notifications/cancelled') {
+      const targetId = params?.requestId;
+      if (targetId !== undefined && inflightControllers.has(targetId)) {
+        inflightControllers.get(targetId).abort();
+      }
     } else if (method === 'ping') {
       writeResponse(id, {});
     } else if (method === 'tools/list') {
@@ -158,12 +171,14 @@ rl.on('line', async (line) => {
       const name = params?.name;
       const args = params?.arguments || {};
       const started = Date.now();
+      const ctrl = new AbortController();
+      if (id !== undefined && id !== null) inflightControllers.set(id, ctrl);
       let data;
       try {
         if (name === 'queue_status') data = queueStatus(args);
-        else if (name === 'build_and_test') data = await buildAndTest(args);
-        else if (name === 'game_smoke') data = await gameSmoke(args);
-        else if (name === 'perf_run') data = await perfRun(args);
+        else if (name === 'build_and_test') data = await buildAndTest(args, { signal: ctrl.signal });
+        else if (name === 'game_smoke') data = await gameSmoke(args, { signal: ctrl.signal });
+        else if (name === 'perf_run') data = await perfRun(args, { signal: ctrl.signal });
         else throw new Error(`Unknown tool: ${name}`);
       } catch (err) {
         logActivity({
@@ -175,6 +190,8 @@ rl.on('line', async (line) => {
           durationMs: Date.now() - started,
         });
         throw err;
+      } finally {
+        if (id !== undefined && id !== null) inflightControllers.delete(id);
       }
 
       logActivity({

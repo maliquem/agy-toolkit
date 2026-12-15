@@ -21,6 +21,7 @@ import {
 } from '../lib/runners.mjs';
 import { acquireQueueSlot, detectHeavyBuildCommand } from '../lib/queue.mjs';
 import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
+import { spawn } from 'node:child_process';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
@@ -405,26 +406,48 @@ test('9. built-in queue serializes concurrent sozinho builds, enforces 4-pt cap,
 });
 
 test('10. PreToolUse hook detects heavy unqueued builds, skips safe commands, and fila-exec runs end-to-end', () => {
-  // Heavy commands detected
-  assert.equal(detectHeavyBuildCommand('cmake --build build-dev --config Release')?.tipo, 'Build');
-  assert.equal(detectHeavyBuildCommand('cargo test --workspace')?.tipo, 'Teste');
+  // Heavy commands detected (4/4 exclusive weight for builds & tests)
+  assert.deepEqual(detectHeavyBuildCommand('cmake --build build-dev --config Release'), { tipo: 'Build', peso: 4, tool: 'cmake' });
+  assert.deepEqual(detectHeavyBuildCommand('cargo test --workspace'), { tipo: 'Teste', peso: 4, tool: 'cargo test' });
   assert.equal(detectHeavyBuildCommand('rtk cargo +nightly clippy --all-targets')?.tipo, 'Build');
   assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -Command "ninja -C out"')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -ExecutionPolicy Bypass -Command "try { cargo test } finally { Pop-Location }"')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -File scripts/run-tests.ps1')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('node --test modules/recomp-lab/test/recomp-lab.test.mjs')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('node scripts/run-tests.mjs')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('npm test')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('npm run build')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('npx vitest run')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('pytest -q')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('python -m pytest tests/')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('python scratch/run_phase2_gates.py')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('go test ./...')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('zig build')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('c:\\src\\Busin Project Recomp\\build\\ps2x_tests_build\\ps2xTest\\ps2x_tests.exe')?.tipo, 'Teste');
+  assert.equal(
+    detectHeavyBuildCommand("$exe = 'C:\\src\\Prisma\\target\\debug\\prisma.exe'; & $exe '--test-page=downloads' '--test-shot=x.png'")?.tipo,
+    'Teste',
+  );
 
   // Safe / already-queued / opted-out commands skipped
   assert.equal(detectHeavyBuildCommand('git commit -m "fix cmake --build bug"'), null);
   assert.equal(detectHeavyBuildCommand('rg -n "cargo test" modules/'), null);
   assert.equal(detectHeavyBuildCommand('cmake --version'), null);
+  assert.equal(detectHeavyBuildCommand('cargo test --help'), null);
+  assert.equal(detectHeavyBuildCommand('node -e "console.log(1)"'), null);
+  assert.equal(detectHeavyBuildCommand('python -c "print(1)"'), null);
+  assert.equal(detectHeavyBuildCommand('Get-Item build/Busin0Recomp.exe'), null);
+  assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -File scripts/install.ps1 -Yes'), null);
   assert.equal(detectHeavyBuildCommand('pwsh -File ~/.claude/scripts/fila-build.ps1 cmake --build out'), null);
   assert.equal(detectHeavyBuildCommand('cmake --build out', 'rodar direto [no-queue]'), null);
 
-  // Hook rewrites heavy run_command into fila-exec.mjs
+  // Hook rewrites heavy run_command into fila-exec.mjs with 4/4 exclusive weight
   const hookOut = processPreToolUse({
     cwd: '/tmp/my-recomp',
     toolCall: { name: 'run_command', args: { CommandLine: 'cmake --build build-dev --target game' } },
   });
   assert.equal(hookOut.decision, 'allow');
-  assert.match(hookOut.overwrite?.CommandLine || '', /fila-exec\.mjs.*--nome my-recomp.*--tipo Build.*--peso 2.*--cmd-b64 /);
+  assert.match(hookOut.overwrite?.CommandLine || '', /fila-exec\.mjs.*--nome my-recomp.*--tipo Build.*--peso 4.*--cmd-b64 /);
 
   // Live stdin hook subprocess execution passes cleanly
   const hookStdinOut = JSON.parse(
@@ -446,7 +469,7 @@ test('10. PreToolUse hook detects heavy unqueued builds, skips safe commands, an
     const b64 = Buffer.from('node -e "console.log(\'exec-ok\')"', 'utf8').toString('base64');
     const out = execFileSync(
       process.execPath,
-      [path.join(PLUGIN_ROOT, 'bin', 'fila-exec.mjs'), '--nome', 'hook-job', '--tipo', 'Build', '--peso', '2', '--cmd-b64', b64],
+      [path.join(PLUGIN_ROOT, 'bin', 'fila-exec.mjs'), '--nome', 'hook-job', '--tipo', 'Build', '--peso', '4', '--cmd-b64', b64],
       {
         cwd: PLUGIN_ROOT,
         encoding: 'utf8',
@@ -468,6 +491,152 @@ test('10. PreToolUse hook detects heavy unqueued builds, skips safe commands, an
       else process.env.FILA_BUILD_DIR = prevDir;
     }
   } finally {
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
+
+test('11. default Build/Teste jobs serialize exclusively (4/4), preserve cross-format FIFO, and recover stale claim locks', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila3-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-4pt-'));
+  const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
+  const prevFila = process.env.FILA_BUILD_DIR;
+  process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
+  process.env.FILA_BUILD_DIR = tmpFila;
+
+  try {
+    // Seed a stale .claim.lock owned by a dead PID -> must recover cleanly
+    const staleLockDir = path.join(tmpFila, '.claim.lock');
+    fs.mkdirSync(staleLockDir, { recursive: true });
+    fs.writeFileSync(path.join(staleLockDir, 'owner.json'), JSON.stringify({ pid: 999999, at: Date.now() - 30_000 }));
+
+    // Seed mixed-offset waiting fichas (+00:00 like perfhelper vs Z like queue.mjs)
+    const fichasDir = path.join(tmpFila, 'fichas');
+    fs.mkdirSync(fichasDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(fichasDir, 'z-later.json'),
+      JSON.stringify({ id: 'z-later', nome: 'later', tipo: 'Teste', peso: 4, estado: 'espera', pid: process.pid, criado: '2026-12-15T01:00:00.200Z' }),
+    );
+    fs.writeFileSync(
+      path.join(fichasDir, 'a-earlier.json'),
+      JSON.stringify({ id: 'a-earlier', nome: 'earlier', tipo: 'Medição', peso: 4, estado: 'espera', pid: process.pid, criado: '2026-12-15T01:00:00.100000+00:00' }),
+    );
+    const snap = queueStatus();
+    assert.equal(snap.waiting[0].id, 'a-earlier');
+    assert.equal(snap.waiting[1].id, 'z-later');
+    fs.rmSync(path.join(fichasDir, 'z-later.json'));
+    fs.rmSync(path.join(fichasDir, 'a-earlier.json'));
+
+    // Two concurrent default jobs (no peso passed) must NOT overlap (4/4 exclusive)
+    const eventsFile = path.join(tmpFila, 'events2.jsonl');
+    const script =
+      'const fs=require("fs");' +
+      'const [file,tag]=process.argv.slice(1);' +
+      'fs.appendFileSync(file, JSON.stringify({tag, ev:"start", ts:Date.now()})+"\\n");' +
+      'setTimeout(()=>{fs.appendFileSync(file, JSON.stringify({tag, ev:"end", ts:Date.now()})+"\\n");}, 150);';
+
+    const p1 = buildAndTest({ cwd: PLUGIN_ROOT, name: 'build-1', tipo: 'Build', command: 'node', args: ['-e', script, eventsFile, 'B1'], timeoutSec: 30 });
+    await new Promise((r) => setTimeout(r, 40));
+    const p2 = buildAndTest({ cwd: PLUGIN_ROOT, name: 'test-2', tipo: 'Teste', command: 'node', args: ['-e', script, eventsFile, 'T2'], timeoutSec: 30 });
+
+    await new Promise((r) => setTimeout(r, 40));
+    const mid = queueStatus();
+    assert.equal(mid.usedPoints, 4);
+    assert.equal(mid.runningCount, 1);
+    assert.equal(mid.waitingCount, 1);
+    assert.notEqual(mid.running[0].pid, process.pid, 'Monitor should see spawned childPid while running');
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+
+    const evs = fs.readFileSync(eventsFile, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    const b1End = evs.find((e) => e.tag === 'B1' && e.ev === 'end').ts;
+    const t2Start = evs.find((e) => e.tag === 'T2' && e.ev === 'start').ts;
+    assert.ok(t2Start >= b1End, `Expected T2 (${t2Start}) to wait until B1 ended (${b1End})`);
+  } finally {
+    if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
+    else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
+    if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
+    else process.env.FILA_BUILD_DIR = prevFila;
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
+
+test('12. MCP notifications/cancelled terminates running build_and_test and releases queue slot immediately', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila4-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-cancel-'));
+  try {
+    const child = spawn(process.execPath, ['bin/server.mjs'], {
+      cwd: PLUGIN_ROOT,
+      env: {
+        ...process.env,
+        FILA_BUILD_DIR: tmpFila,
+        RECOMP_LAB_SCRIPTS_DIR: emptyScripts,
+        AGY_TOOLKIT_DISABLE_ACTIVITY: '1',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const lines = [];
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const parts = buf.split(/\r?\n/);
+      buf = parts.pop() || '';
+      for (const p of parts) if (p.trim()) lines.push(JSON.parse(p));
+    });
+
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+      }) + '\n',
+    );
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'build_and_test',
+          arguments: { cwd: PLUGIN_ROOT, name: 'cancel-me', command: 'node', args: ['-e', 'setTimeout(()=>{}, 30000)'], timeoutSec: 30 },
+        },
+      }) + '\n',
+    );
+
+    // Wait until running ficha appears
+    const deadline = Date.now() + 4000;
+    let runningSeen = false;
+    while (Date.now() < deadline) {
+      const fDir = path.join(tmpFila, 'fichas');
+      if (fs.existsSync(fDir) && fs.readdirSync(fDir).some((f) => f.endsWith('.json'))) {
+        runningSeen = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(runningSeen, true, 'expected running ficha to be created');
+
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } }) + '\n');
+
+    const resDeadline = Date.now() + 4000;
+    while (Date.now() < resDeadline && !lines.some((m) => m.id === 2)) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const callRes = lines.find((m) => m.id === 2);
+    assert.ok(callRes, 'expected cancelled response for id=2');
+    const parsed = JSON.parse(callRes.result.content[0].text);
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.exitCode, 130);
+    assert.equal(fs.readdirSync(path.join(tmpFila, 'fichas')).filter((f) => f.endsWith('.json')).length, 0);
+
+    child.stdin.end();
+    await new Promise((r) => child.once('close', r));
+  } finally {
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
     fs.rmSync(tmpFila, { recursive: true, force: true });
   }
 });
