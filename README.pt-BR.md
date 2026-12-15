@@ -195,6 +195,22 @@ pwsh -NoProfile -File .\scripts\install.ps1 -ApenasDependencias
 
 ---
 
+## Claude Desktop (aba Code) / Claude Code
+
+O mesmo repositório também é um marketplace de plugin do Claude. O plugin do Antigravity não muda.
+
+```powershell
+claude plugin marketplace add maliquem/agy-toolkit
+claude plugin install agy-toolkit@agy-toolkit
+```
+
+- **Hook da fila de build:** builds e testes pesados que o Claude roda (Bash ou PowerShell) entram na mesma fila do Antigravity. As permissões continuam sendo pedidas normalmente. Para pular a fila, pôr `[sem-fila]` num comentário do comando.
+- **Servidores MCP:** `windows`, `tools` (`img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`) e `perfhelper` (precisa do `perfhelper` no `PATH`).
+- **9 skills:** todas menos `analise` e `auditoria`, que têm plugins próprios no Claude. Geradas a partir de `skills/` por `node scripts/build-claude-skills.mjs`; rodar depois de editar uma skill original.
+- **Só no Antigravity:** monitor ao vivo, model router, media slim e guardas de KV cache e inbox.
+
+---
+
 ## Arquivos de Configuração
 
 As preferências ficam em `~/.gemini/config/` e podem ser editadas ao vivo na aba **Controles**:

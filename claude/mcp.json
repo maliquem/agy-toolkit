@@ -1,0 +1,29 @@
+{
+  "mcpServers": {
+    "windows": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/modules/abrir-windows/bin/server.mjs"]
+    },
+    "tools": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/modules/dev-toolbox/bin/server.mjs"],
+      "env": { "AGY_TOOLKIT_TOOLS": "img_inspect,img_contact_sheet,bin_inspect" }
+    },
+    "lab": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/modules/recomp-lab/bin/server.mjs"]
+    },
+    "code": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/modules/shared/ripwire-launcher.mjs",
+        "--mcp",
+        "--mcp-tools=for,find_symbol,find_referencing_symbols,fetch_body,impact,affected,slice,edit_check,quality_delta,doc_drift,batch"
+      ]
+    },
+    "perfhelper": {
+      "command": "perfhelper",
+      "args": ["mcp"]
+    }
+  }
+}

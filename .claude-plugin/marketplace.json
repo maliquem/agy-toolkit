@@ -1,0 +1,42 @@
+{
+  "name": "agy-toolkit",
+  "owner": {
+    "name": "maliquem"
+  },
+  "plugins": [
+    {
+      "name": "agy-toolkit",
+      "version": "1.2.0",
+      "description": "AGY Toolkit no Claude Desktop: fila de build compartilhada com o Antigravity, MCPs (windows, tools, lab, code, perfhelper) e 9 skills.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./claude/skills/agent-desktop",
+        "./claude/skills/compactar",
+        "./claude/skills/desempenho",
+        "./claude/skills/documento",
+        "./claude/skills/inserir-iso",
+        "./claude/skills/ocr",
+        "./skills/recomp",
+        "./claude/skills/traducao",
+        "./claude/skills/watcher"
+      ],
+      "hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "Bash|PowerShell",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/claude/hooks/queue-build.mjs\"",
+                "timeout": 5
+              }
+            ]
+          }
+        ]
+      },
+      "mcpServers": "./claude/mcp.json"
+    }
+  ],
+  "description": "Plugin do AGY Toolkit para Claude Desktop e Claude Code."
+}

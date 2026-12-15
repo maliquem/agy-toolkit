@@ -17,9 +17,9 @@ function collectTests(dir, out = []) {
   return out;
 }
 
-const files = collectTests(path.join(ROOT, 'modules')).sort();
+const files = ['modules', 'claude'].flatMap((d) => collectTests(path.join(ROOT, d))).sort();
 if (files.length === 0) {
-  console.error('No *.test.mjs files found under modules/');
+  console.error('No *.test.mjs files found under modules/ or claude/');
   process.exit(1);
 }
 
