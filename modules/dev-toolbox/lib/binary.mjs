@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { asList } from './data.mjs';
 
 function detectMagic(fd, fileSize) {
   const head = Buffer.alloc(Math.min(64, fileSize));
@@ -268,20 +269,21 @@ export function binInspect(args = {}) {
       const size = unpackStruct(Buffer.alloc(4096), args.struct).bytesRead;
       const stride = parseNum(args.stride, 0) || size;
       if (stride < size) throw new Error(`\`stride\` (${stride}) menor que o registro (${size} bytes).`);
-      const table = Buffer.alloc(Math.min(st.size - offset, stride * (count - 1) + size));
-      fs.readSync(fd, table, 0, table.length, offset);
-      const fits = Math.min(count, Math.floor((table.length - size) / stride) + 1);
-      const records = Array.from({ length: Math.max(0, fits) }, (_, i) => unpackStruct(table.subarray(i * stride), args.struct).values);
+      const fits = Math.min(count, Math.floor((st.size - offset - size) / stride) + 1);
+      const records = Array.from({ length: Math.max(0, fits) }, (_, i) => {
+        const record = Buffer.alloc(size);
+        fs.readSync(fd, record, 0, size, offset + i * stride);
+        return unpackStruct(record, args.struct).values;
+      });
       result.struct = { spec: args.struct, recordBytes: size, stride, records };
       if (records.length < count) result.struct.endOfFile = true;
     } else if (args.struct) {
       result.struct = unpackStruct(slice, args.struct);
     }
 
-    const list = (v) => (v === undefined || v === null || v === '' ? [] : [v].flat().map(String));
     const needles = [
-      ...list(args.findHex).map((label) => ({ label, bytes: parseHexPattern(label) })),
-      ...list(args.findText).map((label) => ({ label, bytes: encodeText(label, args.encoding) })),
+      ...asList(args.findHex).map((label) => ({ label, bytes: parseHexPattern(label) })),
+      ...asList(args.findText).map((label) => ({ label, bytes: encodeText(label, args.encoding) })),
     ];
     if (needles.length) {
       const scanCap = Math.min(64 * 1024 * 1024, parseNum(args.scanBytes, 32 * 1024 * 1024));

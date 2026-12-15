@@ -32,7 +32,11 @@ def rodar(cmd, a, log):
         sys.exit(f"erro: o comando saiu com código {r.returncode}: {cmd}\n{saida[-800:]}")
     if not a.regex:
         return segundos
-    achados = [float((m[1] if m.re.groups else m[0]).replace(",", ".")) for m in re.finditer(a.regex, saida)]
+    textos = [m[1] if m.re.groups else m[0] for m in re.finditer(a.regex, saida)]
+    try:
+        achados = [float(t.replace(",", ".")) for t in textos if t]
+    except ValueError as e:
+        sys.exit(f"erro: o regex {a.regex!r} pegou algo que não é número ({e}) na saída de: {cmd}")
     if not achados:
         sys.exit(f"erro: o regex {a.regex!r} não achou número na saída de: {cmd}\n{saida[-800:]}")
     return PEGAR[a.pegar](achados)

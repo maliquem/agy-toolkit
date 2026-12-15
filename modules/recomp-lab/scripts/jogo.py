@@ -6,7 +6,8 @@
 Passos:
     esperar 120 | esperar 2s      quadros (60 por segundo) ou segundos
     apertar start [quadros]       junta botões com "+": apertar up+cross 6 (padrão 6 quadros)
-    foto [--modo M] tela.png      M: present (o que o jogador vê, padrão), hires (resolução interna), vram (só PS1)
+    foto [--modo M] tela.png      M: present (o que o jogador vê, padrão), hires (resolução interna), vram (só PS1).
+                                  No Vulkan do PS1 não há present: a foto sai em hires, com aviso
 
 O runtime é descoberto pelo exe: psxrecomp (PS1) é dirigido pelo TCP de depuração (exe compilado com
 PSX_DEBUG_TOOLS=ON); PS2Recomp, pelos arquivos PS2X_INPUT_SIM e PS2X_PRESENT_DUMP_REQ.
@@ -203,10 +204,15 @@ class Ps1(Jogo):
     def foto(self, modo, png):
         caminho = png.as_posix()
         if modo != "present":
-            self.tcp("screenshot" if modo == "vram" else "screenshot_hires", path=caminho)
+            self.tcp("screenshot_file" if modo == "vram" else "screenshot_hires", path=caminho)
             return
         antes = self.tcp("present_shot_seq")["seq"]
-        self.tcp("present_shot", path=caminho)
+        try:
+            self.tcp("present_shot", path=caminho)
+        except Erro:  # o renderer Vulkan não tem essa captura
+            self.tcp("screenshot_hires", path=caminho)
+            print("aviso: este renderer não captura a tela final; foto tirada na resolução interna (hires)")
+            return
         self.ate(lambda: self.tcp("present_shot_seq")["seq"] != antes, 10, "a foto não saiu em 10 s")
 
     def sair(self):
@@ -226,9 +232,8 @@ class Ps2(Jogo):
         self.botoes, self.pedido = pasta / "botoes.txt", pasta / "foto.txt"
         self.botoes.write_text("", encoding="utf-8")
         self.env.update(PS2X_INPUT_SIM=str(self.botoes), PS2X_PRESENT_DUMP_REQ=str(self.pedido))
-        config = Path(a.exe).parent / "ps2x_player.toml"
-        if config.is_file():  # o jogo regrava as preferências: usa uma cópia
-            self.env["PS2X_CONFIG"] = str(shutil.copy(config, pasta))
+        # Sem PS2X_CONFIG, a janela oculta usa os padrões (4:3, SDR) e não grava as preferências dela.
+        self.env.pop("PS2X_CONFIG", None)
 
     def pronto(self):
         self.ate(lambda: b"[input] simulation from" in self.log.read_bytes(), 60, "o jogo não iniciou em 60 s")

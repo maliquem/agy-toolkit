@@ -242,6 +242,16 @@ test('6. data_query describes, filters, groups and reads JSON, JSONL, CSV and TS
     const big = file('big.json', JSON.stringify(Array.from({ length: 5000 }, (_, i) => ({ i, text: 'x'.repeat(500) }))));
     const page = dataQuery({ path: big, limit: 200 });
     assert.ok(page.truncated && page.matched === 5000 && JSON.stringify(page).length < 14_000);
+    const wide = dataQuery({ path: file('wide.json', JSON.stringify(Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`f${i}`, { i }])))), limit: 5 });
+    assert.deepEqual([wide.columns.length, wide.moreColumns], [40, 4960]);
+    assert.ok(JSON.stringify(wide).length < 14_000);
+    const utf16 = path.join(tmp, 'ps5.json');
+    fs.writeFileSync(utf16, '\uFEFF[{"nome":"ação"}]', 'utf16le');
+    assert.deepEqual(dataQuery({ path: utf16, select: 'nome' }).rows, [['ação']]);
+    const huge = path.join(tmp, 'huge.json');
+    fs.closeSync(fs.openSync(huge, 'w'));
+    fs.truncateSync(huge, 257 * 1024 * 1024);
+    assert.throws(() => dataQuery({ paths: [big, huge] }), /limite é 256 MB/);
     assert.throws(() => dataQuery({ path: big, where: 'i > abc' }), /compara números/);
     assert.throws(() => dataQuery({ path: 'relativo.json' }), /absoluto/);
   } finally {

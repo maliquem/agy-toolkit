@@ -782,7 +782,9 @@ net.createServer((s) => s.on('error', () => {}).on('data', (d) => {
   else if (r.cmd === 'present_shot_seq') out.seq = seq;
   else log(r);
   if (r.cmd === 'present_shot') { fs.copyFileSync(process.env.FAKE_PNG, r.path); seq++; }
-  if (r.cmd === 'screenshot') { out.ok = false; out.error = 'display disabled'; }
+  if (r.cmd === 'screenshot_hires') fs.copyFileSync(process.env.FAKE_PNG, r.path);
+  if (r.cmd === 'present_shot' && process.argv.includes('vulkan')) { out.ok = false; out.error = 'present_shot unavailable'; }
+  if (r.cmd === 'screenshot_file') { out.ok = false; out.error = 'display disabled'; }
   s.write(JSON.stringify(out) + '\\n', () => r.cmd === 'quit' && process.exit(0));
 })).listen(Number(arg('--debug-port')), '127.0.0.1');
 `;
@@ -849,7 +851,11 @@ test('14. game_smoke drives PS1 and PS2 games with the bundled jogo.py and image
 
     // A refused command and a bad step fail with the reason; a bad step never opens the game
     const refused = await gameSmoke({ ...ps1, steps: ['foto --modo vram c.png'] });
-    assert.match(refused.outputTail.join('\n'), /recusou screenshot: display disabled/);
+    assert.match(refused.outputTail.join('\n'), /recusou screenshot_file: display disabled/);
+    takeLog();
+    const vulkan = await gameSmoke({ ...ps1, renderer: 'vulkan', steps: ['foto v.png'] });
+    assert.equal(vulkan.ok, true, JSON.stringify(vulkan));
+    assert.match(vulkan.outputTail.join('\n'), /^aviso: .*hires/m);
     takeLog();
     const bad = await gameSmoke({ ...ps1, steps: ['apertar stat'] });
     assert.match(bad.outputTail.join('\n'), /botão desconhecido/);
@@ -900,6 +906,7 @@ test('15. bundled medir.py tells a real difference from noise and stops on a fai
     assert.equal(run(...fps, '--a', side('a2', 80), '--b', side('b2', 50)).data.comparacao.veredito, 'B pior');
     assert.equal(run(...fps, '--a', side('a3', 50), '--b', side('b3', 50)).data.comparacao.veredito, 'dentro do ruído');
     assert.ok(run('-n', '2', '--', 'node', '-e', '0').data.A.mediana > 0);
+    assert.match(run(...fps.with(7, 'fps'), '--a', side('a4', 1), '--b', side('b4', 1)).stderr, /não é número/);
     const failed = run('-n', '1', '--', 'node', '-e', 'process.exit(3)');
     assert.equal(failed.status, 1);
     assert.match(failed.stderr, /código 3/);

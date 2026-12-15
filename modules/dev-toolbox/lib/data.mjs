@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const MAX_FILE_BYTES = 256 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
 const MAX_FILES = 200;
 const MAX_OUTPUT_CHARS = 12_000;
 const MAX_CELL_CHARS = 300;
+const MAX_AUTO_COLUMNS = 40;
 const has = (obj, key) => obj !== null && typeof obj === 'object' && Object.hasOwn(obj, key);
 
 /** Delimited text with quoted fields, same rules as Python's csv.DictReader. */
@@ -46,14 +47,14 @@ function parseLines(text) {
 }
 
 export function loadData(file) {
-  const { size } = fs.statSync(file);
-  if (size > MAX_FILE_BYTES) throw new Error(`Arquivo grande demais (${Math.round(size / 1048576)} MB, limite 256 MB): ${file}`);
-  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  const raw = fs.readFileSync(file);
+  // Windows PowerShell's Out-File and ">" write UTF-16LE.
+  const text = raw.toString(raw[0] === 0xff && raw[1] === 0xfe ? 'utf16le' : 'utf8').replace(/^\uFEFF/, '');
   const ext = path.extname(file).toLowerCase();
   try {
     if (ext === '.tsv') return parseDelimited(text, '\t');
     if (ext === '.csv') {
-      const header = text.slice(0, text.indexOf('\n') >>> 0);
+      const [header] = text.split('\n', 1);
       return parseDelimited(text, header.includes(';') && !header.includes(',') ? ';' : ',');
     }
     if (ext === '.jsonl' || ext === '.ndjson') return parseLines(text);
@@ -186,10 +187,13 @@ function listFiles(args) {
   });
   if (!files.length) throw new Error(`Nenhum arquivo encontrado em: ${raw.join(', ')}`);
   if (files.length > MAX_FILES) throw new Error(`${files.length} arquivos encontrados; o limite é ${MAX_FILES}. Use um padrão mais estreito.`);
+  // Everything is in memory at once: past this, Node could run out and take the other tools down with it.
+  const total = files.reduce((sum, f) => sum + (fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0), 0);
+  if (total > MAX_TOTAL_BYTES) throw new Error(`${files.length} arquivo(s) somam ${Math.round(total / 1048576)} MB; o limite é 256 MB. Use menos arquivos por chamada.`);
   return [...new Set(files)];
 }
 
-function asList(value) {
+export function asList(value) {
   return value === undefined || value === null || value === '' ? [] : [value].flat().map(String);
 }
 
@@ -252,7 +256,8 @@ export function dataQuery(args = {}) {
   const limit = Math.max(1, Math.min(200, Math.trunc(Number(args.limit)) || 20));
   const page = rows.slice(0, limit);
   const auto = [...new Set(page.flatMap((row) => Object.keys(row)))];
-  const columns = select.length && !groupBy.length ? [...(files.length > 1 && !select.includes('$file') ? ['$file'] : []), ...select] : auto;
+  const columns = select.length && !groupBy.length ? [...(files.length > 1 && !select.includes('$file') ? ['$file'] : []), ...select] : auto.slice(0, MAX_AUTO_COLUMNS);
+  const moreColumns = select.length ? 0 : auto.length - columns.length;
   const out = [];
   let chars = 0;
   for (const row of page) {
@@ -267,6 +272,7 @@ export function dataQuery(args = {}) {
     matched,
     ...(groupBy.length ? { groups: rows.length } : {}),
     columns,
+    ...(moreColumns > 0 ? { moreColumns, hint: 'Escolha campos com `select`, ou abra o objeto em linhas com `at: "*"`.' } : {}),
     rows: out,
     ...(out.length < rows.length ? { truncated: true } : {}),
   };
