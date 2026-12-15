@@ -122,8 +122,31 @@ export function parseHexPattern(hexStr) {
   return Buffer.from(clean, 'hex');
 }
 
-function searchHexPattern(fd, fileSize, hexStr, startOffset, maxHits, maxScanBytes) {
-  const needle = parseHexPattern(hexStr);
+let sjisCodes = null;
+
+/** Node only decodes Shift-JIS, so the table to encode comes from decoding every code once. */
+export function encodeText(text, encoding = 'utf8') {
+  const enc = String(encoding).toLowerCase();
+  if (enc === 'utf16le') return Buffer.from(text, 'utf16le');
+  if (enc !== 'shift-jis') return Buffer.from(text, 'utf8');
+  if (!sjisCodes) {
+    sjisCodes = new Map();
+    const decoder = new TextDecoder('shift-jis');
+    const add = (bytes) => {
+      const char = decoder.decode(Uint8Array.from(bytes));
+      if (!char.includes('\uFFFD') && [...char].length === 1 && !sjisCodes.has(char)) sjisCodes.set(char, bytes);
+    };
+    for (let b = 0; b < 256; b++) add([b]);
+    for (let hi = 0x81; hi <= 0xfc; hi++) for (let lo = 0x40; lo <= 0xfc; lo++) add([hi, lo]);
+  }
+  return Buffer.from([...text].flatMap((char) => {
+    const bytes = sjisCodes.get(char);
+    if (!bytes) throw new Error(`"${char}" não existe em Shift-JIS.`);
+    return bytes;
+  }));
+}
+
+function searchBytes(fd, fileSize, needle, startOffset, maxHits, maxScanBytes) {
   const hits = [];
   const chunkSize = 1024 * 1024;
   const endOffset = Math.min(fileSize, startOffset + maxScanBytes);
@@ -239,16 +262,34 @@ export function binInspect(args = {}) {
     const slice = Buffer.allocUnsafe(readLen);
     if (readLen > 0) fs.readSync(fd, slice, 0, readLen, offset);
 
-    if (args.struct) {
+    const count = Math.min(200, parseNum(args.count, 0));
+    if (args.struct && count > 1) {
+      // Size of one record: unpack once over zeros, then read the whole table.
+      const size = unpackStruct(Buffer.alloc(4096), args.struct).bytesRead;
+      const stride = parseNum(args.stride, 0) || size;
+      if (stride < size) throw new Error(`\`stride\` (${stride}) menor que o registro (${size} bytes).`);
+      const table = Buffer.alloc(Math.min(st.size - offset, stride * (count - 1) + size));
+      fs.readSync(fd, table, 0, table.length, offset);
+      const fits = Math.min(count, Math.floor((table.length - size) / stride) + 1);
+      const records = Array.from({ length: Math.max(0, fits) }, (_, i) => unpackStruct(table.subarray(i * stride), args.struct).values);
+      result.struct = { spec: args.struct, recordBytes: size, stride, records };
+      if (records.length < count) result.struct.endOfFile = true;
+    } else if (args.struct) {
       result.struct = unpackStruct(slice, args.struct);
     }
 
-    if (args.findHex) {
+    const list = (v) => (v === undefined || v === null || v === '' ? [] : [v].flat().map(String));
+    const needles = [
+      ...list(args.findHex).map((label) => ({ label, bytes: parseHexPattern(label) })),
+      ...list(args.findText).map((label) => ({ label, bytes: encodeText(label, args.encoding) })),
+    ];
+    if (needles.length) {
       const scanCap = Math.min(64 * 1024 * 1024, parseNum(args.scanBytes, 32 * 1024 * 1024));
-      const found = searchHexPattern(fd, st.size, args.findHex, offset, maxHits, scanCap);
-      result.hexHits = found.hits;
-      result.hexScanEndOffset = found.scanEndOffset;
-      result.hexScanTruncated = found.scanTruncated;
+      const found = needles.map((n) => ({ ...n, ...searchBytes(fd, st.size, n.bytes, offset, maxHits, scanCap) }));
+      if (found.length === 1) result.hexHits = found[0].hits;
+      else result.hits = Object.fromEntries(found.map((f) => [f.label, f.hits]));
+      result.hexScanEndOffset = found[0].scanEndOffset;
+      result.hexScanTruncated = found[0].scanTruncated;
     }
 
     if (args.strings) {
@@ -261,7 +302,7 @@ export function binInspect(args = {}) {
       result.stringsScanTruncated = offset + strScan < st.size;
     }
 
-    const wantHexdump = args.hexdump === true || (args.hexdump !== false && !args.findHex && !args.strings);
+    const wantHexdump = args.hexdump === true || (args.hexdump !== false && !needles.length && !args.strings && !(args.struct && count > 1));
     if (wantHexdump) {
       const dumpLimit = args.hexdump === true ? slice.length : Math.min(slice.length, 512);
       result.hexdump = formatHexdump(slice.subarray(0, dumpLimit), offset);

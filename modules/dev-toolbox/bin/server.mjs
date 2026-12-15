@@ -1,6 +1,7 @@
 import path from 'node:path';
 import readline from 'node:readline';
 import { binInspect } from '../lib/binary.mjs';
+import { dataQuery } from '../lib/data.mjs';
 import { imgContactSheet, imgInspect } from '../lib/images.mjs';
 import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
@@ -25,6 +26,9 @@ function summarizeToolActivity(name, args, data) {
   }
   if (name === 'img_contact_sheet') {
     return `${isEn ? 'Grid' : 'Grade'} ${data?.count ?? 0} img(s) → ${path.basename(String(data?.outputPath || (isEn ? 'grid' : 'grade')))}`;
+  }
+  if (name === 'data_query') {
+    return `${path.basename(String([args.path, args.paths].flat().find(Boolean) || ''))} · ${data?.matched ?? 0} ${isEn ? 'row(s)' : 'linha(s)'}`;
   }
   if (name === 'bin_inspect') {
     return `${data?.magic || (isEn ? 'binary' : 'binário')} · ${path.basename(String(args.path || ''))}`;
@@ -81,7 +85,7 @@ const TOOLS = [
   {
     name: 'img_inspect',
     description:
-      'Inspects metadata, RGBA transparency (alpha min/max, % transparent/semi-transparent, bbox), and numeric diff against a golden reference for up to 24 images in 1 call.',
+      'Inspects up to 24 images in 1 call: size, RGBA transparency (% and bbox), colors, numeric diff against a golden reference, all optionally inside a region; also crops, resizes and converts with saveTo.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -90,6 +94,17 @@ const TOOLS = [
         compareTo: { type: 'string', description: 'Optional golden reference image (compared against the 1st image).' },
         tol: { type: 'integer', description: 'Per-channel diff tolerance 0-255 (default 16).' },
         diffOut: { type: 'string', description: 'Optional output path to save a red diff highlight image.' },
+        region: {
+          type: 'array',
+          items: { type: 'integer' },
+          description: 'Optional [x, y, width, height]: every number, the diff and saveTo use only this part.',
+        },
+        colors: { type: 'integer', description: 'Return the mean color and the N most frequent colors with % (max 32).' },
+        saveTo: {
+          type: 'string',
+          description: 'Save the 1st image (or its region) here, converting by extension: crop, resize or PPM/WebP/BMP to PNG.',
+        },
+        maxEdge: { type: 'integer', description: 'With saveTo: shrink so the longest edge fits this many pixels.' },
       },
     },
   },
@@ -112,9 +127,43 @@ const TOOLS = [
     },
   },
   {
+    name: 'data_query',
+    description:
+      'Reads JSON, JSONL, CSV and TSV without inline Python, over one file or a glob. With only `path`: structure (keys, types, sizes, first item). With where/select/groupBy/sort: bounded rows (<12KB) as columns + rows.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Absolute file path; accepts * and ** (e.g., "C:/proj/runs/*/trace.json").' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'Several files or globs; rows gain a $file column.' },
+        at: {
+          type: 'string',
+          description: 'Where the list is: "items", "a.b[0]", or "textures.*" to open an object as rows with its key in $key.',
+        },
+        where: {
+          oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+          description: 'Conditions, all must hold: "w >= 256", "name ~ ^ui_" (regex, ignores case), "!~", "tag = null", "id != 7".',
+        },
+        select: {
+          oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+          description: 'Fields to return (nested: "size.w"). Plain values are in $value.',
+        },
+        groupBy: {
+          oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+          description: 'Count rows per value of these fields, most frequent first.',
+        },
+        stats: {
+          oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+          description: 'With groupBy: numeric fields to get sum, avg, min and max of.',
+        },
+        sort: { type: 'string', description: 'Field to sort by; "-field" for descending.' },
+        limit: { type: 'integer', description: 'Max rows returned (default 20, max 200).' },
+      },
+    },
+  },
+  {
     name: 'bin_inspect',
     description:
-      'Binary inspection without inline Python: detects headers (ELF/TIM/TIM2/ISO9660/BIN2352/PNG/RIFF), hexdumps, unpacks structs (<4I2H / u32le,f32le), searches hex patterns, and extracts ASCII/UTF-8/Shift-JIS strings.',
+      'Binary inspection without inline Python: detects headers (ELF/TIM/TIM2/ISO9660/BIN2352/PNG/RIFF), hexdumps, unpacks structs (<4I2H / u32le,f32le) and tables of records, searches several hex or text patterns at once (Shift-JIS too), and extracts ASCII/UTF-8/Shift-JIS strings.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -125,13 +174,23 @@ const TOOLS = [
         },
         length: { type: 'integer', description: 'Bytes to read for hexdump/struct (default 256, max 2048).' },
         struct: { type: 'string', description: 'Struct format (e.g., "<4I2H" or "u32le,u16le,f32le").' },
-        findHex: { type: 'string', description: 'Hex byte sequence to locate (e.g., "54 49 4D 32").' },
+        count: { type: 'integer', description: 'With struct: read a table of N consecutive records (max 200).' },
+        stride: { type: 'integer', description: 'With count: bytes from one record to the next (default: the struct size).' },
+        findHex: {
+          oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+          description: 'Hex byte sequence(s) to locate (e.g., "54 49 4D 32").',
+        },
+        findText: {
+          oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+          description: 'Text(s) to locate, encoded with `encoding`.',
+        },
+        encoding: { type: 'string', enum: ['utf8', 'shift-jis', 'utf16le'], description: 'Encoding of findText (default utf8).' },
         strings: {
           oneOf: [{ type: 'boolean' }, { type: 'string', enum: ['ascii', 'utf8', 'shift-jis'] }],
           description: 'Extract strings starting at offset ("ascii", "utf8", or "shift-jis").',
         },
         minLen: { type: 'integer', description: 'Minimum string length (default 4).' },
-        scanBytes: { type: 'integer', description: 'Scan window for findHex/strings.' },
+        scanBytes: { type: 'integer', description: 'Scan window for findHex/findText/strings.' },
         maxHits: { type: 'integer', description: 'Maximum hits returned (default 25).' },
         hexdump: { type: 'boolean', description: 'Force showing or hiding the hexdump.' },
       },
@@ -207,6 +266,7 @@ rl.on('line', async (line) => {
         else if (name === 'fast_find') data = fastFind(args);
         else if (name === 'img_inspect') data = imgInspect(args);
         else if (name === 'img_contact_sheet') data = imgContactSheet(args);
+        else if (name === 'data_query') data = dataQuery(args);
         else if (name === 'bin_inspect') data = binInspect(args);
         else if (name === 'read_session_clean') data = await readSessionClean(args);
         else throw new Error(`Unknown tool: ${name}`);
@@ -231,7 +291,7 @@ rl.on('line', async (line) => {
         durationMs: Date.now() - started,
       });
 
-      const text = name === 'fast_search' ? JSON.stringify(data) : JSON.stringify(data, null, 2);
+      const text = name === 'fast_search' || name === 'data_query' ? JSON.stringify(data) : JSON.stringify(data, null, 2);
       writeResponse(id, {
         content: [{ type: 'text', text }],
       });

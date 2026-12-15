@@ -16,12 +16,19 @@ function assertAbsolutePath(raw, fieldName) {
 }
 
 function runImgHelper(payload, timeoutMs = 20_000) {
-  const stdout = execFileSync('python', ['-I', IMG_HELPER], {
-    input: JSON.stringify(payload),
-    encoding: 'utf8',
-    maxBuffer: 4 * 1024 * 1024,
-    timeout: timeoutMs,
-  });
+  let stdout;
+  try {
+    stdout = execFileSync('python', ['-I', IMG_HELPER], {
+      input: JSON.stringify(payload),
+      encoding: 'utf8',
+      maxBuffer: 4 * 1024 * 1024,
+      timeout: timeoutMs,
+      stdio: 'pipe',
+    });
+  } catch (err) {
+    // The last line of a Python traceback is the message; the rest is noise for the caller.
+    throw new Error(err.stderr?.trim().split(/\r?\n/).pop() || err.message);
+  }
   return JSON.parse(stdout);
 }
 
@@ -32,12 +39,20 @@ export function imgInspect(args = {}) {
   }
   const paths = rawPaths.map((p) => assertAbsolutePath(p, 'paths'));
   const tolNum = Number(args.tol);
+  const { region } = args;
+  if (region !== undefined && !(Array.isArray(region) && region.length === 4 && region.every(Number.isInteger))) {
+    throw new Error('`region` deve ser [x, y, largura, altura] em pixels inteiros.');
+  }
   return runImgHelper({
     op: 'inspect',
     paths,
     compareTo: args.compareTo ? assertAbsolutePath(args.compareTo, 'compareTo') : null,
     tol: Number.isFinite(tolNum) && tolNum >= 0 && tolNum <= 255 ? Math.trunc(tolNum) : 16,
     diffOut: args.diffOut ? assertAbsolutePath(args.diffOut, 'diffOut') : null,
+    region: region ?? null,
+    colors: Math.max(0, Math.min(32, Math.trunc(Number(args.colors) || 0))),
+    saveTo: args.saveTo ? assertAbsolutePath(args.saveTo, 'saveTo') : null,
+    maxEdge: Math.max(0, Math.trunc(Number(args.maxEdge) || 0)),
   });
 }
 

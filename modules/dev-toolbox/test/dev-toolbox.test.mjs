@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { binInspect } from '../lib/binary.mjs';
+import { dataQuery, parseDelimited } from '../lib/data.mjs';
 import { imgContactSheet, imgInspect } from '../lib/images.mjs';
 import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
@@ -70,6 +71,17 @@ test('2. img_inspect checks RGBA alpha, bbox, golden diff, and img_contact_sheet
     const alphaCmp = imgInspect({ path: p1, compareTo: pAlpha, tol: 10 });
     assert.ok(alphaCmp.images[0].compare.diffPct >= 70, `expected alpha diff >=70%, got ${alphaCmp.images[0].compare.diffPct}`);
 
+    // Region: numbers, diff and the saved crop all use only that part
+    const crop = path.join(tmp, 'recorte ação.ppm');
+    const reg = imgInspect({ path: p1, compareTo: p2, region: [16, 16, 32, 32], colors: 2, saveTo: crop, maxEdge: 16 }).images[0];
+    assert.deepEqual([reg.width, reg.height, reg.fullSize], [32, 32, [64, 64]]);
+    assert.deepEqual(reg.colors.top, [{ rgba: '#ff0000ff', pct: 100 }]);
+    assert.equal(reg.compare.diffPixels, 400);
+    assert.deepEqual(reg.saved, { path: crop, width: 16, height: 16 });
+    assert.equal(fs.readFileSync(crop).subarray(0, 2).toString(), 'P6');
+    assert.throws(() => imgInspect({ path: p1, region: [60, 60, 10, 10] }), /fora da imagem/);
+    assert.throws(() => imgInspect({ path: p1, saveTo: p1 }), /própria imagem/);
+
     const sheet = imgContactSheet({ paths: [p1, p2, path.join(tmp, 'missing.png')], outputPath: sheetOut, cols: 2, tileMax: 128 });
     assert.equal(sheet.count, 2);
     assert.equal(sheet.missing.length, 1);
@@ -107,6 +119,12 @@ test('3. bin_inspect detects TIM2 magic, unpacks struct, finds hex, and decodes 
     assert.deepEqual(res.hexHits, ['0x8']);
     assert.equal(res.hexScanTruncated, false);
     assert.ok(res.strings.some((s) => s.text.includes('あいテスト')));
+    const multi = binInspect({ path: binPath, findText: ['テスト', 'TIM2'], encoding: 'shift-jis', findHex: 'FF FF' });
+    assert.deepEqual(multi.hits, { 'FF FF': [], テスト: ['0x24'], TIM2: ['0x0'] });
+    const table = binInspect({ path: binPath, offset: 4, struct: '<2H', count: 2 });
+    assert.deepEqual(table.struct.records, [[4, 1], [0x5678, 0x1234]]);
+    const tail = binInspect({ path: binPath, offset: 56, struct: 'u16le', stride: 4, count: 9 });
+    assert.deepEqual([tail.struct.records.length, tail.struct.endOfFile], [2, true]);
     assert.throws(() => binInspect({ path: binPath, findHex: '54 ZZ' }), /inválido/);
     assert.throws(() => binInspect({ path: binPath, length: 5, struct: '<IHB' }), /insuficiente/);
   } finally {
@@ -178,7 +196,55 @@ test('5. MCP stdio server handshake, tools/list, and live tool call pass', () =>
     .split(/\r?\n/)
     .map((l) => JSON.parse(l));
   assert.equal(msgs[0].result.serverInfo.name, 'dev-toolbox');
-  assert.equal(msgs[1].result.tools.length, 6);
+  assert.equal(msgs[1].result.tools.length, 7);
   const findRes = JSON.parse(msgs[2].result.content[0].text);
   assert.ok(findRes.files.some((f) => f.includes('img_helper.py')));
+});
+
+test('6. data_query describes, filters, groups and reads JSON, JSONL, CSV and TSV', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dev-toolbox-data-'));
+  const file = (name, text) => {
+    const p = path.join(tmp, name);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, text);
+    return p;
+  };
+  try {
+    const atlas = file('atlas.json', `\uFEFF${JSON.stringify({
+      version: 2,
+      textures: { ui_a: { w: 512, size: { h: 64 } }, bg: { w: 128, size: { h: 32 } }, UI_b: { w: 64, size: { h: 16 }, tag: 'x' } },
+    })}`);
+    const shape = dataQuery({ path: atlas });
+    assert.equal(shape.shape[0].data.keys.textures.size, 3);
+
+    const q = dataQuery({ path: atlas, at: 'textures.*', where: ['$key ~ ^ui_', 'w >= 64'], select: ['$key', 'size.h', 'tag'], sort: '-w' });
+    assert.deepEqual(q, { total: 3, matched: 2, columns: ['$key', 'size.h', 'tag'], rows: [['ui_a', 64, null], ['UI_b', 16, 'x']] });
+    assert.deepEqual(dataQuery({ path: atlas, at: 'textures.*', where: 'tag = null', select: '$key' }).rows, [['ui_a'], ['bg']]);
+    assert.equal(dataQuery({ path: atlas, at: 'nada' }).matched, 0);
+
+    // TSV ids keep their zeros; numbers in text still compare as numbers, and 9 sorts before 10
+    const tsv = file('t.tsv', 'id\tms\tnote\r\n007\t10\t"a ""b""\tc"\r\n8\t9\t\r\n');
+    assert.deepEqual(dataQuery({ path: tsv, where: 'id = 007' }).rows, [['007', '10', 'a "b"\tc']]);
+    assert.equal(dataQuery({ path: tsv, where: 'id = 7', limit: 5 }).matched, 0);
+    assert.deepEqual(dataQuery({ path: tsv, sort: 'ms', select: 'ms' }).rows, [['9'], ['10']]);
+    assert.deepEqual(parseDelimited('a;b\n1;"x\ny"', ';'), [{ a: '1', b: 'x\ny' }]);
+
+    file('runs/1/log.jsonl', '{"ok":true,"ms":10}\n{"ok":false,"ms":30}\n');
+    file('runs/2/log.jsonl', '{"ok":true,"ms":20}\n');
+    const glob = path.join(tmp, 'runs', '*', 'log.jsonl');
+    const g = dataQuery({ path: glob, groupBy: 'ok', stats: 'ms' });
+    assert.deepEqual(g.columns, ['ok', 'count', 'ms.sum', 'ms.avg', 'ms.min', 'ms.max']);
+    assert.deepEqual(g.rows, [[true, 2, 30, 15, 10, 20], [false, 1, 30, 30, 30, 30]]);
+    assert.deepEqual(dataQuery({ path: glob, where: 'ms > 10', select: 'ms' }).rows, [[path.join('1', 'log.jsonl'), 30], [path.join('2', 'log.jsonl'), 20]]);
+    file('runs/3/log.jsonl', '{"ok":tru');
+    assert.equal(dataQuery({ path: glob, limit: 9 }).errorCount, 1, 'one broken file does not hide the others');
+
+    const big = file('big.json', JSON.stringify(Array.from({ length: 5000 }, (_, i) => ({ i, text: 'x'.repeat(500) }))));
+    const page = dataQuery({ path: big, limit: 200 });
+    assert.ok(page.truncated && page.matched === 5000 && JSON.stringify(page).length < 14_000);
+    assert.throws(() => dataQuery({ path: big, where: 'i > abc' }), /compara números/);
+    assert.throws(() => dataQuery({ path: 'relativo.json' }), /absoluto/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -7,7 +7,7 @@
     "tools": {
       "command": "node",
       "args": ["${CLAUDE_PLUGIN_ROOT}/modules/dev-toolbox/bin/server.mjs"],
-      "env": { "AGY_TOOLKIT_TOOLS": "img_inspect,img_contact_sheet,bin_inspect" }
+      "env": { "AGY_TOOLKIT_TOOLS": "img_inspect,img_contact_sheet,data_query,bin_inspect" }
     },
     "lab": {
       "command": "node",

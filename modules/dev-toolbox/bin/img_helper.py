@@ -9,18 +9,58 @@ pylib = os.path.join(os.path.expanduser("~"), ".claude", "scripts", "pylib")
 if os.path.isdir(pylib) and pylib not in sys.path:
     sys.path.insert(0, pylib)
 
-from PIL import Image, ImageChops, ImageDraw  # noqa: E402
+from PIL import Image, ImageChops, ImageDraw, ImageStat  # noqa: E402
 
 
 def image_has_alpha(im):
     return "A" in im.mode or (im.mode == "P" and "transparency" in im.info)
 
 
-def inspect_one(path, compare_to=None, tol=16, diff_out=None):
+def crop_region(im, region):
+    """Cuts [x, y, w, h]; a region outside the image is an error, not silent black."""
+    if not region:
+        return im
+    x, y, w, h = (int(v) for v in region)
+    if x < 0 or y < 0 or w < 1 or h < 1 or x + w > im.width or y + h > im.height:
+        raise ValueError(f"`region` {region} fora da imagem {im.width}x{im.height} (use [x, y, largura, altura]).")
+    return im.crop((x, y, x + w, y + h))
+
+
+def save_image(path, out, region=None, max_edge=None):
+    if os.path.exists(out) and os.path.samefile(path, out):
+        raise ValueError("`saveTo` não pode ser a própria imagem de origem.")
+    with Image.open(path) as src:
+        im = crop_region(src, region)
+        if im.mode == "P":
+            im = im.convert("RGBA" if image_has_alpha(im) else "RGB")
+        if max_edge and max(im.size) > max_edge:
+            scale = max_edge / max(im.size)
+            im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.LANCZOS)
+        if out.lower().endswith((".jpg", ".jpeg", ".ppm", ".bmp")):
+            im = im.convert("RGB")
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        im.save(out)
+        return im.size
+
+
+def color_stats(im, top):
+    """Mean color and the `top` most frequent ones, as #rrggbbaa with their share of the pixels."""
+    rgba = im.convert("RGBA")
+    total = rgba.width * rgba.height
+    ranked = sorted(rgba.getcolors(total), reverse=True)
+    return {
+        "mean": [round(v, 1) for v in ImageStat.Stat(rgba).mean],
+        "distinct": len(ranked),
+        "top": [{"rgba": "#%02x%02x%02x%02x" % c, "pct": round(100.0 * n / total, 2)} for n, c in ranked[:top]],
+    }
+
+
+def inspect_one(path, compare_to=None, tol=16, diff_out=None, region=None, colors=0):
     st = os.stat(path)
-    with Image.open(path) as im:
+    with Image.open(path) as src:
+        im = crop_region(src, region)
         width, height = im.size
-        mode = im.mode
+        mode = src.mode
         has_alpha = image_has_alpha(im)
         info = {
             "path": path,
@@ -30,6 +70,11 @@ def inspect_one(path, compare_to=None, tol=16, diff_out=None):
             "sizeBytes": st.st_size,
             "hasAlpha": bool(has_alpha),
         }
+        if region:
+            info["region"] = region
+            info["fullSize"] = list(src.size)
+        if colors:
+            info["colors"] = color_stats(im, colors)
         if has_alpha:
             rgba = im.convert("RGBA")
             alpha = rgba.getchannel("A")
@@ -47,7 +92,10 @@ def inspect_one(path, compare_to=None, tol=16, diff_out=None):
             info["nonTransparentBbox"] = list(alpha.getbbox()) if alpha.getbbox() else None
 
         if compare_to:
-            with Image.open(compare_to) as ref:
+            with Image.open(compare_to) as ref_src:
+                if region and ref_src.size != src.size:
+                    raise ValueError(f"`region` com tamanhos diferentes: {src.size} e {ref_src.size}.")
+                ref = crop_region(ref_src, region)
                 if ref.size != im.size:
                     info["compare"] = {
                         "sameSize": False,
@@ -164,6 +212,8 @@ def build_contact_sheet(req):
 
 
 def main():
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")  # -I ignores PYTHONUTF8; without this, accents in paths break
     req = json.loads(sys.stdin.read() or "{}")
     op = req.get("op")
     if op == "inspect":
@@ -176,7 +226,12 @@ def main():
         diff_out = req.get("diffOut")
         results = []
         for idx, p in enumerate(paths):
-            results.append(inspect_one(p, compare_to if idx == 0 else None, tol, diff_out if idx == 0 else None))
+            first = idx == 0
+            results.append(inspect_one(p, compare_to if first else None, tol, diff_out if first else None,
+                                       req.get("region"), int(req.get("colors") or 0)))
+        if req.get("saveTo"):
+            size = save_image(paths[0], req["saveTo"], req.get("region"), req.get("maxEdge"))
+            results[0]["saved"] = {"path": req["saveTo"], "width": size[0], "height": size[1]}
         print(json.dumps({"count": len(results), "images": results}, ensure_ascii=False))
     elif op == "contact_sheet":
         print(json.dumps(build_contact_sheet(req), ensure_ascii=False))
