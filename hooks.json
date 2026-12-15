@@ -3,48 +3,18 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "node modules/media-slim/hooks/pre-invocation.mjs",
+        "command": "node --no-warnings modules/shared/hooks/pre-invocation.mjs",
         "timeout": 25
-      },
-      {
-        "type": "command",
-        "command": "node --no-warnings modules/inbox-and-cache-guard/hooks/pre-invocation.mjs",
-        "timeout": 5
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "read_file|view_file",
+        "matcher": "read_file|view_file|invoke_subagent|run_command|swarm",
         "hooks": [
           {
             "type": "command",
-            "command": "node modules/media-slim/hooks/pre-tool-use.mjs",
+            "command": "node --no-warnings modules/shared/hooks/pre-tool-use.mjs",
             "timeout": 15
-          }
-        ]
-      },
-      {
-        "matcher": "invoke_subagent|run_command|swarm",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node modules/model-router/hooks/pre-tool-use.mjs",
-            "timeout": 5
-          }
-        ]
-      },
-      {
-        "matcher": "run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node --no-warnings modules/recomp-lab/hooks/pre-tool-use.mjs",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "command": "node --no-warnings modules/inbox-and-cache-guard/hooks/pre-tool-use.mjs",
-            "timeout": 5
           }
         ]
       }

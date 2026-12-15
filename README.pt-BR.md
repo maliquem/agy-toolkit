@@ -10,12 +10,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/vers%C3%A3o-1.2.0-3b82f6?style=flat-square" alt="Versão 1.2.0" />
+  <img src="https://img.shields.io/badge/vers%C3%A3o-1.2.1-3b82f6?style=flat-square" alt="Versão 1.2.1" />
   <img src="https://img.shields.io/badge/plataforma-Windows-0ea5e9?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/idiomas-PT--BR%20%7C%20EN-22c55e?style=flat-square" alt="Idiomas PT-BR | EN" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/testes-66%2F66%20passando-16a34a?style=flat-square" alt="Testes 66/66 passando" />
+  <img src="https://img.shields.io/badge/testes-70%2F70%20passando-16a34a?style=flat-square" alt="Testes 70/70 passando" />
 </p>
 
 <p align="center">
@@ -240,4 +240,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Executa todas as suítes (`66` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.
+Executa todas as suítes (`70` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.

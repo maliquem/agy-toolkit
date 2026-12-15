@@ -513,7 +513,7 @@ export function launchDepsInstaller(langPref) {
 }
 
 export function buildDiagnosticsText(snap) {
-  let version = '1.2.0';
+  let version = '1.2.1';
   try {
     const pkg = readJsonObjSafe(path.join(PLUGIN_ROOT, 'plugin.json'));
     if (pkg.version) version = String(pkg.version);

@@ -136,14 +136,48 @@ export function classifyTask(input = {}) {
   let hardCeilingTier = 6;
   const reasons = [];
 
-  // 1. Subagent Type & Workspace Context
-  const deepAuditOrRootCause = hasAny(combined, [
-    /(?:\/analise\b|\b(?:auditoria|ponytail-audit|ponytail-review|pre-?merge\s+review|post-?commit\s+review|clean\s+code\s+reviewer|revisao\s+(?:pos-?commit|pre-?merge|do\s+diff)|code\s+review\s+(?:of\s+)?(?:the\s+)?diff|review\s+(?:do|the)\s+diff|deep\s+(?:code\s+)?(?:review|audit)|analise\s+(?:de\s+codigo|do\s+diff|profunda|completa|ponytail)|security\s+audit|deadlock|race\s+condition|data\s+race|memory\s+corruption|use-?after-?free|root\s+cause|causa\s+raiz|heisenbug)\b)/,
+  // Pre-compute cross-cutting signals used by research / read-only / visual caps
+  const workflowReviewOrPerf = hasAny(combined, [
+    /(?:\/(?:analise|auditoria|watcher|desempenho)\b|\b(?:auditoria|ponytail-audit|ponytail-review|pre-?merge\s+review|post-?commit\s+review|clean\s+code\s+reviewer|revisao\s+(?:pos-?commit|pre-?merge|do\s+diff)|code\s+review\s+(?:of\s+)?(?:the\s+)?diff|review\s+(?:do|the)\s+diff|deep\s+(?:code\s+)?(?:review|audit)|analise\s+(?:de\s+codigo|do\s+diff|profunda|completa|ponytail)|watcher|objective\s+(?:task\s+)?watcher|politica\s+do\s+watcher|desempenho|estudo\s+de\s+desempenho|conta\s+do\s+atraso|ficha\s+de\s+ataque|performance\s+(?:study|profiling|optimization|analysis))\b)/,
   ]);
+  const deepAuditOrRootCause =
+    workflowReviewOrPerf ||
+    hasAny(combined, [
+      /\b(?:frametime|frame\s*pacing|profiling|bottleneck|hitches|security\s+audit|deadlock|race\s+condition|data\s+race|memory\s+corruption|use-?after-?free|undefined\s+behavior|segfault|root\s+cause|causa\s+raiz|heisenbug)\b/,
+    ]);
+
+  const readOnlyLookup = hasAny(combined, [
+    /\b(listar|list\s+(?:all\s+)?files|show\s+(?:status|logs?|files?)|status|resumir|resuma|summarize|summary|grep|ripgrep|buscar|search|encontrar|locate|find\s+where|contar|count|check\s+if|verificar\s+se|checar\s+(?:se|porta)|tail|log\s+output|log\s+de\s+build|build\s+log|inspect\s+logs?|ler\s+(?:as\s+)?linhas|read\s+(?:the\s+)?lines|extract\s+snippet|extrair\s+trecho|git\s+(?:status|log|branch)|changelog|versao|version)\b/,
+  ]);
+  const sanitizedForWriteIntent = combined.replace(
+    /\b(?:(?:log|erro|falha|saida|output|status|resumo)\s+(?:de\s+|do\s+)?build|build\s+(?:log|output|error|status|failure))\b/g,
+    ' ',
+  );
+  const writeIntent = hasAny(sanitizedForWriteIntent, [
+    /\b(?:(?:implement|corrig|refator|otimiz|optimiz|arquitet|architect|revis|audit|migr|integr|reescrev|redesenh)\w*|criar|crie|create|build|construir|fix|debug|review|rewrite|escrever\s+(?:codigo|testes|script)|write\s+(?:code|tests?|script)|edit|editar|patch)\b/,
+  ]);
+
+  const uiVisualCheck = hasAny(combined, [
+    /\b(fotografar|take\s+screenshots?|screenshots?|print\s+da\s+tela|agent-desktop|janela\s+escondida|hidden\s+window|alinhamento|check\s+alignment|overlapping|sobreposicao|texto\s+cortado|clipped\s+text|cut-?off\s+text|estado\s+vazio|empty\s+state|hover\/foco|hover\/focus|inspetor\s+(?:visual|telas|de\s+telas|cenas|\d+)|qa\s+visual|visual\s+(?:qa|verifier|check|audit|inspect(?:ion)?|verification|review)|auditor\s+visual|verificador\s+visual|verificacao\s+visual|conferencia\s+visual|telas\s+2d|2d\s+screens?|raw\s+vs\s+composto)\b/,
+  ]);
+  const codeRewriteIntent = hasAny(combined, [
+    /\b(?:(?:implement|refator|reescrev|redesenh)\w*|rewrite|corrig\w*\s+(?:codigo|shader|vulkan|deadlock)|fix\s+(?:code|shader|vulkan|deadlock)|patch\s+c\+\+)\b/,
+  ]);
+
+  const extremeSystems = hasAny(combined, [
+    /\b(psxrecomp|ps2recomp|recomp(?:ilacao|iler)?|dynarec|jit|llvm|mips|r3000a?|r5900|vu0|vu1|spu2|vulkan|spir-?v|glsl|hlsl|wgsl|shader|dma\s+channel|interrupt|vram|bin\/cue|lba|edc\/?ecc|ecc\/edc|endianness|unsafe\s+rust|assembly|inline\s+asm)\b/,
+    /\b(deadlock|race\s+condition|data\s+race|lock-?free|atomicity|atomic\s+commit|mvcc|wal\b|write-?ahead|crash\s+recovery|crc32|snapshot\s+isolation|compaction|distributed\s+lock|memory\s+corruption|use-?after-?free|segfault|undefined\s+behavior|heisenbug)\b/,
+  ]);
+
+  const explicitFlashRequest =
+    /^(?:flash|flash_lite|flash-lite)$/i.test(requestedModel.trim()) || /hydrogen/i.test(requestedModel);
+
+  // 1. Subagent Type & Workspace Context
   if (typeName === 'research') {
     score -= 1;
     reasons.push(msg(lang, 'type=research (somente leitura)', 'type=research (read-only)'));
-    if (!deepAuditOrRootCause) {
+    const criticalSystemsResearch = extremeSystems && !readOnlyLookup && !uiVisualCheck && !explicitFlashRequest;
+    if (!deepAuditOrRootCause && !criticalSystemsResearch) {
       hardCeilingTier = Math.min(hardCeilingTier, 2); // Keep routine read-only research on flash/flash_lite
     }
   }
@@ -160,18 +194,7 @@ export function classifyTask(input = {}) {
   }
 
   // 2. Trivial / Read-only / Mechanical Signals
-  const readOnlyLookup = hasAny(combined, [
-    /\b(listar|list\s+(?:all\s+)?files|show\s+(?:status|logs?|files?)|status|resumir|resuma|summarize|summary|grep|ripgrep|buscar|search|encontrar|locate|find\s+where|contar|count|check\s+if|verificar\s+se|checar\s+(?:se|porta)|tail|log\s+output|log\s+de\s+build|build\s+log|inspect\s+logs?|ler\s+(?:as\s+)?linhas|read\s+(?:the\s+)?lines|extract\s+snippet|extrair\s+trecho|git\s+(?:status|log|branch)|changelog|versao|version)\b/,
-  ]);
-  const sanitizedForWriteIntent = combined.replace(
-    /\b(?:(?:log|erro|falha|saida|output|status|resumo)\s+(?:de\s+|do\s+)?build|build\s+(?:log|output|error|status|failure))\b/g,
-    ' ',
-  );
-  const writeIntent = hasAny(sanitizedForWriteIntent, [
-    /\b(?:(?:implement|corrig|refator|otimiz|optimiz|arquitet|architect|revis|audit|migr|integr|reescrev|redesenh)\w*|criar|crie|create|build|construir|fix|debug|review|rewrite|escrever\s+(?:codigo|testes|script)|write\s+(?:code|tests?|script)|edit|editar|patch)\b/,
-  ]);
-
-  if (readOnlyLookup && !writeIntent) {
+  if (readOnlyLookup && !writeIntent && !deepAuditOrRootCause) {
     score -= 3;
     ceilingTier = Math.min(ceilingTier, 1); // Never waste Neon/Carbon on pure inspection/log summaries
     hardCeilingTier = Math.min(hardCeilingTier, 1);
@@ -188,13 +211,8 @@ export function classifyTask(input = {}) {
   }
 
   // 3. UI / Image / Screenshot Visual Inspection (Hydrogen Medium/High — never pro)
-  const uiVisualCheck = hasAny(combined, [
-    /\b(fotografar|take\s+screenshots?|screenshots?|print\s+da\s+tela|agent-desktop|janela\s+escondida|hidden\s+window|alinhamento|check\s+alignment|overlapping|sobreposicao|texto\s+cortado|clipped\s+text|cut-?off\s+text|estado\s+vazio|empty\s+state|hover\/foco|hover\/focus|inspetor\s+(?:visual|telas|de\s+telas|cenas|\d+)|qa\s+visual|visual\s+(?:qa|verifier|check|audit|inspect(?:ion)?|verification|review)|auditor\s+visual|verificador\s+visual|verificacao\s+visual|conferencia\s+visual|telas\s+2d|2d\s+screens?|raw\s+vs\s+composto)\b/,
-  ]);
-  const codeRewriteIntent = hasAny(combined, [
-    /\b(?:(?:implement|refator|reescrev|redesenh)\w*|rewrite|corrig\w*\s+(?:codigo|shader|vulkan|deadlock)|fix\s+(?:code|shader|vulkan|deadlock)|patch\s+c\+\+)\b/,
-  ]);
-  if (uiVisualCheck && !codeRewriteIntent) {
+  // Review/watcher briefs that merely mention checking visual QA evidence must NOT be capped at flash.
+  if (uiVisualCheck && !codeRewriteIntent && !workflowReviewOrPerf) {
     floorTier = Math.max(floorTier, 1);
     ceilingTier = Math.min(ceilingTier, 2);
     hardCeilingTier = Math.min(hardCeilingTier, 2);
@@ -221,10 +239,6 @@ export function classifyTask(input = {}) {
   }
 
   // 5. High-Criticality Domains -> Floor Neon Medium / Neon High
-  const extremeSystems = hasAny(combined, [
-    /\b(psxrecomp|ps2recomp|recomp(?:ilacao|iler)?|dynarec|jit|llvm|mips|r3000a?|r5900|vu0|vu1|spu2|vulkan|spir-?v|glsl|hlsl|wgsl|shader|dma\s+channel|interrupt|vram|bin\/cue|lba|edc\/?ecc|ecc\/edc|endianness|unsafe\s+rust|assembly|inline\s+asm)\b/,
-    /\b(deadlock|race\s+condition|data\s+race|lock-?free|atomicity|atomic\s+commit|mvcc|wal\b|write-?ahead|crash\s+recovery|crc32|snapshot\s+isolation|compaction|distributed\s+lock|memory\s+corruption|use-?after-?free|segfault|undefined\s+behavior|heisenbug)\b/,
-  ]);
   if (extremeSystems) {
     score += 5;
     floorTier = Math.max(floorTier, 4); // Neon High
@@ -269,13 +283,13 @@ export function classifyTask(input = {}) {
     score += 4;
     floorTier = Math.max(floorTier, 4); // Neon High
     reasons.push(msg(lang, 'revisão profunda (analise/ponytail-review)', 'deep pre-merge review'));
-  } else if (hasAny(combined, [/\b(watcher)\b/])) {
+  } else if (hasAny(combined, [/(?:\/watcher\b|\b(?:watcher|objective\s+(?:task\s+)?watcher)\b)/])) {
     score += 2;
     floorTier = Math.max(floorTier, 3); // Neon Medium (maps to pro for subagents)
     reasons.push(msg(lang, 'verificação objetiva watcher', 'objective watcher verification'));
   }
 
-  if (hasAny(combined, [/\b(desempenho|performance\s+(?:study|profiling|optimization)|cpu\/gpu|frametime|frame\s*pacing|profiling|bottleneck|hitches)\b/])) {
+  if (hasAny(combined, [/(?:\/desempenho\b|\b(?:desempenho|estudo\s+de\s+desempenho|conta\s+do\s+atraso|ficha\s+de\s+ataque|performance\s+(?:study|profiling|optimization|analysis)|cpu\/gpu|frametime|frame\s*pacing|profiling|bottleneck|hitches)\b)/])) {
     score += 3;
     floorTier = Math.max(floorTier, 4); // Neon High
     reasons.push(msg(lang, 'estudo/otimização de desempenho', 'performance study / optimization'));

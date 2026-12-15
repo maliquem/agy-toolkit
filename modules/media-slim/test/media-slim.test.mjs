@@ -230,3 +230,36 @@ test('6. Regression: [full-res] on Turn 1 pins uploads so Turn 2 never compresse
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('7. appendSavingsLog rotates atomically keeping last keepLines entries, recovers stale lock, and leaves no temp files', async () => {
+  const { appendSavingsLog } = await import('../lib/media.mjs');
+  const tmp = makeTempDir('media-slim-rot-');
+  process.env.PLUGIN_DATA = tmp;
+  try {
+    const logPath = path.join(tmp, 'savings.jsonl');
+    const lockPath = `${logPath}.rot.lock`;
+
+    // Seed stale lock (>10s old) to ensure stale lock recovery works
+    fs.writeFileSync(lockPath, '', 'utf8');
+    const oldDate = new Date(Date.now() - 25_000);
+    fs.utimesSync(lockPath, oldDate, oldDate);
+
+    // Seed 8 entries exceeding small custom maxBytes threshold
+    for (let i = 1; i <= 8; i++) {
+      appendSavingsLog({ kind: 'read_file_image', file: `img_${i}.png`, beforeBytes: 1000 * i, afterBytes: 200 * i, savedPct: 80 }, { maxBytes: 10_000, keepLines: 3 });
+    }
+    // Trigger rotation on 9th write with maxBytes=200 and keepLines=3 (keeps 6, 7, 8 + appends 9 -> 4 lines total)
+    appendSavingsLog({ kind: 'read_file_image', file: 'img_9.png', beforeBytes: 9000, afterBytes: 1800, savedPct: 80 }, { maxBytes: 200, keepLines: 3 });
+
+    const lines = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.deepEqual(
+      lines.map((x) => x.file),
+      ['img_6.png', 'img_7.png', 'img_8.png', 'img_9.png'],
+    );
+    const leftovers = fs.readdirSync(tmp).filter((n) => n !== 'savings.jsonl');
+    assert.deepEqual(leftovers, [], 'atomic rotation must not leave .tmp or .rot.lock files behind');
+  } finally {
+    delete process.env.PLUGIN_DATA;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -916,3 +916,88 @@ test('15. bundled medir.py tells a real difference from noise and stops on a fai
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('16. recomp-lab prunes finished background jobs by max cap and TTL without evicting active jobs', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila6-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-prune-'));
+  const child = spawn(process.execPath, ['bin/server.mjs'], {
+    cwd: PLUGIN_ROOT,
+    env: {
+      ...process.env,
+      FILA_BUILD_DIR: tmpFila,
+      RECOMP_LAB_SCRIPTS_DIR: emptyScripts,
+      RECOMP_LAB_REPLY_MS: '120',
+      RECOMP_LAB_MAX_FINISHED_JOBS: '2',
+      RECOMP_LAB_JOB_TTL_MS: '600',
+    },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  try {
+    const waiting = new Map();
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const parts = buf.split(/\r?\n/);
+      buf = parts.pop() || '';
+      for (const p of parts.filter(Boolean)) {
+        const msg = JSON.parse(p);
+        waiting.get(msg.id)?.(msg.error ? { error: msg.error.message } : JSON.parse(msg.result.content[0].text));
+      }
+    });
+    let id = 0;
+    const call = (name, args) =>
+      new Promise((resolve) => {
+        waiting.set(++id, resolve);
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n');
+      });
+    const startSlow = (ms, tag, peso = 1) =>
+      call('build_and_test', {
+        cwd: PLUGIN_ROOT,
+        peso,
+        command: 'node',
+        args: ['-e', `setTimeout(() => { console.log("${tag}"); process.exit(0); }, ${ms})`],
+        timeoutSec: 30,
+      });
+
+    // Start an active long-running job (1 pt) that must NEVER be evicted while running
+    const active = await startSlow(1400, 'still-alive', 1);
+    assert.equal(active.running, true);
+
+    // Finish 3 short background jobs (exceeding MAX_FINISHED_JOBS=2) -> j1 must be evicted, j2 & j3 retained
+    const j1 = await startSlow(220, 'job-1', 1);
+    let r1 = j1;
+    while (r1.running) r1 = await call('queue_status', { jobId: j1.jobId });
+    assert.equal(r1.ok, true);
+
+    const j2 = await startSlow(220, 'job-2', 1);
+    let r2 = j2;
+    while (r2.running) r2 = await call('queue_status', { jobId: j2.jobId });
+    assert.equal(r2.ok, true);
+
+    const j3 = await startSlow(220, 'job-3', 1);
+    let r3 = j3;
+    while (r3.running) r3 = await call('queue_status', { jobId: j3.jobId });
+    assert.equal(r3.ok, true);
+
+    assert.match((await call('queue_status', { jobId: j1.jobId })).error || '', /Unknown jobId/, 'oldest finished job beyond cap must be evicted');
+    assert.equal((await call('queue_status', { jobId: j2.jobId })).ok, true, '2nd recent finished job stays readable');
+    assert.equal((await call('queue_status', { jobId: j3.jobId })).ok, true, 'newest finished job stays readable');
+
+    // Active job started earlier must still be tracked and finish cleanly
+    let rActive = active;
+    while (rActive.running) rActive = await call('queue_status', { jobId: active.jobId });
+    assert.equal(rActive.ok, true);
+    assert.ok(rActive.tail.includes('still-alive'));
+
+    // Wait past RECOMP_LAB_JOB_TTL_MS (600ms) -> finished jobs expire by TTL
+    await new Promise((r) => setTimeout(r, 700));
+    assert.match((await call('queue_status', { jobId: j3.jobId })).error || '', /Unknown jobId/, 'TTL-expired finished job must be pruned');
+
+    child.stdin.end();
+    await new Promise((r) => child.once('close', r));
+  } finally {
+    child.kill();
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});

@@ -8,8 +8,26 @@ import { resolveLanguage } from '../../shared/settings.mjs';
 // Clients give up on long calls (Antigravity: 3 min) and then cancel them, which kills the build.
 // Answer before that with a jobId and let the job go on.
 const REPLY_MS = Number(process.env.RECOMP_LAB_REPLY_MS) || 150_000;
+const JOB_TTL_MS = Math.max(100, Number(process.env.RECOMP_LAB_JOB_TTL_MS) || 30 * 60 * 1000);
+const MAX_FINISHED_JOBS = Math.max(1, Math.trunc(Number(process.env.RECOMP_LAB_MAX_FINISHED_JOBS) || 32));
 const RUNNERS = { build_and_test: buildAndTest, game_smoke: gameSmoke, perf_run: perfRun };
 const jobs = new Map();
+
+function pruneFinishedJobs(now = Date.now()) {
+  const finishedIds = [];
+  for (const [id, job] of jobs) {
+    if (!job.finishedAt) continue;
+    if (now - job.finishedAt > JOB_TTL_MS) {
+      jobs.delete(id);
+    } else {
+      finishedIds.push(id);
+    }
+  }
+  while (finishedIds.length > MAX_FINISHED_JOBS) {
+    const oldestId = finishedIds.shift();
+    if (oldestId !== undefined) jobs.delete(oldestId);
+  }
+}
 
 function summarizeLabActivity(name, args, data) {
   const isEn = resolveLanguage() === 'en';
@@ -157,6 +175,7 @@ async function resultOrJobId(job) {
     clearTimeout(timer);
   }
   jobs.set(job.id, job);
+  pruneFinishedJobs();
   return {
     running: true,
     jobId: job.id,
@@ -169,15 +188,20 @@ async function resultOrJobId(job) {
 }
 
 async function callTool(name, args, ctrl) {
+  pruneFinishedJobs();
   if (Object.hasOwn(RUNNERS, name)) {
-    const promise = runLogged(name, args, ctrl.signal);
-    promise.catch(() => {}); // a job may fail while no call is waiting for it; queue_status reports it later
-    return resultOrJobId({ id: crypto.randomUUID().slice(0, 8), name, ctrl, promise, started: Date.now() });
+    const job = { id: crypto.randomUUID().slice(0, 8), name, ctrl, promise: null, started: Date.now(), finishedAt: 0 };
+    job.promise = runLogged(name, args, ctrl.signal).finally(() => {
+      job.finishedAt = Date.now();
+      pruneFinishedJobs();
+    });
+    job.promise.catch(() => {}); // a job may fail while no call is waiting for it; queue_status reports it later
+    return resultOrJobId(job);
   }
   if (name !== 'queue_status') throw new Error(`Unknown tool: ${name}`);
   if (args.jobId) {
     const job = jobs.get(String(args.jobId));
-    if (!job) throw new Error(`Unknown jobId: ${args.jobId} (jobs end when the server restarts).`);
+    if (!job) throw new Error(`Unknown jobId: ${args.jobId} (jobs end when the server restarts or expire after completion).`);
     // Stop in the app cancels this wait, not the original call: it must still stop the job.
     ctrl.signal.addEventListener('abort', () => job.ctrl.abort(), { once: true });
     return resultOrJobId(job);
@@ -223,7 +247,7 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'recomp-lab', version: '1.0.0' },
+        serverInfo: { name: 'recomp-lab', version: '1.2.1' },
       });
     } else if (method === 'notifications/initialized') {
       // no-op

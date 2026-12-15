@@ -448,3 +448,87 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
   }
 });
 
+
+test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep systems research with TypeName="research" never get clamped to flash', () => {
+  // Full verbatim /watcher brief (TypeName="research", Model="inherit", includes git status, build log, and UI check clause)
+  const watcherFull = classifyTask({
+    role: 'Objective Task Watcher',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    parentModel: 'gemini-4-neon-high',
+    prompt: [
+      'Repositório: K:\\src\\Prisma',
+      'Evidências declaradas: git status --short limpo, log de build: out.log',
+      'Política do Watcher (só leitura — não editar arquivos nem rodar builds):',
+      '1. Verifique os arquivos alterados e as saídas reais de teste/build antes de contestar qualquer item.',
+      '2. Conteste SOMENTE lacunas objetivas comprovadas, incluindo alteração de UI/layout/texto sem evidência de conferência visual por subagente (alinhamento de UI/textos, sobreposição e corte).',
+    ].join('\n'),
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(watcherFull.subagentModel, 'pro');
+  assert.ok(watcherFull.tierIndex >= 3, `expected Neon Medium+, got ${watcherFull.modelId}`);
+
+  const watcherHookOut = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'research',
+          Model: 'inherit',
+          Role: 'Objective Task Watcher',
+          Prompt: 'Política do Watcher (só leitura): Verifique os arquivos alterados e conferência visual (alinhamento e sobreposição).',
+        },
+      },
+      modelName: 'gemini-4-neon-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(watcherHookOut.overwrite, undefined, 'watcher inheriting from pro parent must not be downgraded to flash');
+
+  // Full /analise brief mentioning visual QA check clause stays on Neon High+ (pro)
+  const analiseFull = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'pro',
+    prompt: '/analise — pre-merge review (ponytail-review). Duas partes: "Fez o que ela pediu" (se UI tocada=sim, conferir evidência de verificação visual) e "Qualidade".',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(analiseFull.subagentModel, 'pro');
+  assert.ok(analiseFull.tierIndex >= 4);
+
+  // /desempenho study research subagent stays on Neon High (pro)
+  const perfStudy = classifyTask({
+    role: 'Vulkan Performance Researcher',
+    typeName: 'research',
+    requestedModel: 'pro',
+    prompt: 'Estudo de desempenho (/desempenho): meça onde o tempo vai por passe no GS Vulkan e feche a conta do atraso contra a referência.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(perfStudy.subagentModel, 'pro');
+  assert.ok(perfStudy.tierIndex >= 4);
+
+  // Deep systems research without explicit flash cap stays on pro, while explicit Model="flash" lookup respects flash
+  const deepSys = classifyTask({
+    role: 'SPU2 DMA Analyzer',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    parentModel: 'gemini-4-neon-high',
+    prompt: 'Analise a sincronização de DMA do SPU2 e interrupções R5900 no ps2recomp.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(deepSys.subagentModel, 'pro');
+
+  const explicitFlashSys = classifyTask({
+    role: 'Quick Symbol Finder',
+    typeName: 'research',
+    requestedModel: 'flash',
+    prompt: 'Explique onde a struct do SPU2 está declarada no ps2recomp.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(explicitFlashSys.subagentModel, 'flash');
+});

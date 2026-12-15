@@ -115,13 +115,42 @@ export function readLatestContextMetrics(transcriptPath) {
   }
 }
 
+const FAST_HELP_OR_SELFTEST_RE =
+  /(?:^|\s)(-Acao\s+(?:selftest|restaurar)|--selftest|--help|-h|--version|-V)(?:\s|$)/i;
+
 export const LONG_WAIT_CMD_RE =
-  /\b(preparo-medicao\.ps1|(?:fila-build\.ps1|fila-exec\.mjs)\b.*(?:-Sozinho|--sozinho|\b(?:cargo|cmake|ninja|msbuild|medir\.py)\b)|medir\.py\b)/i;
+  /\b(preparo-medicao\.ps1|medir\.py|(?:fila-build\.ps1|fila-exec\.mjs)\b.*(?:-Sozinho|--sozinho|\b(?:cargo|cmake|ctest|ninja|msbuild|medir\.py|preparo-medicao\.ps1)\b)|cargo(?:\.exe)?\s+(?:[-+]\S+\s+)*(?:build|b|test|t|bench|check|clippy)\b|cmake(?:\.exe)?\s+--build\b|ctest(?:\.exe)?\b|ninja(?:\.exe)?\b|msbuild(?:\.exe)?\b)/i;
+
+/**
+ * Decodes the inner shell command when `recomp-lab` wraps `run_command` via `fila-exec.mjs --cmd-b64 <base64>`.
+ */
+export function decodeFilaCmdB64(commandLine) {
+  const s = String(commandLine || '');
+  const m = s.match(/fila-exec\.mjs["']?\s+[^\r\n]*?--cmd-b64\s+([A-Za-z0-9+/=]+)(?:\s|$)/i);
+  if (!m) return '';
+  try {
+    const rawB64 = m[1];
+    if (rawB64.length % 4 !== 0) return '';
+    const buf = Buffer.from(rawB64, 'base64');
+    if (buf.length === 0) return '';
+    return buf.toString('utf8').trim();
+  } catch {
+    return '';
+  }
+}
 
 export function isLongBlockingCommand(commandLine) {
-  const s = String(commandLine || '');
+  const s = String(commandLine || '').trim();
   if (!s) return false;
-  // Ignore fast selftest/help/status checks
-  if (/(?:^|\s)(-Acao\s+(?:selftest|restaurar)|--selftest|--help|-h)(?:\s|$)/i.test(s)) return false;
+  // Ignore fast selftest/help/version/status checks
+  if (FAST_HELP_OR_SELFTEST_RE.test(s)) return false;
+
+  const decoded = decodeFilaCmdB64(s);
+  if (decoded) {
+    if (FAST_HELP_OR_SELFTEST_RE.test(decoded)) return false;
+    if (LONG_WAIT_CMD_RE.test(decoded)) return true;
+    return /\bfila-exec\.mjs\b.*--sozinho\b/i.test(s);
+  }
+
   return LONG_WAIT_CMD_RE.test(s);
 }

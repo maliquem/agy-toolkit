@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  decodeFilaCmdB64,
   isLongBlockingCommand,
   loadConfig,
   readLatestContextMetrics,
@@ -28,12 +29,13 @@ export function processPreToolUse(payload = {}, options = {}) {
   if (metrics.totalTokens < config.longCmdMinTokens) return allow;
 
   const kTok = Math.round(metrics.totalTokens / 1000);
+  const displayCmd = decodeFilaCmdB64(cmd) || cmd;
   logActivity({
     module: 'cache-guard',
     action: 'long_cmd_warn',
     status: 'warn',
     title: `Comando longo em ~${kTok}K`,
-    detail: cmd.slice(0, 140),
+    detail: displayCmd.slice(0, 140),
   });
   return {
     decision: 'allow',

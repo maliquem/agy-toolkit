@@ -10,12 +10,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.2.0-3b82f6?style=flat-square" alt="Version 1.2.0" />
+  <img src="https://img.shields.io/badge/version-1.2.1-3b82f6?style=flat-square" alt="Version 1.2.1" />
   <img src="https://img.shields.io/badge/platform-Windows-0ea5e9?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/tests-66%2F66%20passing-16a34a?style=flat-square" alt="Tests 66/66 passing" />
+  <img src="https://img.shields.io/badge/tests-70%2F70%20passing-16a34a?style=flat-square" alt="Tests 70/70 passing" />
 </p>
 
 <p align="center">
@@ -240,4 +240,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Runs every test suite (`66` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.
+Runs every test suite (`70` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.

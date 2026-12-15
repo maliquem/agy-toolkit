@@ -27,6 +27,8 @@ export const DEFAULT_CONFIG = Object.freeze({
 export const FULL_RES_PROMPT_RE = /\[(full-res|no-slim|original-img)\]/i;
 export const FULL_RES_PATH_RE = /(?:^|[\\/._-])(ocr(?:_1x|_raw)?|full[-_]?res|1x_nativo|gold(?:en)?|ouro|dourad[oa]|gs-dumps-ref)(?:$|[\\/._-])/i;
 
+const SAVINGS_ROTATE_LOCK_STALE_MS = 10_000;
+
 export function loadConfig() {
   const cfgDir = process.env.AGY_TOOLKIT_CONFIG_DIR || path.join(os.homedir(), '.gemini', 'config');
   const cfgPath = path.join(cfgDir, 'media-slim.json');
@@ -326,15 +328,54 @@ export function pruneImageCache(cacheDir) {
   }
 }
 
-export function appendSavingsLog(entry) {
+function acquireSavingsRotateLock(lockPath) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx');
+      fs.closeSync(fd);
+      return true;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') return false;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > SAVINGS_ROTATE_LOCK_STALE_MS) {
+          fs.rmSync(lockPath, { force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+export function appendSavingsLog(entry, { maxBytes = 256 * 1024, keepLines = 200 } = {}) {
   try {
     const logPath = path.join(getPluginDataDir(), 'savings.jsonl');
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     try {
       const st = fs.statSync(logPath);
-      if (st.size > 256 * 1024) {
-        const lines = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/);
-        fs.writeFileSync(logPath, lines.slice(-200).join('\n') + '\n', 'utf8');
+      if (st.size > maxBytes) {
+        const lockPath = `${logPath}.rot.lock`;
+        if (acquireSavingsRotateLock(lockPath)) {
+          try {
+            const freshSt = fs.statSync(logPath);
+            if (freshSt.size > maxBytes) {
+              const lines = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/).filter(Boolean);
+              const tmp = `${logPath}.${process.pid}.${Date.now()}.tmp`;
+              fs.writeFileSync(tmp, lines.slice(-keepLines).join('\n') + '\n', 'utf8');
+              replaceFileAtomic(tmp, logPath);
+            }
+          } finally {
+            try {
+              fs.rmSync(lockPath, { force: true });
+            } catch {
+              // ignore
+            }
+          }
+        }
       }
     } catch {
       // ignore if file does not exist yet
