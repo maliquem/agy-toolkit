@@ -159,6 +159,9 @@ const TOOLS = [
   },
 ];
 
+// Hosts with native search (Claude) list only the tools they lack.
+const ONLY = (process.env.AGY_TOOLKIT_TOOLS || '').split(',').map((s) => s.trim()).filter(Boolean);
+
 function writeResponse(id, result, error) {
   if (id === undefined || id === null) return;
   const msg = error
@@ -193,7 +196,7 @@ rl.on('line', async (line) => {
     } else if (method === 'ping') {
       writeResponse(id, {});
     } else if (method === 'tools/list') {
-      writeResponse(id, { tools: TOOLS });
+      writeResponse(id, { tools: ONLY.length ? TOOLS.filter((t) => ONLY.includes(t.name)) : TOOLS });
     } else if (method === 'tools/call') {
       const name = params?.name;
       const args = params?.arguments || {};
