@@ -20,7 +20,7 @@ test('claude skills are in sync with skills/', () => {
 
 test('marketplace points to existing files and pins no version', () => {
   const plugin = json('.claude-plugin/marketplace.json').plugins[0];
-  // No version: Claude then uses the commit SHA, so every commit reaches whoever installed it.
+  // No version here: Claude reads it from the root plugin.json, so there is a single number to bump.
   assert.equal(plugin.version, undefined);
   for (const s of plugin.skills) assert.ok(fs.existsSync(path.join(ROOT, s, 'SKILL.md')), s);
   assert.ok(fs.existsSync(path.join(ROOT, plugin.mcpServers)));

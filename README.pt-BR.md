@@ -208,6 +208,7 @@ claude plugin install agy-toolkit@agy-toolkit
 - **Servidores MCP:** `windows`, `tools` (`img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`) e `perfhelper` (precisa do `perfhelper` no `PATH`).
 - **9 skills:** todas menos `analise` e `auditoria`, que têm plugins próprios no Claude. Geradas a partir de `skills/` por `node scripts/build-claude-skills.mjs`; rodar depois de editar uma skill original.
 - **Scripts externos:** `game_smoke` precisa de `jogo.py`, `perf_run` de `medir.py` e `preparo-medicao.ps1`, em `~/.claude/scripts/`. O plugin do Claude não os instala; o `preparo-medicao.ps1` é copiado por `scripts/install.ps1`.
+- **Atualizações:** o Claude lê a versão do `plugin.json` da raiz. Subir esse número a cada entrega, senão quem instalou pelo GitHub fica na cópia antiga.
 - **Só no Antigravity:** monitor ao vivo, model router, media slim e guardas de KV cache e inbox.
 
 ---
