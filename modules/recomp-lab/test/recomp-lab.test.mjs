@@ -412,13 +412,24 @@ test('10. PreToolUse hook detects heavy unqueued builds, skips safe commands, an
   assert.equal(detectHeavyBuildCommand('rtk cargo +nightly clippy --all-targets')?.tipo, 'Build');
   assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -Command "ninja -C out"')?.tipo, 'Build');
   assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -ExecutionPolicy Bypass -Command "try { cargo test } finally { Pop-Location }"')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('try { cargo test; Write-Host ok } finally { Pop-Location }')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('if (Test-Path (Join-Path $a $b)) { cmake --build out; exit 1 }')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('cmd /c "cargo test" 2>&1')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "cmake --build out" > build.log')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('pwsh -File ~/.claude/scripts/preparo-medicao.ps1 -Acao executar -- python medir.py')?.tipo, 'Medição');
+  assert.equal(detectHeavyBuildCommand('git commit -m "fix fila-exec.mjs" && cargo build')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('go test -v ./... && pytest -v && cargo test -v && ninja -v && cmake --build out -v')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('cargo -q test --workspace')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('go -C subdir test -v ./...')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('./scripts/build.ps1')?.tipo, 'Build');
+  assert.equal(detectHeavyBuildCommand('.\\scripts\\verify.cmd')?.tipo, 'Teste');
   assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -File scripts/run-tests.ps1')?.tipo, 'Teste');
   assert.equal(detectHeavyBuildCommand('node --test modules/recomp-lab/test/recomp-lab.test.mjs')?.tipo, 'Teste');
   assert.equal(detectHeavyBuildCommand('node scripts/run-tests.mjs')?.tipo, 'Teste');
   assert.equal(detectHeavyBuildCommand('npm test')?.tipo, 'Teste');
   assert.equal(detectHeavyBuildCommand('npm run build')?.tipo, 'Build');
   assert.equal(detectHeavyBuildCommand('npx vitest run')?.tipo, 'Teste');
-  assert.equal(detectHeavyBuildCommand('pytest -q')?.tipo, 'Teste');
+  assert.equal(detectHeavyBuildCommand('pytest -v -q')?.tipo, 'Teste');
   assert.equal(detectHeavyBuildCommand('python -m pytest tests/')?.tipo, 'Teste');
   assert.equal(detectHeavyBuildCommand('python scratch/run_phase2_gates.py')?.tipo, 'Teste');
   assert.equal(detectHeavyBuildCommand('go test ./...')?.tipo, 'Teste');
@@ -434,10 +445,13 @@ test('10. PreToolUse hook detects heavy unqueued builds, skips safe commands, an
   assert.equal(detectHeavyBuildCommand('rg -n "cargo test" modules/'), null);
   assert.equal(detectHeavyBuildCommand('cmake --version'), null);
   assert.equal(detectHeavyBuildCommand('cargo test --help'), null);
+  assert.equal(detectHeavyBuildCommand('python -V'), null);
+  assert.equal(detectHeavyBuildCommand('gcc -v'), null);
   assert.equal(detectHeavyBuildCommand('node -e "console.log(1)"'), null);
   assert.equal(detectHeavyBuildCommand('python -c "print(1)"'), null);
   assert.equal(detectHeavyBuildCommand('Get-Item build/Busin0Recomp.exe'), null);
   assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -File scripts/install.ps1 -Yes'), null);
+  assert.equal(detectHeavyBuildCommand('pwsh -NoProfile -File ~/.claude/scripts/preparo-medicao.ps1 -Acao restaurar'), null);
   assert.equal(detectHeavyBuildCommand('pwsh -File ~/.claude/scripts/fila-build.ps1 cmake --build out'), null);
   assert.equal(detectHeavyBuildCommand('cmake --build out', 'rodar direto [no-queue]'), null);
 
@@ -553,6 +567,31 @@ test('11. default Build/Teste jobs serialize exclusively (4/4), preserve cross-f
     const b1End = evs.find((e) => e.tag === 'B1' && e.ev === 'end').ts;
     const t2Start = evs.find((e) => e.tag === 'T2' && e.ev === 'start').ts;
     assert.ok(t2Start >= b1End, `Expected T2 (${t2Start}) to wait until B1 ended (${b1End})`);
+
+    // Head-of-line order: a 2pt job arriving after a 4pt waiter must NOT jump ahead while a 2pt job runs
+    const order = [];
+    const holder = await acquireQueueSlot({ nome: 'holder-2', peso: 2, pollMs: 30 });
+    const waiter4 = acquireQueueSlot({ nome: 'waiter-4', peso: 4, pollMs: 30 }).then((s) => {
+      order.push('waiter-4');
+      s.release(0);
+    });
+    await new Promise((r) => setTimeout(r, 45));
+    const waiter2 = acquireQueueSlot({ nome: 'waiter-2', peso: 2, pollMs: 30 }).then((s) => {
+      order.push('waiter-2');
+      s.release(0);
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(order, [], 'waiter-2 must not jump ahead of earlier waiter-4');
+    holder.release(0);
+    await Promise.all([waiter4, waiter2]);
+    assert.deepEqual(order, ['waiter-4', 'waiter-2']);
+
+    // Pre-aborted signal returns cancelled without spawning
+    const preCtrl = new AbortController();
+    preCtrl.abort();
+    const preRun = await runSpawnAsync('node', ['-e', 'process.exit(0)'], { signal: preCtrl.signal });
+    assert.equal(preRun.ok, false);
+    assert.equal(preRun.exitCode, 130);
   } finally {
     if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
     else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
@@ -632,6 +671,39 @@ test('12. MCP notifications/cancelled terminates running build_and_test and rele
     assert.equal(parsed.ok, false);
     assert.equal(parsed.exitCode, 130);
     assert.equal(fs.readdirSync(path.join(tmpFila, 'fichas')).filter((f) => f.endsWith('.json')).length, 0);
+
+    // Also test cancelling while waiting in queue (espera) before spawning
+    fs.writeFileSync(path.join(tmpFila, 'pausa'), '');
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'build_and_test',
+          arguments: { cwd: PLUGIN_ROOT, name: 'cancel-waiting', command: 'node', args: ['-e', 'process.exit(0)'], timeoutSec: 30 },
+        },
+      }) + '\n',
+    );
+    const waitDead = Date.now() + 3000;
+    let waitSeen = false;
+    while (Date.now() < waitDead) {
+      if (fs.readdirSync(path.join(tmpFila, 'fichas')).some((f) => f.endsWith('.json'))) {
+        waitSeen = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(waitSeen, true);
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 3 } }) + '\n');
+    const waitResDead = Date.now() + 3000;
+    while (Date.now() < waitResDead && !lines.some((m) => m.id === 3)) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const waitCallRes = lines.find((m) => m.id === 3);
+    assert.ok(waitCallRes?.error, 'expected aborted error response when cancelled while waiting');
+    assert.equal(fs.readdirSync(path.join(tmpFila, 'fichas')).filter((f) => f.endsWith('.json')).length, 0);
+    fs.rmSync(path.join(tmpFila, 'pausa'), { force: true });
 
     child.stdin.end();
     await new Promise((r) => child.once('close', r));

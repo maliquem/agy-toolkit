@@ -45,7 +45,7 @@ export function readTextAutoBom(filePath) {
   return buf.toString('utf8').replace(/^\uFEFF/, '');
 }
 
-function writeJsonAtomicSync(filePath, obj) {
+function writeJsonAtomicSync(filePath, obj, { allowCopyFallback = true } = {}) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${crypto.randomUUID().slice(0, 6)}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
@@ -65,7 +65,9 @@ function writeJsonAtomicSync(filePath, obj) {
     }
   }
   try {
-    fs.copyFileSync(tmp, filePath);
+    if (allowCopyFallback) {
+      fs.copyFileSync(tmp, filePath);
+    }
   } finally {
     fs.rmSync(tmp, { force: true });
   }
@@ -235,13 +237,28 @@ function tryAcquireClaimLock(lockDir) {
         if (Date.now() - st.mtimeMs > CLAIM_LOCK_STALE_MS) stale = true;
       }
       if (stale) {
-        // Atomically rename stale lock dir first so two contenders never delete a fresh lock
-        const staleTmp = `${lockDir}.stale.${process.pid}.${Date.now()}`;
+        // Reconfirm staleness right before atomic rename + add UUID to avoid contender collision
+        let stillStale = false;
         try {
-          fs.renameSync(lockDir, staleTmp);
-          fs.rmSync(staleTmp, { recursive: true, force: true });
+          if (fs.existsSync(ownerFile)) {
+            const freshOwner = JSON.parse(readTextAutoBom(ownerFile));
+            const freshAge = Date.now() - Number(freshOwner?.at || 0);
+            stillStale = !isPidAlive(freshOwner?.pid) || freshAge > CLAIM_LOCK_STALE_MS;
+          } else {
+            const freshSt = fs.statSync(lockDir);
+            stillStale = Date.now() - freshSt.mtimeMs > CLAIM_LOCK_STALE_MS;
+          }
         } catch {
-          // Another contender already renamed or released lockDir
+          stillStale = false;
+        }
+        if (stillStale) {
+          const staleTmp = `${lockDir}.stale.${process.pid}.${Date.now()}.${crypto.randomUUID().slice(0, 6)}`;
+          try {
+            fs.renameSync(lockDir, staleTmp);
+            fs.rmSync(staleTmp, { recursive: true, force: true });
+          } catch {
+            // Another contender already renamed or released lockDir
+          }
         }
       }
     } catch {
@@ -279,7 +296,8 @@ async function withClaimLock(lockDir, fn, waitMs = 5000) {
 function listLiveFichasAndPruneDead(fichasDir, selfId) {
   const running = [];
   const waiting = [];
-  if (!fs.existsSync(fichasDir)) return { running, waiting };
+  let hasUnreadableRecent = false;
+  if (!fs.existsSync(fichasDir)) return { running, waiting, hasUnreadableRecent };
 
   for (const f of fs.readdirSync(fichasDir)) {
     if (!f.endsWith('.json')) continue;
@@ -287,7 +305,15 @@ function listLiveFichasAndPruneDead(fichasDir, selfId) {
     let parsed;
     try {
       parsed = JSON.parse(readTextAutoBom(full));
-    } catch {
+    } catch (err) {
+      try {
+        const st = fs.statSync(full);
+        if (err?.code === 'EBUSY' || err?.code === 'EPERM' || Date.now() - st.mtimeMs < 5000) {
+          hasUnreadableRecent = true;
+        }
+      } catch {
+        // file removed concurrently
+      }
       continue;
     }
     const item = normalizeFicha(parsed, f.replace(/\.json$/i, ''));
@@ -306,7 +332,7 @@ function listLiveFichasAndPruneDead(fichasDir, selfId) {
     if (item.isRunning) running.push(item);
     else waiting.push(item);
   }
-  return { running, waiting };
+  return { running, waiting, hasUnreadableRecent };
 }
 
 function countLegacyLockPoints(dir) {
@@ -458,7 +484,8 @@ export async function acquireQueueSlot(opts = {}) {
 
       const claimed = await withClaimLock(lockDir, () => {
         if (fs.existsSync(path.join(dir, 'pausa'))) return false;
-        const { running, waiting } = listLiveFichasAndPruneDead(fichasDir, id);
+        const { running, waiting, hasUnreadableRecent } = listLiveFichasAndPruneDead(fichasDir, id);
+        if (hasUnreadableRecent) return false;
         const usedPoints =
           countLegacyLockPoints(dir) + running.reduce((sum, item) => sum + item.peso, 0);
 
@@ -485,12 +512,16 @@ export async function acquireQueueSlot(opts = {}) {
           const cp = Number(childPid);
           if (!Number.isInteger(cp) || cp <= 0) return;
           try {
-            writeJsonAtomicSync(fichaPath, {
-              ...baseFicha,
-              childPid: cp,
-              estado: 'rodando',
-              inicio: new Date(startedAtMs).toISOString(),
-            });
+            writeJsonAtomicSync(
+              fichaPath,
+              {
+                ...baseFicha,
+                childPid: cp,
+                estado: 'rodando',
+                inicio: new Date(startedAtMs).toISOString(),
+              },
+              { allowCopyFallback: false },
+            );
           } catch {
             // non-fatal
           }
@@ -582,12 +613,17 @@ const SKIP_INSPECT_CMDS = new Set([
 
 const PS_VALUE_FLAGS =
   '(?:-(?:ExecutionPolicy|ep|WindowStyle|WorkingDirectory|wd|ConfigurationName|OutputFormat|InputFormat|Version|SettingsFile)\\s+(?:"[^"]*"|\'[^\']*\'|\\S+)|-\\S+)';
+const CMD_SHELL_BIN = '(?:"[^"]*\\\\cmd(?:\\.exe)?"|\'[^\']*\\\\cmd(?:\\.exe)?\'|(?:[A-Za-z]:\\\\[^\\s"]*\\\\)?cmd(?:\\.exe)?)';
+const PS_SHELL_BIN =
+  '(?:"[^"]*[\\\\/](?:pwsh|powershell)(?:\\.exe)?"|\'[^\']*[\\\\/](?:pwsh|powershell)(?:\\.exe)?\'|(?:[^\\s"\']*[\\\\/])?(?:pwsh|powershell)(?:\\.exe)?)';
+const POSIX_SHELL_BIN = '(?:"[^"]*\\/(?:bash|sh|zsh)"|\'[^\']*\\/(?:bash|sh|zsh)\'|(?:[^\\s"\']*\\/)?(?:bash|sh|zsh))';
+
 const SHELL_UNWRAP_RE = new RegExp(
-  `^(?:(?:cmd(?:\\.exe)?)\\s+(?:\\/[dqsa]\\s+)*\\/c|(?:pwsh|powershell)(?:\\.exe)?(?:\\s+${PS_VALUE_FLAGS})*\\s+-(?:Command|c)|(?:bash|sh|zsh)(?:\\s+-\\w+)*\\s+-lc?)\\s+([\\s\\S]+)$`,
+  `^(?:${CMD_SHELL_BIN}\\s+(?:\\/[dqsa]\\s+)*\\/c|${PS_SHELL_BIN}(?:\\s+${PS_VALUE_FLAGS})*\\s+-(?:Command|c)|${POSIX_SHELL_BIN}(?:\\s+-\\w+)*\\s+-lc?)\\s+([\\s\\S]+)$`,
   'i',
 );
 const PS_FILE_RE = new RegExp(
-  `^(?:pwsh|powershell)(?:\\.exe)?(?:\\s+${PS_VALUE_FLAGS})*\\s+-File\\s+("[^"]+"|'[^']+'|\\S+)([\\s\\S]*)$`,
+  `^${PS_SHELL_BIN}(?:\\s+${PS_VALUE_FLAGS})*\\s+-File\\s+("[^"]+"|'[^']+'|\\S+)([\\s\\S]*)$`,
   'i',
 );
 
@@ -606,6 +642,8 @@ function splitTopLevelSegments(cmd) {
   let cur = '';
   let quote = '';
   let escaped = false;
+  let braceDepth = 0;
+  let parenDepth = 0;
 
   for (let i = 0; i < cmd.length; i++) {
     const ch = cmd[i];
@@ -629,17 +667,39 @@ function splitTopLevelSegments(cmd) {
       cur += ch;
       continue;
     }
-    const two = cmd.slice(i, i + 2);
-    if (two === '&&' || two === '||') {
-      if (cur.trim()) segments.push(cur.trim());
-      cur = '';
-      i += 1;
+    if (ch === '{') {
+      braceDepth += 1;
+      cur += ch;
       continue;
     }
-    if (ch === ';' || ch === '\n' || ch === '\r' || ch === '|') {
-      if (cur.trim()) segments.push(cur.trim());
-      cur = '';
+    if (ch === '}') {
+      if (braceDepth > 0) braceDepth -= 1;
+      cur += ch;
       continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      cur += ch;
+      continue;
+    }
+    if (ch === ')') {
+      if (parenDepth > 0) parenDepth -= 1;
+      cur += ch;
+      continue;
+    }
+    if (braceDepth === 0 && parenDepth === 0) {
+      const two = cmd.slice(i, i + 2);
+      if (two === '&&' || two === '||') {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        i += 1;
+        continue;
+      }
+      if (ch === ';' || ch === '\n' || ch === '\r' || ch === '|') {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        continue;
+      }
     }
     cur += ch;
   }
@@ -647,7 +707,7 @@ function splitTopLevelSegments(cmd) {
   return segments;
 }
 
-function extractBalancedBraceBody(str, openIdx) {
+function extractBalancedDelim(str, openIdx, openChar, closeChar) {
   let depth = 0;
   let quote = '';
   let escaped = false;
@@ -657,8 +717,8 @@ function extractBalancedBraceBody(str, openIdx) {
     if (ch === '\\' && quote !== "'") { escaped = true; continue; }
     if (quote) { if (ch === quote) quote = ''; continue; }
     if (ch === '"' || ch === "'") { quote = ch; continue; }
-    if (ch === '{') depth += 1;
-    else if (ch === '}') {
+    if (ch === openChar) depth += 1;
+    else if (ch === closeChar) {
       depth -= 1;
       if (depth === 0) return { body: str.slice(openIdx + 1, i), endIdx: i };
     }
@@ -666,16 +726,47 @@ function extractBalancedBraceBody(str, openIdx) {
   return null;
 }
 
+function extractQuotedPayload(str) {
+  const q = str[0];
+  if (q !== '"' && q !== "'") return null;
+  let escaped = false;
+  for (let i = 1; i < str.length; i++) {
+    const ch = str[i];
+    if (escaped) { escaped = false; continue; }
+    if (ch === '\\' && q !== "'") { escaped = true; continue; }
+    if (ch === q) {
+      return { body: str.slice(1, i), endIdx: i };
+    }
+  }
+  return null;
+}
+
+function stripTrailingRedirections(str) {
+  return String(str || '')
+    .replace(/(?:\s+(?:\d*>&\d+|\d*>>?\s*(?:"[^"]*"|'[^']*'|\S+)))+\s*$/g, '')
+    .trim();
+}
+
 function expandBlockSegment(seg, out = [], depth = 0) {
   const s = String(seg || '').trim();
   if (!s) return out;
   if (depth < 4) {
-    const headerMatch = s.match(
-      /^(?:try|finally|catch(?:\s*\[[^\]]+\])?|else|do|&|(?:if|elseif|while|for|foreach)\s*\([^)]*\))\s*\{/i,
-    );
-    if (headerMatch) {
-      const openIdx = headerMatch[0].length - 1;
-      const brace = extractBalancedBraceBody(s, openIdx);
+    let bodyOpenIdx = -1;
+    const simpleHdr = s.match(/^(?:try|finally|catch(?:\s*\[[^\]]+\])?|else|do|&)\s*\{/i);
+    if (simpleHdr) {
+      bodyOpenIdx = simpleHdr[0].length - 1;
+    } else {
+      const condHdr = s.match(/^(?:if|elseif|while|for|foreach)\s*\(/i);
+      if (condHdr) {
+        const paren = extractBalancedDelim(s, condHdr[0].length - 1, '(', ')');
+        if (paren) {
+          const afterParen = s.slice(paren.endIdx + 1).match(/^\s*\{/);
+          if (afterParen) bodyOpenIdx = paren.endIdx + afterParen[0].length;
+        }
+      }
+    }
+    if (bodyOpenIdx >= 0) {
+      const brace = extractBalancedDelim(s, bodyOpenIdx, '{', '}');
       if (brace) {
         for (const inner of splitTopLevelSegments(brace.body)) {
           expandBlockSegment(inner, out, depth + 1);
@@ -716,27 +807,38 @@ function unwrapSegment(segment) {
       continue;
     }
 
-    // Unwrap `cmd /c ...`, `bash -c "..."`, `pwsh ... -Command "..."` (or `{ ... }`)
+    // Unwrap `cmd /c ...`, `bash -c "..."`, `pwsh ... -Command "..."` (ignoring trailing redirections)
     const shellBodyMatch = s.match(SHELL_UNWRAP_RE);
     if (shellBodyMatch) {
-      let inner = shellBodyMatch[1].trim();
-      if ((inner.startsWith('"') && inner.endsWith('"')) || (inner.startsWith("'") && inner.endsWith("'"))) {
-        return inner.slice(1, -1).trim();
+      const inner = shellBodyMatch[1].trim();
+      if (inner.startsWith('"') || inner.startsWith("'")) {
+        const quoted = extractQuotedPayload(inner);
+        if (quoted) {
+          const tail = stripTrailingRedirections(inner.slice(quoted.endIdx + 1));
+          if (!tail) return quoted.body.trim();
+        }
       }
-      if (inner.startsWith('{') && inner.endsWith('}')) {
-        inner = inner.slice(1, -1).trim();
+      if (inner.startsWith('{')) {
+        const braced = extractBalancedDelim(inner, 0, '{', '}');
+        if (braced) {
+          const tail = stripTrailingRedirections(inner.slice(braced.endIdx + 1));
+          if (!tail) {
+            s = braced.body.trim();
+            continue;
+          }
+        }
       }
-      s = inner;
+      s = stripTrailingRedirections(inner);
       continue;
     }
     break;
   }
-  return s;
+  return stripTrailingRedirections(s);
 }
 
 function hasHelpOrVersionFlag(rest) {
   const beforeDashDash = String(rest || '').split(/\s+--(?:\s|$)/)[0];
-  return /(?:^|\s)(?:--help|-h|--version|-v|-V|\/\?)(?:\s|$)/.test(beforeDashDash);
+  return /(?:^|\s)(?:--help|-h|--version|\/\?)(?:\s|$)/.test(beforeDashDash);
 }
 
 function tokenizeSimpleArgs(rest) {
@@ -749,6 +851,34 @@ function tokenizeSimpleArgs(rest) {
   return tokens;
 }
 
+function firstSubcommand(rest, valueFlags = new Set()) {
+  const tokens = tokenizeSimpleArgs(rest);
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t === '--') break;
+    if (valueFlags.has(t)) { i += 1; continue; }
+    if (t.startsWith('-') || t.startsWith('+')) continue;
+    return t.toLowerCase();
+  }
+  return '';
+}
+
+function classifyScriptFile(scriptRaw, rest) {
+  const scriptBase = path.basename(String(scriptRaw || '')).toLowerCase();
+  if (!/\.(?:ps1|cmd|bat)$/i.test(scriptBase)) return null;
+  if (hasHelpOrVersionFlag(rest)) return null;
+  if (/^(?:install|uninstall|fila-build)\.(?:ps1|cmd|bat)$/i.test(scriptBase)) return null;
+  if (scriptBase === 'preparo-medicao.ps1') {
+    const dd = String(rest || '').match(/(?:^|\s)--\s+([\s\S]+)$/);
+    return dd ? detectHeavyBuildCommand(dd[1]) : null;
+  }
+  if (/(?:build|test|tests|bench|smoke|recomp|check|suite|gate|verify)/i.test(scriptBase)) {
+    const tipo = /(?:test|tests|smoke|gate|suite|verify|check)/i.test(scriptBase) ? 'Teste' : 'Build';
+    return { tipo, peso: QUEUE_CAPACITY, tool: scriptBase };
+  }
+  return null;
+}
+
 function inspectSingleSegment(rawSeg, psVars = new Map()) {
   const seg = unwrapSegment(rawSeg);
   if (!seg) return null;
@@ -758,22 +888,10 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
     return detectHeavyBuildCommand(seg);
   }
 
-  // Handle `pwsh ... -File <script.ps1>` directly
+  // Handle `pwsh ... -File <script.ps1>` directly (including `preparo-medicao.ps1 -- ...`)
   const psFileMatch = seg.match(PS_FILE_RE);
   if (psFileMatch) {
-    const scriptRaw = stripLeadingQuotes(psFileMatch[1]);
-    const scriptBase = path.basename(scriptRaw).toLowerCase();
-    const fileRest = String(psFileMatch[2] || '').trim();
-    if (
-      !hasHelpOrVersionFlag(fileRest) &&
-      scriptBase.endsWith('.ps1') &&
-      !/^(?:install|uninstall|preparo-medicao|fila-build)\.ps1$/i.test(scriptBase) &&
-      /(?:build|test|tests|bench|smoke|recomp|check|suite|gate|verify)/i.test(scriptBase)
-    ) {
-      const tipo = /(?:test|tests|smoke|gate|suite|verify|check)/i.test(scriptBase) ? 'Teste' : 'Build';
-      return { tipo, peso: QUEUE_CAPACITY, tool: scriptBase };
-    }
-    return null;
+    return classifyScriptFile(stripLeadingQuotes(psFileMatch[1]), String(psFileMatch[2] || '').trim());
   }
 
   const firstTokenMatch = seg.match(/^("[^"]+"|'[^']+'|[A-Za-z]:[\\/][^"\r\n]*?\.(?:exe|cmd|bat|ps1)(?=\s|$)|\S+)/i);
@@ -786,7 +904,12 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
   const rest = seg.slice(firstTokenMatch[0].length).trim();
 
   if (!binBase || SKIP_INSPECT_CMDS.has(binBase)) return null;
-  if (/^(?:--version|-v|--help|-h|-\?)$/i.test(rest)) return null;
+  if (/^(?:fila-build|fila-exec)$/i.test(binBase)) return null;
+  if (/^(?:--version|-v|-V|--help|-h|-\?)$/i.test(rest)) return null;
+
+  if (/\.(?:ps1|cmd|bat)$/i.test(binRaw)) {
+    return classifyScriptFile(binRaw, rest);
+  }
 
   if (binBase === 'cmake') {
     if (!hasHelpOrVersionFlag(rest) && /(?:^|\s)--build(?:\s|$)/i.test(rest)) {
@@ -812,8 +935,7 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
 
   if (binBase === 'cargo') {
     if (hasHelpOrVersionFlag(rest)) return null;
-    const subMatch = rest.match(/^(?:\+\S+\s+)?([a-zA-Z0-9_-]+)/);
-    const sub = subMatch ? subMatch[1].toLowerCase() : '';
+    const sub = firstSubcommand(rest, new Set(['-C', '--manifest-path', '--target', '--target-dir', '--color', '--config', '-Z', '--explain']));
     if (['build', 'b', 'check', 'c', 'clippy', 'bench', 'doc', 'run', 'r', 'install'].includes(sub)) {
       return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `cargo ${sub}` };
     }
@@ -825,8 +947,7 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
 
   if (binBase === 'dotnet') {
     if (hasHelpOrVersionFlag(rest)) return null;
-    const subMatch = rest.match(/^([a-zA-Z0-9_-]+)/);
-    const sub = subMatch ? subMatch[1].toLowerCase() : '';
+    const sub = firstSubcommand(rest, new Set(['--fx-version', '--roll-forward', '--arch', '--os']));
     if (['build', 'publish', 'pack'].includes(sub)) {
       return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `dotnet ${sub}` };
     }
@@ -857,7 +978,7 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
 
   if (binBase === 'go') {
     if (hasHelpOrVersionFlag(rest)) return null;
-    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    const sub = firstSubcommand(rest, new Set(['-C']));
     if (['build', 'install', 'vet'].includes(sub)) return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `go ${sub}` };
     if (sub === 'test') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'go test' };
     return null;
@@ -865,7 +986,7 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
 
   if (binBase === 'zig') {
     if (hasHelpOrVersionFlag(rest)) return null;
-    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    const sub = firstSubcommand(rest);
     if (['build', 'cc', 'c++', 'build-exe', 'build-lib'].includes(sub)) {
       return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `zig ${sub}` };
     }
@@ -875,7 +996,7 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
 
   if (binBase === 'meson') {
     if (hasHelpOrVersionFlag(rest)) return null;
-    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    const sub = firstSubcommand(rest);
     if (sub === 'compile') return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: 'meson compile' };
     if (sub === 'test') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'meson test' };
     return null;
@@ -883,7 +1004,7 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
 
   if (binBase === 'bazel' || binBase === 'buck2') {
     if (hasHelpOrVersionFlag(rest)) return null;
-    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    const sub = firstSubcommand(rest, new Set(['--output_base', '--output_user_root']));
     if (sub === 'build' || sub === 'run') return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `${binBase} ${sub}` };
     if (sub === 'test') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} test` };
     return null;
@@ -903,7 +1024,7 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
 
   if (binBase === 'just') {
     if (hasHelpOrVersionFlag(rest)) return null;
-    const sub = (rest.match(/^([a-zA-Z0-9_-]+)/)?.[1] || '').toLowerCase();
+    const sub = firstSubcommand(rest, new Set(['-f', '--justfile', '-d', '--working-directory']));
     if (/^(?:test|tests|check|bench|verify|ci)$/.test(sub)) {
       return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `just ${sub}` };
     }
@@ -1020,9 +1141,8 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
     const isHeavyExeName = /(?:^|[_-])(?:tests?|bench|smoke|recomp)(?:$|[_-])/i.test(binBase);
     const hasTestFlags = /--test-(?:page|shot|w|h|en)\b/i.test(rest);
     if ((inBuildOut || isHeavyExeName || hasTestFlags) && !/^(?:install|uninstall|setup)/i.test(binBase)) {
-      const isBuild = false;
       const tipo = /(?:game|recomp)/i.test(binBase) && !hasTestFlags && !/tests?/i.test(binBase) ? 'Jogo' : 'Teste';
-      return { tipo: isBuild ? 'Build' : tipo, peso: QUEUE_CAPACITY, tool: binBase };
+      return { tipo, peso: QUEUE_CAPACITY, tool: binBase };
     }
   }
 
@@ -1038,9 +1158,6 @@ export function detectHeavyBuildCommand(commandLine, lastUserInput = '') {
   if (!cmd) return null;
 
   if (/\[(?:no-queue|sem-fila)\]/i.test(cmd) || /\[(?:no-queue|sem-fila)\]/i.test(String(lastUserInput || ''))) {
-    return null;
-  }
-  if (/\b(?:fila-build\.ps1|fila-exec\.mjs|preparo-medicao\.ps1)\b/i.test(cmd)) {
     return null;
   }
 

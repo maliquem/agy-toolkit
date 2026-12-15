@@ -393,7 +393,7 @@ function isQueuedTask(task, queueItems = []) {
     const lowDesc = fullDesc.toLowerCase();
     for (const q of queueItems) {
       const qCmd = String(q?.cmd || '').trim().toLowerCase();
-      if (qCmd.length >= 6 && lowDesc.includes(qCmd.slice(0, 48))) {
+      if ((qCmd.length >= 6 && lowDesc.includes(qCmd.slice(0, 48))) || (qCmd.length > 0 && lowDesc === qCmd)) {
         return true;
       }
     }

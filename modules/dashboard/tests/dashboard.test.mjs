@@ -483,24 +483,26 @@ test('7. runtime.mjs detects active subagents and non-queued background tasks fr
     assert.equal(liveTask.sessionTitle, 'Estudo de Framepacing');
     assert.ok(!liveTask.description.includes('secreto999'));
 
-    // Short queued command (11 chars) and perf_profile must be recognized as queued
+    // Short queued commands (5-11 chars like ctest / cargo build) and perf_profile must be recognized as queued
     const shortQ = extractOpenBackgroundTasks(
       [
         JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:00Z', content: 'Created At: 2026-12-11T16:25:00-03:00\nTool is running as a background task with task id: parent-1/task-short\nTask Description: cargo build' }),
-        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:01Z', content: 'Created At: 2026-12-11T16:25:01-03:00\nTool is running as a background task with task id: parent-1/task-perf\nTask Description: perf_profile scene=b0-town' }),
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:01Z', content: 'Created At: 2026-12-11T16:25:01-03:00\nTool is running as a background task with task id: parent-1/task-ctest\nTask Description: ctest' }),
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:02Z', content: 'Created At: 2026-12-11T16:25:02-03:00\nTool is running as a background task with task id: parent-1/task-perf\nTask Description: perf_profile scene=b0-town' }),
       ].join('\n'),
       'parent-1',
     );
-    assert.equal(shortQ.length, 2);
+    assert.equal(shortQ.length, 3);
     fs.writeFileSync(
       path.join(parentLogDir, 'transcript.jsonl'),
       [
         JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:00Z', content: 'Created At: 2026-12-11T16:25:00-03:00\nTool is running as a background task with task id: parent-1/task-short\nTask Description: cargo build' }),
-        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:01Z', content: 'Created At: 2026-12-11T16:25:01-03:00\nTool is running as a background task with task id: parent-1/task-perf\nTask Description: perf_profile scene=b0-town' }),
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:01Z', content: 'Created At: 2026-12-11T16:25:01-03:00\nTool is running as a background task with task id: parent-1/task-ctest\nTask Description: ctest' }),
+        JSON.stringify({ type: 'GENERIC', status: 'RUNNING', created_at: '2026-12-11T19:25:02Z', content: 'Created At: 2026-12-11T16:25:02-03:00\nTool is running as a background task with task id: parent-1/task-perf\nTask Description: perf_profile scene=b0-town' }),
       ].join('\n') + '\n',
       'utf8',
     );
-    const rtShort = getRuntimeActivity({ dbPath, brainDir, queueItems: [{ cmd: 'cargo build' }] });
+    const rtShort = getRuntimeActivity({ dbPath, brainDir, queueItems: [{ cmd: 'cargo build' }, { cmd: 'ctest' }] });
     assert.equal(rtShort.backgroundTasks.count, 0);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

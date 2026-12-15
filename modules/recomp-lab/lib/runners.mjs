@@ -45,6 +45,17 @@ function killProcessTree(pid) {
  * (preventing orphaned pwsh/build/game/medir children on Windows).
  */
 export function runSpawnAsync(file, args, opts = {}) {
+  if (opts.signal?.aborted) {
+    return Promise.resolve({
+      ok: false,
+      exitCode: 130,
+      timedOut: false,
+      elapsedSec: 0,
+      stdout: '',
+      stderr: '',
+      errorMessage: 'Execução cancelada (árvore de processos encerrada).',
+    });
+  }
   return new Promise((resolve) => {
     const started = Date.now();
     const timeoutMs = Number(opts.timeout) || 0;
