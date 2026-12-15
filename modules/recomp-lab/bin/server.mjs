@@ -14,18 +14,20 @@ const RUNNERS = { build_and_test: buildAndTest, game_smoke: gameSmoke, perf_run:
 const jobs = new Map();
 
 function pruneFinishedJobs(now = Date.now()) {
-  const finishedIds = [];
+  const finished = [];
   for (const [id, job] of jobs) {
     if (!job.finishedAt) continue;
     if (now - job.finishedAt > JOB_TTL_MS) {
       jobs.delete(id);
     } else {
-      finishedIds.push(id);
+      finished.push([id, job.finishedAt]);
     }
   }
-  while (finishedIds.length > MAX_FINISHED_JOBS) {
-    const oldestId = finishedIds.shift();
-    if (oldestId !== undefined) jobs.delete(oldestId);
+  if (finished.length > MAX_FINISHED_JOBS) {
+    finished.sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < finished.length - MAX_FINISHED_JOBS; i++) {
+      jobs.delete(finished[i][0]);
+    }
   }
 }
 

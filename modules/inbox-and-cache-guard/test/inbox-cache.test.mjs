@@ -158,6 +158,10 @@ test('6. Base64-wrapped recomp-lab commands trigger cache-guard and unified hook
   assert.equal(isLongBlockingCommand('cargo build --release'), true);
   assert.equal(isLongBlockingCommand('cmake --build build-dev'), true);
   assert.equal(isLongBlockingCommand('cargo --version'), false);
+  assert.equal(isLongBlockingCommand('cargo -V'), false);
+  assert.equal(isLongBlockingCommand('cargo build -v'), true);
+  assert.equal(isLongBlockingCommand('ninja -v'), true);
+  assert.equal(isLongBlockingCommand('ctest -V'), true);
   assert.equal(isLongBlockingCommand(wrappedCargo), true);
   assert.equal(isLongBlockingCommand(wrappedMedir), true);
   assert.equal(isLongBlockingCommand(wrappedLight), false);

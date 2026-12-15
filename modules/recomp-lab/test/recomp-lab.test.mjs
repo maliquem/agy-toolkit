@@ -983,11 +983,13 @@ test('16. recomp-lab prunes finished background jobs by max cap and TTL without 
     assert.equal((await call('queue_status', { jobId: j2.jobId })).ok, true, '2nd recent finished job stays readable');
     assert.equal((await call('queue_status', { jobId: j3.jobId })).ok, true, 'newest finished job stays readable');
 
-    // Active job started earlier must still be tracked and finish cleanly
+    // Active job started earlier must still be tracked and finish cleanly (and stay retained as most recently finished)
     let rActive = active;
     while (rActive.running) rActive = await call('queue_status', { jobId: active.jobId });
     assert.equal(rActive.ok, true);
     assert.ok(rActive.tail.includes('still-alive'));
+    assert.equal((await call('queue_status', { jobId: active.jobId })).ok, true, 'most recently finished job stays readable even if inserted first');
+    assert.match((await call('queue_status', { jobId: j2.jobId })).error || '', /Unknown jobId/, 'earliest-finished job j2 must be evicted before later-finished active job');
 
     // Wait past RECOMP_LAB_JOB_TTL_MS (600ms) -> finished jobs expire by TTL
     await new Promise((r) => setTimeout(r, 700));
