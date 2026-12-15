@@ -21,7 +21,7 @@ Reunir antes de chamar o subagente:
 
 ## 3. Disparar o Watcher (subagente só leitura)
 
-Chamar `Agent` com `subagent_type: "Explore"`, sem `model` (herda o da sessão) e `description: "Watcher objetivo"`:
+Chamar `Agent` com `subagent_type: "Explore"`, `model: "opus"` e `description: "Watcher objetivo"`:
 
 ```text
 Repositório: <raiz>

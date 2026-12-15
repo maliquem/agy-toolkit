@@ -51,7 +51,7 @@ export const SKILLS = {
     ['(../ocr/template_conferencia.html)', '(../../../skills/ocr/template_conferencia.html)'],
   ],
   watcher: [
-    ['Chamar `invoke_subagent` com `TypeName: "research"`, `Model: "inherit"`, `Role: "Objective Task Watcher"`:', 'Chamar `Agent` com `subagent_type: "Explore"`, sem `model` (herda o da sessão) e `description: "Watcher objetivo"`:'],
+    ['Chamar `invoke_subagent` com `TypeName: "research"`, `Model: "inherit"`, `Role: "Objective Task Watcher"`:', 'Chamar `Agent` com `subagent_type: "Explore"`, `model: "opus"` e `description: "Watcher objetivo"`:'],
     ['via `agy-toolkit_lab/build_and_test` se pesado', 'via `build_and_test` do MCP `lab` se pesado'],
   ],
 };
