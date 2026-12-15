@@ -23,6 +23,10 @@ export const IMAGEM_SCRIPT = path.join(SCRIPTS_DIR, 'imagem.py');
 export const MEDIR_SCRIPT = path.join(SCRIPTS_DIR, 'medir.py');
 export const PREPARO_SCRIPT = path.join(SCRIPTS_DIR, 'preparo-medicao.ps1');
 
+function assertScript(file, hint = '') {
+  if (!fs.existsSync(file)) throw new Error(`Script não encontrado: ${file}.${hint}`);
+}
+
 function killProcessTree(pid) {
   if (!pid) return;
   try {
@@ -392,6 +396,8 @@ export function buildGameSmokeArgs(args = {}, { checkExists = false } = {}) {
 
 export async function gameSmoke(args = {}, runtimeOpts = {}) {
   const { porta, exe, pyArgs } = buildGameSmokeArgs(args, { checkExists: true });
+  assertScript(getJogoScript());
+  if (args.goldenPng) assertScript(getImagemScript());
   const cwd = args.cwd ? assertAbsDir(args.cwd, 'cwd') : path.dirname(exe);
   const diffTol = Math.trunc(parseFiniteNum(args.diffTol, 16, 'diffTol', 0, 255));
   const diffLimPct = parseFiniteNum(args.diffLimPct, 0.1, 'diffLimPct', 0, 100);
@@ -541,6 +547,9 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
 
 export async function perfRun(args = {}, runtimeOpts = {}) {
   const cwd = assertAbsDir(args.cwd, 'cwd');
+  // Before the preflight: it would change the power plan and wait for an idle machine for nothing.
+  assertScript(getMedirScript(), ' Para medir sem ele, use o MCP `perfhelper` (perf_profile, perf_compare).');
+  if (args.skipPreflight !== true) assertScript(getPreparoScript());
   const outDir = path.join(os.tmpdir(), 'recomp-lab-perf');
   fs.mkdirSync(outDir, { recursive: true });
   const jsonPath = args.jsonPath

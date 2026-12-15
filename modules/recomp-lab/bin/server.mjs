@@ -1,8 +1,15 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
 import { buildAndTest, gameSmoke, perfRun, queueStatus } from '../lib/runners.mjs';
 import { logActivity } from '../../shared/activity.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
+
+// Clients give up on long calls (Antigravity: 3 min) and then cancel them, which kills the build.
+// Answer before that with a jobId and let the job go on.
+const REPLY_MS = Number(process.env.RECOMP_LAB_REPLY_MS) || 150_000;
+const RUNNERS = { build_and_test: buildAndTest, game_smoke: gameSmoke, perf_run: perfRun };
+const jobs = new Map();
 
 function summarizeLabActivity(name, args, data) {
   const isEn = resolveLanguage() === 'en';
@@ -31,11 +38,12 @@ const TOOLS = [
   {
     name: 'queue_status',
     description:
-      'Instant read of the local build queue (%LOCALAPPDATA%/fila-build): used points, running/waiting jobs, pause flag, and recent history without opening the panel.',
+      'Instant read of the local build queue (%LOCALAPPDATA%/fila-build): used points, running/waiting jobs, pause flag, and recent history without opening the panel. With `jobId`, waits for that job and returns its result.',
     inputSchema: {
       type: 'object',
       properties: {
         recentHistory: { type: 'integer', description: 'Number of recent history entries (default 8, max 20).' },
+        jobId: { type: 'string', description: 'Id returned by build_and_test, game_smoke or perf_run when still running.' },
       },
     },
   },
@@ -119,6 +127,64 @@ const TOOLS = [
   },
 ];
 
+async function runLogged(name, args, signal) {
+  const started = Date.now();
+  const entry = { module: 'lab', action: name, title: `lab · ${name}` };
+  try {
+    const data = await RUNNERS[name](args, { signal });
+    logActivity({
+      ...entry,
+      status: data?.ok === false ? 'error' : 'ok',
+      detail: summarizeLabActivity(name, args, data),
+      durationMs: Date.now() - started,
+    });
+    return data;
+  } catch (err) {
+    logActivity({ ...entry, status: 'error', detail: String(err?.message || err), durationMs: Date.now() - started });
+    throw err;
+  }
+}
+
+async function resultOrJobId(job) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, REPLY_MS, null);
+  });
+  try {
+    const data = await Promise.race([job.promise, late]);
+    if (data) return data;
+  } finally {
+    clearTimeout(timer);
+  }
+  jobs.set(job.id, job);
+  return {
+    running: true,
+    jobId: job.id,
+    tool: job.name,
+    elapsedSec: Math.round((Date.now() - job.started) / 1000),
+    next: resolveLanguage() === 'en'
+      ? `Still running or waiting in the queue. Do not start it again: call queue_status with jobId "${job.id}".`
+      : `Ainda rodando ou esperando na fila. Não inicie de novo: chame queue_status com jobId "${job.id}".`,
+  };
+}
+
+async function callTool(name, args, ctrl) {
+  if (Object.hasOwn(RUNNERS, name)) {
+    const promise = runLogged(name, args, ctrl.signal);
+    promise.catch(() => {}); // a job may fail while no call is waiting for it; queue_status reports it later
+    return resultOrJobId({ id: crypto.randomUUID().slice(0, 8), name, ctrl, promise, started: Date.now() });
+  }
+  if (name !== 'queue_status') throw new Error(`Unknown tool: ${name}`);
+  if (args.jobId) {
+    const job = jobs.get(String(args.jobId));
+    if (!job) throw new Error(`Unknown jobId: ${args.jobId} (jobs end when the server restarts).`);
+    return resultOrJobId(job);
+  }
+  const data = queueStatus(args);
+  logActivity({ module: 'lab', action: name, status: 'ok', title: `lab · ${name}`, detail: summarizeLabActivity(name, args, data) });
+  return data;
+}
+
 function writeResponse(id, result, error) {
   if (id === undefined || id === null) return;
   const msg = error
@@ -134,6 +200,7 @@ rl.on('close', () => {
   for (const ctrl of inflightControllers.values()) {
     ctrl.abort();
   }
+  for (const job of jobs.values()) job.ctrl.abort();
   inflightControllers.clear();
 });
 
@@ -170,38 +237,14 @@ rl.on('line', async (line) => {
     } else if (method === 'tools/call') {
       const name = params?.name;
       const args = params?.arguments || {};
-      const started = Date.now();
       const ctrl = new AbortController();
       if (id !== undefined && id !== null) inflightControllers.set(id, ctrl);
       let data;
       try {
-        if (name === 'queue_status') data = queueStatus(args);
-        else if (name === 'build_and_test') data = await buildAndTest(args, { signal: ctrl.signal });
-        else if (name === 'game_smoke') data = await gameSmoke(args, { signal: ctrl.signal });
-        else if (name === 'perf_run') data = await perfRun(args, { signal: ctrl.signal });
-        else throw new Error(`Unknown tool: ${name}`);
-      } catch (err) {
-        logActivity({
-          module: 'lab',
-          action: name || 'call',
-          status: 'error',
-          title: `lab · ${name || 'erro'}`,
-          detail: String(err?.message || err),
-          durationMs: Date.now() - started,
-        });
-        throw err;
+        data = await callTool(name, args, ctrl);
       } finally {
-        if (id !== undefined && id !== null) inflightControllers.delete(id);
+        inflightControllers.delete(id);
       }
-
-      logActivity({
-        module: 'lab',
-        action: name,
-        status: data?.ok === false ? 'error' : 'ok',
-        title: `lab · ${name}`,
-        detail: summarizeLabActivity(name, args, data),
-        durationMs: Date.now() - started,
-      });
 
       writeResponse(id, {
         content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],

@@ -13,6 +13,7 @@ import {
   buildGameSmokeArgs,
   buildPerfInvocationArgs,
   extractFotoPathFromSteps,
+  gameSmoke,
   parseDirectBuildOutput,
   parseFilaResumo,
   perfRun,
@@ -715,5 +716,72 @@ test('12. MCP notifications/cancelled terminates running build_and_test and rele
   } finally {
     fs.rmSync(emptyScripts, { recursive: true, force: true });
     fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
+
+test('13. long build_and_test answers with a jobId, keeps running, and queue_status returns its result', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila5-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-job-'));
+  const child = spawn(process.execPath, ['bin/server.mjs'], {
+    cwd: PLUGIN_ROOT,
+    env: { ...process.env, FILA_BUILD_DIR: tmpFila, RECOMP_LAB_SCRIPTS_DIR: emptyScripts, RECOMP_LAB_REPLY_MS: '300' },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  try {
+    const waiting = new Map();
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      const parts = buf.split(/\r?\n/);
+      buf = parts.pop() || '';
+      for (const p of parts.filter(Boolean)) {
+        const msg = JSON.parse(p);
+        waiting.get(msg.id)?.(msg.error ? { error: msg.error.message } : JSON.parse(msg.result.content[0].text));
+      }
+    });
+    let id = 0;
+    const call = (name, args) => new Promise((resolve) => {
+      waiting.set(++id, resolve);
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n');
+    });
+    const build = (js) => call('build_and_test', { cwd: PLUGIN_ROOT, command: 'node', args: ['-e', js], timeoutSec: 30 });
+
+    const first = await build('setTimeout(() => { console.log("done-late"); process.exit(3); }, 1500)');
+    assert.equal(first.running, true);
+    assert.ok(first.next.includes(first.jobId));
+    let done = first;
+    for (let i = 0; i < 60 && done.running; i++) done = await call('queue_status', { jobId: first.jobId });
+    assert.equal(done.exitCode, 3);
+    assert.ok(done.tail.includes('done-late'));
+    assert.equal((await call('queue_status', { jobId: first.jobId })).exitCode, 3, 'result can be read again');
+    assert.match((await call('queue_status', { jobId: 'nope' })).error, /Unknown jobId/);
+
+    // Closing the client must not leave a detached build behind.
+    const orphan = await build('setTimeout(() => {}, 25000)');
+    assert.equal(orphan.running, true);
+    const closed = new Promise((r) => child.once('close', r));
+    const t0 = Date.now();
+    child.stdin.end();
+    await closed;
+    assert.ok(Date.now() - t0 < 10_000, 'server exits without waiting for the build');
+    assert.equal(fs.readdirSync(path.join(tmpFila, 'fichas')).filter((f) => f.endsWith('.json')).length, 0);
+  } finally {
+    child.kill();
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
+
+test('14. perf_run and game_smoke name the missing helper script before doing anything', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-noscripts-'));
+  const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
+  process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
+  try {
+    await assert.rejects(perfRun({ cwd: PLUGIN_ROOT, cmdA: 'a', cmdB: 'b' }), /medir\.py.*perfhelper/);
+    await assert.rejects(gameSmoke({ exe: process.execPath, steps: ['esperar 1'] }), /jogo\.py/);
+  } finally {
+    if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
+    else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
   }
 });
