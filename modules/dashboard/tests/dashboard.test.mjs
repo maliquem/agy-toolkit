@@ -825,7 +825,7 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
     await assert.rejects(() => runDashboardAction('carbon_loop_control', { control: 'clear' }));
     assert.equal(fs.readFileSync(statePath, 'utf8'), '{ broken json');
 
-    // 5. start_server and stop_server spawn and cleanly stop verified orchestrator process
+    // 5. start_server and stop_server spawn and cleanly stop verified orchestrator process (including host=0.0.0.0)
     const fakeOrchDir = path.join(tmp, 'fake-orch');
     fs.mkdirSync(path.join(fakeOrchDir, 'src'), { recursive: true });
     fs.writeFileSync(
@@ -833,14 +833,18 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
       `import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+if (process.env.FAKE_ORCH_FAIL === '1') {
+  console.error('boom: simulated EADDRINUSE');
+  process.exit(1);
+}
 const dir = path.join(process.env.AGY_TOOLKIT_DATA_DIR, 'carbon-loop');
 const srv = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ ok: true, service: 'agy-gemini-orchestrator' }));
+  res.end(JSON.stringify({ ok: true, service: process.env.FAKE_ORCH_SVC || 'agy-gemini-orchestrator' }));
 });
 srv.listen(0, '127.0.0.1', () => {
   fs.writeFileSync(path.join(dir, 'server.json'), JSON.stringify({
-    pid: process.pid, host: '127.0.0.1', port: srv.address().port,
+    pid: process.pid, host: '0.0.0.0', port: srv.address().port,
     pairingCode: 'BTN1-2345', execBackend: 'conversation', updatedAt: new Date().toISOString()
   }));
 });
@@ -853,6 +857,31 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
     const prevOrchDir = process.env.AGY_ORCHESTRATOR_DIR;
     process.env.AGY_ORCHESTRATOR_DIR = fakeOrchDir;
     try {
+      // 5a. Foreign /healthz service MUST report online=false
+      const foreignSrv = http.createServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, service: 'unrelated-app' }));
+      });
+      await new Promise((r) => foreignSrv.listen(0, '127.0.0.1', r));
+      fs.writeFileSync(
+        serverPath,
+        JSON.stringify({ pid: process.pid, host: '127.0.0.1', port: foreignSrv.address().port, updatedAt: new Date().toISOString() }),
+        'utf8',
+      );
+      const foreignSnap = await getDashboardSnapshot({ limit: 10 });
+      assert.equal(foreignSnap.carbonLoop.server.online, false);
+      await new Promise((r) => foreignSrv.close(r));
+      fs.rmSync(serverPath, { force: true });
+
+      // 5b. Immediate child crash surfaces server.log tail fast
+      process.env.FAKE_ORCH_FAIL = '1';
+      await assert.rejects(
+        () => runDashboardAction('carbon_loop_control', { control: 'start_server' }),
+        /simulated EADDRINUSE/,
+      );
+      delete process.env.FAKE_ORCH_FAIL;
+
+      // 5c. start_server + stop_server with host=0.0.0.0 works cleanly
       const started = await runDashboardAction('carbon_loop_control', { control: 'start_server' });
       assert.equal(started.ok, true);
       assert.equal(started.serverOnline, true);
@@ -864,6 +893,7 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
       assert.equal(stopped.serverOnline, false);
       assert.equal(stopped.snapshot.carbonLoop.server.online, false);
     } finally {
+      delete process.env.FAKE_ORCH_FAIL;
       if (prevOrchDir === undefined) delete process.env.AGY_ORCHESTRATOR_DIR;
       else process.env.AGY_ORCHESTRATOR_DIR = prevOrchDir;
     }

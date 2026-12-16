@@ -1170,6 +1170,7 @@
         clVerdicts: { approved: 'aprovado', changes_requested: 'correção pedida', rejected: 'rejeitado' },
         clRoundStatuses: { running: 'executando', completed: 'concluído', failed: 'falhou', stopped: 'parado' },
         clEmptyOffline: 'Nenhum ciclo do Carbon ainda. Rode `node src/cli.mjs serve` em Agy-gemini-orchestrator para conectar o Carbon.',
+        clEmptyOfflineBtn: 'Nenhum ciclo do Carbon ainda. Clique em "Ligar servidor" acima para conectar o Carbon.',
         clEmptyOnline: 'Servidor pronto e aguardando o primeiro plano do Carbon no Gemini Web.',
         clRoundOf: (i, m) => `Rodada ${i}/${m}`,
         clToastCtrl: (a) => `Comando "${a}" enviado ao Carbon Loop.`,
@@ -1354,6 +1355,7 @@
         clVerdicts: { approved: 'approved', changes_requested: 'changes requested', rejected: 'rejected' },
         clRoundStatuses: { running: 'running', completed: 'completed', failed: 'failed', stopped: 'stopped' },
         clEmptyOffline: 'No Carbon cycles yet. Run `node src/cli.mjs serve` in Agy-gemini-orchestrator to connect Carbon.',
+        clEmptyOfflineBtn: 'No Carbon cycles yet. Click "Start server" above to connect Carbon.',
         clEmptyOnline: 'Server ready and waiting for Carbon’s first plan from Gemini Web.',
         clRoundOf: (i, m) => `Round ${i}/${m}`,
         clToastCtrl: (a) => `Sent "${a}" to Carbon Loop.`,
@@ -1627,7 +1629,7 @@
             pendingRpc.delete(id);
             reject(new Error(L().rpcTimeout));
           }
-        }, 12000);
+        }, 18000);
         pendingRpc.set(id, {
           resolve: (val) => { clearTimeout(timer); resolve(val); },
           reject: (err) => { clearTimeout(timer); reject(err); },
@@ -2077,7 +2079,8 @@
         const cycles = Array.isArray(clData.cycles) ? clData.cycles : [];
         const selected = cycles.find((c) => c.id === state.selectedCycleId) || clData.activeCycle || cycles[0] || null;
         if (!selected) {
-          $('carbonBody').innerHTML = `<div class="cl-empty"><span>${esc(srv.online ? t.clEmptyOnline : t.clEmptyOffline)}</span></div>`;
+          const emptyMsg = srv.online ? t.clEmptyOnline : (srv.canStart !== false ? t.clEmptyOfflineBtn : t.clEmptyOffline);
+          $('carbonBody').innerHTML = `<div class="cl-empty"><span>${esc(emptyMsg)}</span></div>`;
         } else {
           const st = selected.status || 'planned';
           const stepState = (idx) => {

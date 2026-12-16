@@ -1,13 +1,18 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { getToolkitDataDir, redactSecrets } from '../../shared/activity.mjs';
 import { stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
+
+const execFileAsync = promisify(execFile);
 
 const VALID_CONTROLS = new Set(['pause', 'resume', 'stop', 'clear', 'start_server', 'stop_server']);
 const ACTIVE_STATUSES = new Set(['executing', 'awaiting_review', 'changes_requested', 'paused', 'planned']);
 const TERMINAL_STATUSES = new Set(['approved', 'stopped', 'failed']);
+
+let startInFlight = null;
 
 export function getCarbonLoopDir() {
   if (process.env.AGY_ORCHESTRATOR_DATA_DIR) {
@@ -64,7 +69,7 @@ function resolveOrchestratorDir(dir, serverInfo) {
   return null;
 }
 
-function detectTailscalePublicUrl() {
+async function detectTailscalePublicUrl() {
   const candidates =
     process.platform === 'win32'
       ? ['tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe']
@@ -72,12 +77,12 @@ function detectTailscalePublicUrl() {
   for (const bin of candidates) {
     try {
       if (bin.includes('\\') && !fs.existsSync(bin)) continue;
-      const out = execFileSync(bin, ['status', '--json'], {
+      const { stdout } = await execFileAsync(bin, ['status', '--json'], {
         encoding: 'utf8',
         windowsHide: true,
-        timeout: 3000,
+        timeout: 2500,
       });
-      const parsed = JSON.parse(out);
+      const parsed = JSON.parse(stdout);
       const dns = String(parsed?.Self?.DNSName || '').replace(/\.+$/, '').trim();
       if (dns) return `https://${dns}`;
     } catch {
@@ -87,7 +92,7 @@ function detectTailscalePublicUrl() {
   return '';
 }
 
-function resolvePublicUrl(dir, serverInfo) {
+async function resolvePublicUrl(dir, serverInfo) {
   const cfg = readJsonSafe(path.join(dir, 'config.json'), {});
   const explicit =
     process.env.AGY_ORCHESTRATOR_PUBLIC_URL ||
@@ -114,17 +119,19 @@ async function probeOrchestratorHealth(host, port, timeoutMs = 450) {
   }
 }
 
-async function waitForServerOnline(timeoutMs = 3000) {
+async function waitForServerOnline(timeoutMs = 9000, earlyAbort = () => null) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    const abortReason = earlyAbort();
+    if (abortReason) return { aborted: abortReason, snap: null };
     const snap = await getCarbonLoopSnapshot();
-    if (snap.server.online) return snap;
+    if (snap.server.online) return { aborted: null, snap };
     await new Promise((r) => setTimeout(r, 150));
   }
-  return getCarbonLoopSnapshot();
+  return { aborted: null, snap: await getCarbonLoopSnapshot() };
 }
 
-async function startCarbonServer(dir) {
+async function startCarbonServerImpl(dir) {
   const before = await getCarbonLoopSnapshot();
   if (before.server.online) {
     return { ok: true, control: 'start_server', alreadyOnline: true, serverOnline: true };
@@ -136,35 +143,44 @@ async function startCarbonServer(dir) {
   }
 
   const cliPath = path.join(orchDir, 'src', 'cli.mjs');
-  const publicUrl = resolvePublicUrl(dir, serverInfo);
+  const publicUrl = await resolvePublicUrl(dir, serverInfo);
   const args = [cliPath, 'serve'];
   if (publicUrl) args.push('--public-url', publicUrl);
 
   fs.mkdirSync(dir, { recursive: true });
   const logPath = path.join(dir, 'server.log');
   const logFd = fs.openSync(logPath, 'w');
+  let childExited = null;
+  let child;
   try {
-    const child = spawn(process.execPath, args, {
+    child = spawn(process.execPath, args, {
       cwd: orchDir,
       detached: true,
       windowsHide: true,
       stdio: ['ignore', logFd, logFd],
       env: { ...process.env },
     });
+    child.on('error', (err) => {
+      childExited = `spawn error: ${err?.message || err}`;
+    });
+    child.on('exit', (code, sig) => {
+      childExited = `exited (${sig || `code ${code}`})`;
+    });
     child.unref();
   } finally {
     fs.closeSync(logFd);
   }
 
-  const after = await waitForServerOnline(3200);
-  if (!after.server.online) {
+  const { aborted, snap: after } = await waitForServerOnline(9000, () => childExited);
+  if (aborted || !after?.server?.online) {
     let tail = '';
     try {
       tail = fs.readFileSync(logPath, 'utf8').trim().slice(-300);
     } catch {
       // ignore
     }
-    throw new Error(`Carbon server failed to start${tail ? `: ${tail}` : '.'}`);
+    const reason = [aborted, tail].filter(Boolean).join(' — ');
+    throw new Error(`Carbon server failed to start${reason ? `: ${reason}` : '.'}`);
   }
   return {
     ok: true,
@@ -176,10 +192,18 @@ async function startCarbonServer(dir) {
   };
 }
 
+function startCarbonServer(dir) {
+  if (!startInFlight) {
+    startInFlight = startCarbonServerImpl(dir).finally(() => {
+      startInFlight = null;
+    });
+  }
+  return startInFlight;
+}
+
 async function stopCarbonServer(dir) {
   const snap = await getCarbonLoopSnapshot();
   const serverPath = path.join(dir, 'server.json');
-  const serverInfo = readJsonSafe(serverPath, null);
   if (!snap.server.online || !snap.server.pid) {
     try {
       fs.rmSync(serverPath, { force: true });
@@ -190,40 +214,43 @@ async function stopCarbonServer(dir) {
   }
 
   const pid = snap.server.pid;
-  // Verify the target is actually our orchestrator via /healthz before signaling
-  let verified = false;
-  try {
-    const res = await fetch(`http://${serverInfo?.host || '127.0.0.1'}:${serverInfo?.port || 4877}/healthz`, {
-      signal: AbortSignal.timeout(1500),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      verified = data?.service === 'agy-gemini-orchestrator';
-    }
-  } catch {
-    verified = false;
-  }
+  const verified = await probeOrchestratorHealth(snap.server.host, snap.server.port, 1500);
   if (!verified) {
     throw new Error(`Refusing to stop PID ${pid}: /healthz did not confirm agy-gemini-orchestrator.`);
   }
 
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch (err) {
-    if (err?.code !== 'ESRCH') throw err;
-  }
-
-  const deadline = Date.now() + 2000;
-  while (Date.now() < deadline && isProcessAlive(pid)) {
-    await new Promise((r) => setTimeout(r, 120));
-  }
-  if (isProcessAlive(pid)) {
+  if (process.platform === 'win32') {
     try {
-      process.kill(pid, 'SIGKILL');
+      await execFileAsync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        timeout: 4000,
+      });
     } catch {
-      // ignore
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch (err) {
+        if (err?.code !== 'ESRCH') throw err;
+      }
+    }
+  } else {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch (err) {
+      if (err?.code !== 'ESRCH') throw err;
+    }
+    const deadline = Date.now() + 3800;
+    while (Date.now() < deadline && isProcessAlive(pid)) {
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    if (isProcessAlive(pid)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // ignore
+      }
     }
   }
+
   try {
     fs.rmSync(serverPath, { force: true });
   } catch {
