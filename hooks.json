@@ -1,5 +1,12 @@
 {
   "agy-toolkit": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node --no-warnings modules/shared/hooks/session-start.mjs",
+        "timeout": 5
+      }
+    ],
     "PreInvocation": [
       {
         "type": "command",

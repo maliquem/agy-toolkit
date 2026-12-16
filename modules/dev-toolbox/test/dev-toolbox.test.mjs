@@ -9,8 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { binInspect } from '../lib/binary.mjs';
 import { dataQuery, parseDelimited } from '../lib/data.mjs';
 import { imgContactSheet, imgInspect } from '../lib/images.mjs';
-import { fastFind, fastSearch } from '../lib/search.mjs';
+import { quickOutline } from '../lib/outline.mjs';
+import { fastFind, fastSearch, validateReadOnlyGitArgs } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
+import { writeSpill } from '../lib/spill.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
@@ -196,7 +198,8 @@ test('5. MCP stdio server handshake, tools/list, and live tool call pass', () =>
     .split(/\r?\n/)
     .map((l) => JSON.parse(l));
   assert.equal(msgs[0].result.serverInfo.name, 'dev-toolbox');
-  assert.equal(msgs[1].result.tools.length, 7);
+  assert.equal(msgs[1].result.tools.length, 8);
+  assert.ok(msgs[1].result.tools.some((t) => t.name === 'quick_outline'));
   const findRes = JSON.parse(msgs[2].result.content[0].text);
   assert.ok(findRes.files.some((f) => f.includes('img_helper.py')));
 });
@@ -255,6 +258,153 @@ test('6. data_query describes, filters, groups and reads JSON, JSONL, CSV and TS
     assert.throws(() => dataQuery({ path: big, where: 'i > abc' }), /compara números/);
     assert.throws(() => dataQuery({ path: 'relativo.json' }), /absoluto/);
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('7. fast_search batch mode runs regex/text/glob/git queries, blocks mutating git, and writes spills on overflow', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-batch-'));
+  const spillDir = path.join(tmp, 'cache');
+  const prevCache = process.env.AGY_TOOLKIT_CACHE_DIR;
+  process.env.AGY_TOOLKIT_CACHE_DIR = spillDir;
+
+  try {
+    // Read-only git validation
+    assert.deepEqual(validateReadOnlyGitArgs('status --short'), ['status', '--short']);
+    assert.deepEqual(validateReadOnlyGitArgs('log -n 5 --oneline'), ['log', '-n', '5', '--oneline']);
+    assert.throws(() => validateReadOnlyGitArgs('commit -m hack'), /somente leitura/);
+    assert.throws(() => validateReadOnlyGitArgs('branch -D main'), /Flag não permitida/);
+    assert.throws(() => validateReadOnlyGitArgs('branch new-branch'), /Criação de branch/);
+    assert.throws(() => validateReadOnlyGitArgs('tag -d v1'), /Flag não permitida/);
+    assert.throws(() => validateReadOnlyGitArgs('remote add evil https://x'), /não permitido/);
+    assert.throws(() => validateReadOnlyGitArgs('-c core.pager=calc status'), /Flags globais/);
+    assert.throws(() => validateReadOnlyGitArgs('diff --output=out.txt'), /bloqueada/);
+
+    // Batch search combining regex, text, glob, and read-only git in 1 call
+    const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
+    const batch = fastSearch({
+      cwd: repoRoot,
+      queries: [
+        { type: 'text', pattern: 'unpackStruct', path: 'modules/dev-toolbox/lib' },
+        { type: 'glob', pattern: '*.mjs', path: 'modules/dev-toolbox/lib' },
+        { type: 'git', pattern: 'rev-parse --abbrev-ref HEAD' },
+        { type: 'git', pattern: 'push origin main' }, // blocked cleanly per-query
+      ],
+    });
+    assert.equal(batch.batch, true);
+    assert.equal(batch.queriesCount, 4);
+    assert.ok(batch.results[0].matches.some((m) => m.includes('binary.mjs')));
+    assert.ok(batch.results[1].files.some((f) => f.includes('outline.mjs')));
+    assert.ok(batch.results[2].matches.length >= 1);
+    assert.match(batch.results[3].error, /somente leitura/);
+
+    // Spill-on-overflow + FIFO rotation
+    const bigFile = path.join(tmp, 'many.txt');
+    fs.writeFileSync(bigFile, Array.from({ length: 120 }, (_, i) => `MATCH_TOKEN line ${i} ${'x'.repeat(80)}`).join('\n'), 'utf8');
+    const overflow = fastSearch({ pattern: 'MATCH_TOKEN', path: bigFile, maxMatches: 5, maxPerFile: 50 });
+    assert.equal(overflow.truncated, true);
+    assert.ok(overflow.spillPath && fs.existsSync(overflow.spillPath));
+    assert.ok(fs.readFileSync(overflow.spillPath, 'utf8').includes('line 49'));
+
+    const rotDir = path.join(tmp, 'rot');
+    for (let i = 0; i < 6; i++) {
+      writeSpill('rot', `payload ${i}`, { dir: rotDir, maxFiles: 3 });
+    }
+    assert.equal(fs.readdirSync(rotDir).length, 3);
+  } finally {
+    if (prevCache === undefined) delete process.env.AGY_TOOLKIT_CACHE_DIR;
+    else process.env.AGY_TOOLKIT_CACHE_DIR = prevCache;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('8. quick_outline extracts symbol ranges across languages, supports skeleton mode, and works via MCP stdio', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-outline-'));
+  const prevCache = process.env.AGY_TOOLKIT_CACHE_DIR;
+  process.env.AGY_TOOLKIT_CACHE_DIR = path.join(tmp, 'cache');
+
+  try {
+    fs.writeFileSync(
+      path.join(tmp, 'app.ts'),
+      [
+        'export interface Config { port: number; }',
+        'export class Server {',
+        '  async start(port: number) {',
+        '    return port;',
+        '  }',
+        '}',
+        'export function helper(a: string) {',
+        '  return a.trim();',
+        '}',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'tool.py'),
+      [
+        'class Parser:',
+        '    def parse(self, raw):',
+        '        return raw.strip()',
+        '',
+        'async def run():',
+        '    return True',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'doc.md'),
+      '# Title\nIntro\n## Setup\nSteps\n## Usage\nDone\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'cfg.json'),
+      '{\n  "alpha": {\n    "x": 1\n  },\n  "beta": 2\n}\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'script.ps1'),
+      'function Invoke-Demo {\n  Write-Output "hi"\n}\n',
+      'utf8',
+    );
+
+    const out = quickOutline({
+      cwd: tmp,
+      paths: ['app.ts', 'tool.py', 'doc.md', 'cfg.json', 'script.ps1'],
+    });
+    assert.equal(out.filesCount, 5);
+    assert.equal(out.truncated, false);
+    assert.ok(out.files[0].symbols.some((s) => s.includes('L2-6 [class] export class Server')));
+    assert.ok(out.files[0].symbols.some((s) => s.includes('L3-5 [method] async start')));
+    assert.ok(out.files[0].symbols.some((s) => s.includes('L7-9 [fn] export function helper')));
+    assert.ok(out.files[1].symbols.some((s) => s.includes('L1-3 [class] class Parser')));
+    assert.ok(out.files[1].symbols.some((s) => s.includes('L5-6 [def] async def run')));
+    assert.ok(out.files[2].symbols.some((s) => s.includes('L3-4 [h2] ## Setup')));
+    assert.ok(out.files[3].symbols.some((s) => s.includes('L2-4 [key] "alpha"')));
+    assert.ok(out.files[4].symbols.some((s) => s.includes('L1-3 [function] function Invoke-Demo')));
+
+    const skel = quickOutline({ cwd: tmp, path: 'app.ts', mode: 'skeleton' });
+    assert.equal(skel.mode, 'skeleton');
+    assert.ok(skel.files[0].symbols.some((s) => s.startsWith('L7-9: export function helper')));
+
+    // MCP stdio tools/list & tools/call verification
+    const serverPath = path.join(PLUGIN_ROOT, 'bin', 'server.mjs');
+    const reqs = [
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'quick_outline', arguments: { cwd: tmp, path: 'tool.py' } } }),
+    ].join('\n') + '\n';
+    const raw = execFileSync(process.execPath, ['--no-warnings', serverPath], {
+      input: reqs,
+      encoding: 'utf8',
+      env: { ...process.env, AGY_TOOLKIT_DISABLE_ACTIVITY: '1', AGY_TOOLKIT_TOOLS: '' },
+    });
+    const resps = raw.trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    assert.ok(resps[0].result.tools.some((t) => t.name === 'quick_outline'));
+    const callData = JSON.parse(resps[1].result.content[0].text);
+    assert.equal(callData.filesCount, 1);
+    assert.ok(callData.files[0].symbols.length >= 3);
+  } finally {
+    if (prevCache === undefined) delete process.env.AGY_TOOLKIT_CACHE_DIR;
+    else process.env.AGY_TOOLKIT_CACHE_DIR = prevCache;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

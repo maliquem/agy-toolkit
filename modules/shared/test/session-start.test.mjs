@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  buildWorkspaceSnapshot,
+  detectOversizedRuleFiles,
+  isUnsafeRootDir,
+  processSessionStart,
+  resolveSessionWorkspaceDir,
+  truncateUtf8,
+} from '../hooks/session-start.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const HOOK_SCRIPT = path.resolve(__dirname, '..', 'hooks', 'session-start.mjs');
+
+test('1. buildWorkspaceSnapshot emits git, scripts, 2-level tree, rule warn, and caps at <=1500 UTF-8 bytes', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ss-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'src', 'core'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'node_modules', 'pkg'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, '.agents', 'rules'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ name: 'demo', scripts: { test: 'node --test', build: 'esbuild' } }), 'utf8');
+    fs.writeFileSync(path.join(tmp, 'src', 'index.mjs'), 'export const x = 1;\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, 'node_modules', 'pkg', 'index.js'), '', 'utf8');
+    fs.writeFileSync(path.join(tmp, '.agents', 'rules', 'huge.md'), 'A'.repeat(18 * 1024), 'utf8');
+
+    execFileSync('git', ['init'], { cwd: tmp, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: tmp, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: tmp, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['add', 'package.json'], { cwd: tmp, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'init demo'], { cwd: tmp, stdio: 'ignore', windowsHide: true });
+
+    const oversized = detectOversizedRuleFiles(tmp);
+    assert.equal(oversized.length, 1);
+    assert.equal(oversized[0].path, '.agents/rules/huge.md');
+
+    const snap = buildWorkspaceSnapshot(tmp);
+    assert.ok(Buffer.byteLength(snap, 'utf8') <= 1500, `expected <=1500B, got ${Buffer.byteLength(snap, 'utf8')}`);
+    assert.ok(snap.includes('[agy-toolkit snapshot]'));
+    assert.ok(snap.includes('git: branch='));
+    assert.ok(snap.includes('init demo'));
+    assert.ok(snap.includes('npm scripts: test, build'));
+    const treeLine = snap.split('\n').find((l) => l.startsWith('tree:')) || '';
+    assert.ok(treeLine.includes('src/('));
+    assert.ok(!treeLine.includes('node_modules'));
+    assert.ok(snap.includes('rule-size warn (>16 KB): .agents/rules/huge.md'));
+
+    // Multi-byte UTF-8 truncation never exceeds cap or splits surrogate pairs
+    const multi = '🚀ação '.repeat(400);
+    const trunc = truncateUtf8(multi, 200);
+    assert.ok(Buffer.byteLength(trunc, 'utf8') <= 200);
+    assert.ok(trunc.endsWith('…'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('2. resolveSessionWorkspaceDir skips home/OS roots and respects AGY_TOOLKIT_SNAPSHOT=0', () => {
+  assert.equal(isUnsafeRootDir(os.homedir()), true);
+  assert.equal(isUnsafeRootDir(path.parse(os.homedir()).root), true);
+  assert.equal(resolveSessionWorkspaceDir({ cwd: os.homedir() }, {}), '');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ss-env-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'README.md'), '# hi\n', 'utf8');
+    assert.equal(resolveSessionWorkspaceDir({ workspacePaths: [tmp] }, {}), tmp);
+    assert.deepEqual(processSessionStart({ cwd: tmp }, { env: { AGY_TOOLKIT_SNAPSHOT: '0' }, log: false }), {});
+    const res = processSessionStart({ cwd: tmp }, { env: {}, log: false });
+    assert.equal(res.injectSteps.length, 1);
+    assert.ok(res.injectSteps[0].systemMessage.systemMessage.includes('README.md'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('3. CLI entrypoint fails open on bad stdin and emits valid JSON on real workspace', () => {
+  const bad = spawnSync(process.execPath, ['--no-warnings', HOOK_SCRIPT], {
+    input: 'not-json',
+    encoding: 'utf8',
+    env: { ...process.env, AGY_TOOLKIT_DISABLE_ACTIVITY: '1' },
+  });
+  assert.equal(bad.status, 0);
+  assert.deepEqual(JSON.parse(bad.stdout.trim()), {});
+
+  const ok = spawnSync(process.execPath, ['--no-warnings', HOOK_SCRIPT], {
+    input: JSON.stringify({ workspacePaths: [REPO_ROOT] }),
+    encoding: 'utf8',
+    env: { ...process.env, AGY_TOOLKIT_DISABLE_ACTIVITY: '1' },
+  });
+  assert.equal(ok.status, 0);
+  const parsed = JSON.parse(ok.stdout.trim());
+  const msg = parsed.injectSteps?.[0]?.systemMessage?.systemMessage || '';
+  assert.ok(msg.includes('[agy-toolkit snapshot]'));
+  assert.ok(Buffer.byteLength(msg, 'utf8') <= 1500);
+});
+
+test('4. hooks.json registers SessionStart and mcp_config.json enables selective eager tools', () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'hooks.json'), 'utf8'));
+  const ss = hooks['agy-toolkit']?.SessionStart;
+  assert.ok(Array.isArray(ss) && ss.length === 1);
+  assert.ok(ss[0].command.includes('session-start.mjs'));
+
+  const mcp = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'mcp_config.json'), 'utf8'));
+  assert.equal(mcp.mcpServers.tools.tools.fast_search.eager, true);
+  assert.equal(mcp.mcpServers.tools.tools.fast_find.eager, true);
+  assert.equal(mcp.mcpServers.tools.tools.data_query.eager, true);
+  assert.equal(mcp.mcpServers.lab.tools.build_and_test.eager, true);
+  // Keep less frequent servers lazy to avoid fixed prompt bloat
+  assert.equal(mcp.mcpServers.windows.tools, undefined);
+  assert.equal(mcp.mcpServers.code.tools, undefined);
+});

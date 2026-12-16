@@ -2,8 +2,43 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { writeSpill } from './spill.mjs';
 
 const binCache = new Map();
+const MAX_BATCH_QUERIES = 15;
+const INLINE_BUDGET_BYTES = 7800;
+
+const ALLOWED_GIT_SUBCOMMANDS = new Set([
+  'status',
+  'diff',
+  'log',
+  'show',
+  'branch',
+  'rev-parse',
+  'ls-files',
+  'ls-tree',
+  'blame',
+  'shortlog',
+  'describe',
+  'tag',
+  'remote',
+  'grep',
+  'rev-list',
+  'cat-file',
+]);
+
+const BLOCKED_GIT_FLAGS = [
+  '--output',
+  '--ext-diff',
+  '--textconv',
+  '--upload-pack',
+  '--receive-pack',
+  '--exec',
+  '--exec-path',
+  '--git-dir',
+  '--work-tree',
+  '--config-env',
+];
 
 export function resolveNativeBin(name, { bypassCache = false } = {}) {
   if (!bypassCache && binCache.has(name)) return binCache.get(name);
@@ -48,12 +83,19 @@ export function resolveNativeBin(name, { bypassCache = false } = {}) {
   return '';
 }
 
-function assertDirOrFile(rawPath) {
+function assertDirOrFile(rawPath, fallbackBase = '') {
   const p = String(rawPath || '').trim();
-  if (!p || !path.isAbsolute(p)) {
+  let resolved;
+  if (!p) {
+    if (!fallbackBase) throw new Error(`Informe um caminho absoluto em \`path\` (recebido: "${p}").`);
+    resolved = path.resolve(fallbackBase);
+  } else if (path.isAbsolute(p)) {
+    resolved = path.resolve(p);
+  } else if (fallbackBase && path.isAbsolute(fallbackBase)) {
+    resolved = path.resolve(fallbackBase, p);
+  } else {
     throw new Error(`Informe um caminho absoluto em \`path\` (recebido: "${p}").`);
   }
-  const resolved = path.resolve(p);
   if (!fs.existsSync(resolved)) {
     throw new Error(`Caminho não encontrado: ${resolved}`);
   }
@@ -67,13 +109,150 @@ function stripRoot(item, normRoot) {
   return item;
 }
 
-export function fastSearch(args = {}) {
+function splitArgv(input) {
+  const args = [];
+  let cur = '';
+  let quote = '';
+  const str = String(input || '').trim();
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < str.length) {
+        cur += str[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = '';
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (cur) {
+        args.push(cur);
+        cur = '';
+      }
+    } else {
+      cur += ch;
+    }
+  }
+  if (quote) throw new Error('Aspas não fechadas na query git.');
+  if (cur) args.push(cur);
+  return args;
+}
+
+export function validateReadOnlyGitArgs(rawCommand) {
+  const argv = splitArgv(rawCommand);
+  if (argv.length === 0) throw new Error('Query git vazia.');
+  if (argv[0] === 'git') argv.shift();
+  if (argv.length === 0) throw new Error('Subcomando git ausente.');
+
+  const sub = argv[0];
+  if (sub.startsWith('-')) {
+    throw new Error(`Flags globais antes do subcomando git não são permitidas ("${sub}").`);
+  }
+  if (!ALLOWED_GIT_SUBCOMMANDS.has(sub)) {
+    throw new Error(`Subcomando git não permitido em modo somente leitura: "${sub}".`);
+  }
+
+  const rest = argv.slice(1);
+  for (const tok of rest) {
+    const low = tok.toLowerCase();
+    if (low === '-c' || BLOCKED_GIT_FLAGS.some((f) => low === f || low.startsWith(`${f}=`))) {
+      throw new Error(`Flag git bloqueada em modo somente leitura: "${tok}".`);
+    }
+  }
+
+  if (sub === 'branch') {
+    const allowedBranchFlags = new Set([
+      '-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose',
+      '--list', '-l', '--show-current', '--merged', '--no-merged', '--contains', '--no-contains',
+      '--sort', '--format', '--abbrev',
+    ]);
+    for (const tok of rest) {
+      if (tok.startsWith('-')) {
+        const key = tok.split('=')[0];
+        if (!allowedBranchFlags.has(key)) {
+          throw new Error(`Flag não permitida em \`git branch\`: "${tok}".`);
+        }
+      } else if (!rest.includes('--list') && !rest.includes('-l') && !rest.includes('--contains') && !rest.includes('--merged')) {
+        throw new Error(`Criação de branch não permitida em modo somente leitura ("${tok}").`);
+      }
+    }
+  } else if (sub === 'tag') {
+    const hasListFlag = rest.some((t) => t === '-l' || t === '--list' || t.startsWith('--contains') || t.startsWith('--points-at'));
+    for (const tok of rest) {
+      if (tok.startsWith('-')) {
+        const key = tok.split('=')[0];
+        if (!['-l', '--list', '-n', '--sort', '--contains', '--no-contains', '--points-at', '--merged', '--no-merged', '--format'].includes(key) && !/^-n\d+$/.test(key)) {
+          throw new Error(`Flag não permitida em \`git tag\`: "${tok}".`);
+        }
+      } else if (!hasListFlag) {
+        throw new Error(`Criação de tag não permitida em modo somente leitura ("${tok}").`);
+      }
+    }
+  } else if (sub === 'remote') {
+    const allowedRemote = new Set(['-v', '--verbose', 'show', 'get-url']);
+    if (rest.length > 0 && !allowedRemote.has(rest[0])) {
+      throw new Error(`Subcomando \`git remote ${rest[0]}\` não permitido em modo somente leitura.`);
+    }
+  }
+
+  return argv;
+}
+
+function runReadOnlyGit(pattern, targetPath, { maxMatches = 60, byteLimit = INLINE_BUDGET_BYTES } = {}) {
+  const argv = validateReadOnlyGitArgs(pattern);
+  const cwd = fs.statSync(targetPath).isDirectory() ? targetPath : path.dirname(targetPath);
+
+  let stdout = '';
+  try {
+    stdout = execFileSync('git', argv, {
+      cwd,
+      encoding: 'utf8',
+      maxBuffer: 4 * 1024 * 1024,
+      timeout: 10_000,
+      windowsHide: true,
+    });
+  } catch (err) {
+    if (err && err.status === 1 && argv[0] === 'grep') {
+      return { root: cwd, totalFound: 0, totalReturned: 0, truncated: false, matches: [], rawLines: [] };
+    }
+    throw new Error(`git falhou (exit ${err?.status ?? '?'}): ${String(err?.stderr || err?.message || '').trim()}`);
+  }
+
+  const lines = stdout.split(/\r?\n/).filter((l) => l.length > 0);
+  const out = [];
+  let used = 220;
+  let truncated = false;
+  for (const rawLine of lines) {
+    const clipped = rawLine.length > 240 ? rawLine.slice(0, 237) + '...' : rawLine;
+    const cost = Buffer.byteLength(JSON.stringify(clipped), 'utf8') + 2;
+    if (out.length >= maxMatches || used + cost > byteLimit) {
+      truncated = true;
+      break;
+    }
+    out.push(clipped);
+    used += cost;
+  }
+
+  return {
+    root: cwd,
+    totalFound: lines.length,
+    totalReturned: out.length,
+    truncated: truncated || lines.length > out.length,
+    matches: out,
+    rawLines: lines,
+  };
+}
+
+function runSingleRgSearch(args, { byteLimit = INLINE_BUDGET_BYTES, fallbackBase = '' } = {}) {
   const rg = resolveNativeBin('rg');
   if (!rg) throw new Error('Binário `rg` (ripgrep) não encontrado no PATH nem no WinGet.');
 
   const pattern = String(args.pattern || '');
   if (!pattern) throw new Error('O campo `pattern` é obrigatório.');
-  const targetPath = assertDirOrFile(args.path);
+  const targetPath = assertDirOrFile(args.path, fallbackBase);
 
   const maxMatches = Math.max(1, Math.min(150, Number(args.maxMatches) || 60));
   const maxPerFile = Math.max(1, Math.min(50, Number(args.maxPerFile) || 15));
@@ -97,7 +276,7 @@ export function fastSearch(args = {}) {
   } else {
     rgArgs.push('--line-number', `--max-count=${maxPerFile}`);
   }
-  if (args.fixedStrings) rgArgs.push('--fixed-strings');
+  if (args.fixedStrings || args.type === 'text') rgArgs.push('--fixed-strings');
   if (args.caseSensitive === false) rgArgs.push('--ignore-case');
   else if (args.caseSensitive === true) rgArgs.push('--case-sensitive');
   else rgArgs.push('--smart-case');
@@ -117,10 +296,11 @@ export function fastSearch(args = {}) {
       encoding: 'utf8',
       maxBuffer: 8 * 1024 * 1024,
       timeout: 15_000,
+      windowsHide: true,
     });
   } catch (err) {
     if (err && err.status === 1) {
-      return { matches: [], totalReturned: 0, truncated: false, root: targetPath };
+      return { root: targetPath, totalFound: 0, totalReturned: 0, truncated: false, matches: [], rawLines: [] };
     }
     throw new Error(`rg falhou (exit ${err?.status ?? '?'}): ${String(err?.stderr || err?.message || '').trim()}`);
   }
@@ -129,7 +309,6 @@ export function fastSearch(args = {}) {
   const isDir = fs.statSync(targetPath).isDirectory();
   const normRoot = isDir ? targetPath.replace(/[\\/]+$/, '') : '';
   const out = [];
-  // Keep serialized UTF-8 JSON strictly < 8 KB including overhead and backslash escaping
   let byteBudget = 250 + Buffer.byteLength(JSON.stringify(targetPath), 'utf8');
   let truncated = false;
 
@@ -137,7 +316,7 @@ export function fastSearch(args = {}) {
     let relLine = stripRoot(rawLine, normRoot);
     if (relLine.length > 240) relLine = relLine.slice(0, 237) + '...';
     const itemBytes = Buffer.byteLength(JSON.stringify(relLine), 'utf8') + 2;
-    if (out.length >= maxMatches || byteBudget + itemBytes > 7800) {
+    if (out.length >= maxMatches || byteBudget + itemBytes > byteLimit) {
       truncated = true;
       break;
     }
@@ -151,7 +330,134 @@ export function fastSearch(args = {}) {
     totalReturned: out.length,
     truncated: truncated || lines.length > out.length,
     matches: out,
+    rawLines: lines.map((l) => stripRoot(l, normRoot)),
   };
+}
+
+function runBatchSearch(args) {
+  const queries = args.queries;
+  if (!Array.isArray(queries) || queries.length === 0) {
+    throw new Error('`queries` deve conter ao menos 1 consulta.');
+  }
+  if (queries.length > MAX_BATCH_QUERIES) {
+    throw new Error(`Máximo de ${MAX_BATCH_QUERIES} consultas por chamada em lote.`);
+  }
+
+  const basePath = args.path || args.cwd ? assertDirOrFile(args.path || args.cwd) : '';
+  const perQueryBudget = Math.max(480, Math.floor((INLINE_BUDGET_BYTES - 400) / queries.length));
+
+  const results = [];
+  const spillSections = [];
+  let totalReturned = 0;
+  let anyTruncated = false;
+
+  for (let i = 0; i < queries.length; i++) {
+    const q = queries[i] && typeof queries[i] === 'object' ? queries[i] : {};
+    const qType = String(q.type || 'regex').toLowerCase();
+    const label = q.name || `${qType}:${String(q.pattern || '').slice(0, 40)}`;
+    try {
+      if (qType === 'glob' || qType === 'find') {
+        const target = assertDirOrFile(q.path, basePath);
+        const pat = String(q.pattern || '.');
+        const useGlob = q.glob !== undefined ? Boolean(q.glob) : /[*?[\]{}]/.test(pat);
+        const res = fastFind({
+          path: target,
+          pattern: pat,
+          ext: q.ext,
+          type: q.entryType,
+          maxDepth: q.maxDepth,
+          glob: useGlob,
+          maxResults: Math.min(Number(q.maxMatches || q.maxResults) || 30, 80),
+          _skipSpill: true,
+        });
+        const items = [];
+        let used = 120;
+        let trunc = Boolean(res.truncated);
+        for (const f of res.files) {
+          const cost = Buffer.byteLength(JSON.stringify(f), 'utf8') + 2;
+          if (used + cost > perQueryBudget) {
+            trunc = true;
+            break;
+          }
+          items.push(f);
+          used += cost;
+        }
+        if (trunc) anyTruncated = true;
+        totalReturned += items.length;
+        results.push({ index: i, type: 'glob', pattern: pat, totalReturned: items.length, truncated: trunc, files: items });
+        spillSections.push(`=== [${i}] ${label} ===\n${res.files.join('\n')}`);
+      } else if (qType === 'git') {
+        const target = assertDirOrFile(q.path, basePath);
+        const res = runReadOnlyGit(q.pattern, target, {
+          maxMatches: Math.min(Number(q.maxMatches) || 40, 100),
+          byteLimit: perQueryBudget,
+        });
+        if (res.truncated) anyTruncated = true;
+        totalReturned += res.totalReturned;
+        results.push({
+          index: i,
+          type: 'git',
+          pattern: q.pattern,
+          totalFound: res.totalFound,
+          totalReturned: res.totalReturned,
+          truncated: res.truncated,
+          matches: res.matches,
+        });
+        spillSections.push(`=== [${i}] ${label} ===\n${res.rawLines.join('\n')}`);
+      } else {
+        const res = runSingleRgSearch(
+          { ...q, fixedStrings: q.fixedStrings || qType === 'text' },
+          { byteLimit: perQueryBudget, fallbackBase: basePath },
+        );
+        if (res.truncated) anyTruncated = true;
+        totalReturned += res.totalReturned;
+        results.push({
+          index: i,
+          type: qType === 'text' ? 'text' : 'regex',
+          pattern: q.pattern,
+          totalFound: res.totalFound,
+          totalReturned: res.totalReturned,
+          truncated: res.truncated,
+          matches: res.matches,
+        });
+        spillSections.push(`=== [${i}] ${label} ===\n${res.rawLines.join('\n')}`);
+      }
+    } catch (err) {
+      results.push({
+        index: i,
+        type: qType,
+        pattern: String(q.pattern || ''),
+        error: String(err?.message || err),
+      });
+    }
+  }
+
+  const payload = {
+    batch: true,
+    queriesCount: queries.length,
+    totalReturned,
+    truncated: anyTruncated,
+    results,
+  };
+
+  if (anyTruncated) {
+    const spill = writeSpill('batch-search', spillSections.join('\n\n'));
+    if (spill) payload.spillPath = spill.spillPath;
+  }
+
+  return payload;
+}
+
+export function fastSearch(args = {}) {
+  if (Array.isArray(args.queries)) {
+    return runBatchSearch(args);
+  }
+  const { rawLines, ...res } = runSingleRgSearch(args, { byteLimit: INLINE_BUDGET_BYTES });
+  if (res.truncated && rawLines.length > 0) {
+    const spill = writeSpill('search', rawLines.join('\n'));
+    if (spill) res.spillPath = spill.spillPath;
+  }
+  return res;
 }
 
 export function fastFind(args = {}) {
@@ -200,6 +506,7 @@ export function fastFind(args = {}) {
       encoding: 'utf8',
       maxBuffer: 4 * 1024 * 1024,
       timeout: 15_000,
+      windowsHide: true,
     });
   } catch (err) {
     if (err && err.status === 1) {
@@ -213,10 +520,15 @@ export function fastFind(args = {}) {
   const normRoot = targetPath.replace(/[\\/]+$/, '');
   const files = rawFiles.slice(0, maxResults).map((f) => stripRoot(f, normRoot));
 
-  return {
+  const out = {
     root: targetPath,
     totalReturned: files.length,
     truncated,
     files,
   };
+  if (truncated && !args._skipSpill) {
+    const spill = writeSpill('find', rawFiles.map((f) => stripRoot(f, normRoot)).join('\n'));
+    if (spill) out.spillPath = spill.spillPath;
+  }
+  return out;
 }

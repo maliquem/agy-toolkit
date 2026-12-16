@@ -10,11 +10,19 @@
     },
     "tools": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/modules/dev-toolbox/bin/server.mjs"]
+      "args": ["${PLUGIN_ROOT}/modules/dev-toolbox/bin/server.mjs"],
+      "tools": {
+        "fast_search": { "eager": true },
+        "fast_find": { "eager": true },
+        "data_query": { "eager": true }
+      }
     },
     "lab": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/modules/recomp-lab/bin/server.mjs"]
+      "args": ["${PLUGIN_ROOT}/modules/recomp-lab/bin/server.mjs"],
+      "tools": {
+        "build_and_test": { "eager": true }
+      }
     },
     "code": {
       "command": "node",

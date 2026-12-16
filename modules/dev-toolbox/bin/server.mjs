@@ -3,6 +3,7 @@ import readline from 'node:readline';
 import { binInspect } from '../lib/binary.mjs';
 import { dataQuery } from '../lib/data.mjs';
 import { imgContactSheet, imgInspect } from '../lib/images.mjs';
+import { quickOutline } from '../lib/outline.mjs';
 import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
 import { logActivity } from '../../shared/activity.mjs';
@@ -12,7 +13,14 @@ function summarizeToolActivity(name, args, data) {
   const isEn = resolveLanguage() === 'en';
   if (name === 'fast_search') {
     const hits = data?.totalReturned ?? data?.matches?.length ?? data?.files?.length ?? 0;
+    if (Array.isArray(args.queries)) {
+      return `batch (${args.queries.length}) · ${hits} ${isEn ? 'match(es)' : 'resultado(s)'}${data?.truncated ? ' (spill)' : ''}`;
+    }
     return `rg "${String(args.pattern || '').slice(0, 40)}" · ${hits} ${isEn ? 'match(es)' : 'resultado(s)'}${data?.truncated ? ' (cap)' : ''}`;
+  }
+  if (name === 'quick_outline') {
+    const n = data?.filesCount ?? (Array.isArray(args.paths) ? args.paths.length : 1);
+    return `${n} ${isEn ? 'file(s)' : 'arquivo(s)'} (${data?.mode || 'outline'})${data?.truncated ? ' (spill)' : ''}`;
   }
   if (name === 'fast_find') {
     const count = data?.totalReturned ?? data?.files?.length ?? 0;
@@ -43,12 +51,34 @@ const TOOLS = [
   {
     name: 'fast_search',
     description:
-      'Fast text/regex search using native ripgrep (rg) with bounded output (<8KB) so responses never truncate.',
+      'Fast text/regex search using native ripgrep (rg) with bounded output (<8KB) and spill-on-overflow. Also supports batch mode via `queries[]` (up to 15 mixed regex, text, glob/fd, and read-only git queries in 1 call).',
     inputSchema: {
       type: 'object',
       properties: {
-        pattern: { type: 'string', description: 'Regex or literal text to search for.' },
-        path: { type: 'string', description: 'Absolute path to a folder or file.' },
+        pattern: { type: 'string', description: 'Regex or literal text to search for (single-query mode).' },
+        path: { type: 'string', description: 'Absolute path to a folder or file (or default root for `queries`).' },
+        cwd: { type: 'string', description: 'Optional default workspace root for relative paths in `queries`.' },
+        queries: {
+          type: 'array',
+          description: 'Batch mode (1–15 queries): mixed `regex`, `text`, `glob`, and read-only `git` queries in 1 call.',
+          items: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['regex', 'text', 'glob', 'git'], description: 'Query kind (default regex).' },
+              pattern: { type: 'string', description: 'Search pattern, glob, or read-only git args (e.g., "status --short").' },
+              path: { type: 'string', description: 'Optional path override (absolute or relative to root `path`/`cwd`).' },
+              glob: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+              fixedStrings: { type: 'boolean' },
+              caseSensitive: { type: 'boolean' },
+              filesOnly: { type: 'boolean' },
+              maxMatches: { type: 'integer' },
+              maxPerFile: { type: 'integer' },
+              ext: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+              maxDepth: { type: 'integer' },
+            },
+            required: ['pattern'],
+          },
+        },
         glob: {
           oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
           description: 'Optional glob filter (e.g., "*.cpp" or ["*.rs", "!target/**"]).',
@@ -59,7 +89,21 @@ const TOOLS = [
         maxMatches: { type: 'integer', description: 'Total returned lines cap (default 60, max 150).' },
         maxPerFile: { type: 'integer', description: 'Max matches per file (default 15).' },
       },
-      required: ['pattern', 'path'],
+    },
+  },
+  {
+    name: 'quick_outline',
+    description:
+      'Zero-dependency multi-language symbol/section outline (JS/TS, Python, C/C++/Rust/Go/Java/C#, PowerShell, Shell, HTML/Vue/Svelte, CSS, Markdown, JSON/YAML/TOML) returning [start-end] line ranges for 1–25 files under <8.6KB with spill-on-overflow.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Single file path (absolute or relative to `cwd`).' },
+        paths: { type: 'array', items: { type: 'string' }, description: 'List of 1–25 file paths.' },
+        cwd: { type: 'string', description: 'Optional base directory for relative paths.' },
+        mode: { type: 'string', enum: ['outline', 'skeleton'], description: 'outline (default, with kinds) or skeleton (compact signatures).' },
+        maxChars: { type: 'integer', description: 'UTF-8 budget cap (500..8600, default 8000).' },
+      },
     },
   },
   {
@@ -264,6 +308,7 @@ rl.on('line', async (line) => {
       try {
         if (name === 'fast_search') data = fastSearch(args);
         else if (name === 'fast_find') data = fastFind(args);
+        else if (name === 'quick_outline') data = quickOutline(args);
         else if (name === 'img_inspect') data = imgInspect(args);
         else if (name === 'img_contact_sheet') data = imgContactSheet(args);
         else if (name === 'data_query') data = dataQuery(args);
@@ -291,7 +336,10 @@ rl.on('line', async (line) => {
         durationMs: Date.now() - started,
       });
 
-      const text = name === 'fast_search' || name === 'data_query' ? JSON.stringify(data) : JSON.stringify(data, null, 2);
+      const text =
+        name === 'fast_search' || name === 'data_query' || name === 'quick_outline'
+          ? JSON.stringify(data)
+          : JSON.stringify(data, null, 2);
       writeResponse(id, {
         content: [{ type: 'text', text }],
       });

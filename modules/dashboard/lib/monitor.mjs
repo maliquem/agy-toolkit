@@ -33,6 +33,7 @@ import { getDefaultAiMemoryDbPath } from '../../inbox-and-cache-guard/lib/inbox.
 import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
 import { getRuntimeActivity } from './runtime.mjs';
 import { controlCarbonLoop, getCarbonLoopSnapshot } from './carbon_loop.mjs';
+import { getTranscriptMetrics } from './transcript_metrics.mjs';
 
 export { getConfigDir };
 
@@ -535,6 +536,7 @@ export function buildDiagnosticsText(snap) {
     `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}`,
     `Queue: ${snap.queue?.usedPoints ?? 0}/${snap.queue?.maxPoints ?? 4} pts (paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0})`,
     `Power: ${snap.power?.activePlan || 'unknown'} (perfActive=${Boolean(snap.power?.perfActive)})`,
+    `Session Metrics (${snap.metrics?.sessionsAnalyzed ?? 0} recent): cacheHit=${snap.metrics?.cacheHitPct ?? 'n/a'}%, turns/10ops=${snap.metrics?.turnsPer10Actions ?? 'n/a'}, stalls>60s=${snap.metrics?.stallsOver60s ?? 0} (${snap.metrics?.stallPct ?? 0}%), avgToolOut=${snap.metrics?.avgToolReturnLabel || '0 B'}`,
     `Toggles:`,
     ...toggleLines,
     `Health:`,
@@ -662,6 +664,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     backgroundTasks: runtime.backgroundTasks,
     power,
     inbox: getAllPendingInbox(),
+    metrics: getTranscriptMetrics({ force: forceHealth }),
     carbonLoop: getCarbonLoopSnapshot(),
     health,
   };
