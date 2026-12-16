@@ -299,7 +299,7 @@ test('5. agy-toolkit_router MCP server exposes MCP App resource, entrypoints and
     assert.equal(htmlContent?.mimeType, 'text/html;profile=mcp-app');
     assert.ok(htmlContent?.text?.includes('ui/initialize'), 'HTML must implement MCP Apps handshake');
     assert.ok(htmlContent?.text?.includes('ui/resource-teardown'), 'HTML must handle teardown');
-    assert.ok(Buffer.byteLength(htmlContent.text, 'utf8') < 100_000);
+    assert.ok(Buffer.byteLength(htmlContent.text, 'utf8') < 130_000);
 
     const openRes = byId.get(6)?.result;
     assert.equal(openRes?.structuredContent?.moduleFilter, 'media-slim');
@@ -693,6 +693,82 @@ test('11. install.ps1 Resolve-PythonExe skips WindowsApps stub, falls back to py
     assert.ok(proc.stdout.includes(`R1=${localPy}`), proc.stdout);
     assert.ok(proc.stdout.includes(`R2=${pyTarget}`), proc.stdout);
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('12. carbon_loop snapshot and pause/resume/stop/clear actions integrate cleanly into dashboard', async () => {
+  const tmp = makeTempDir('agy-cl-');
+  const prevData = process.env.AGY_TOOLKIT_DATA_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  process.env.AGY_TOOLKIT_DATA_DIR = tmp;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+
+  try {
+    const clDir = path.join(tmp, 'carbon-loop');
+    fs.mkdirSync(clDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(clDir, 'server.json'),
+      JSON.stringify({
+        pid: process.pid,
+        host: '127.0.0.1',
+        port: 4877,
+        publicUrl: 'https://pc.ts.net',
+        pairingCode: 'TEST-1234',
+        allowedRepos: ['C:\\src\\demo'],
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(clDir, 'state.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        cycles: [
+          {
+            id: 'cyc_test_1',
+            title: 'Fix parser',
+            repo: 'C:\\src\\demo',
+            repoName: 'demo',
+            executorModel: 'gemini-4-neon-high',
+            status: 'awaiting_review',
+            iteration: 1,
+            maxIterations: 3,
+            plan: 'Update parser with token sk-secret1234567890abcdef redacted',
+            acceptanceCriteria: ['tests pass'],
+            rounds: [],
+          },
+        ],
+      }),
+      'utf8',
+    );
+
+    const snap = await getDashboardSnapshot({ limit: 10 });
+    assert.equal(snap.carbonLoop.server.online, true);
+    assert.equal(snap.carbonLoop.server.pairingCode, 'TEST-1234');
+    assert.equal(snap.carbonLoop.activeCycle.id, 'cyc_test_1');
+    assert.ok(!snap.carbonLoop.activeCycle.plan.includes('sk-secret1234567890abcdef'));
+
+    // Queue pause command via dashboard action
+    const paused = await runDashboardAction('carbon_loop_control', {
+      control: 'pause',
+      cycleId: 'cyc_test_1',
+    });
+    assert.equal(paused.ok, true);
+    const ctrl = JSON.parse(fs.readFileSync(path.join(clDir, 'control.json'), 'utf8'));
+    assert.equal(ctrl.commands[0].action, 'pause');
+    assert.equal(ctrl.commands[0].cycleId, 'cyc_test_1');
+
+    // Clear non-executing cycles
+    const cleared = await runDashboardAction('carbon_loop_control', { control: 'clear' });
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.snapshot.carbonLoop.cycles.length, 0);
+  } finally {
+    if (prevData === undefined) delete process.env.AGY_TOOLKIT_DATA_DIR;
+    else process.env.AGY_TOOLKIT_DATA_DIR = prevData;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

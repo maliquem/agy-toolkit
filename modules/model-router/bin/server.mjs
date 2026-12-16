@@ -87,7 +87,7 @@ const TOOLS = [
       properties: {
         moduleFilter: {
           type: 'string',
-          description: 'Optional initial filter (all, media-slim, model-router, cache-guard, inbox, tools, lab, windows).',
+          description: 'Optional initial filter (all, media-slim, model-router, cache-guard, inbox, carbon-loop, tools, lab, windows).',
         },
       },
     },
@@ -154,10 +154,13 @@ const TOOLS = [
             'install_deps',
             'dismiss_onboarding',
             'diagnostics',
+            'carbon_loop_control',
           ],
         },
         moduleFilter: { type: 'string' },
         language: { type: 'string' },
+        cycleId: { type: 'string' },
+        control: { type: 'string', enum: ['pause', 'resume', 'stop', 'clear'] },
         key: { type: 'string' },
         value: {},
         dismissed: { type: 'boolean' },
@@ -476,6 +479,8 @@ rl.on('line', async (line) => {
           key: args.key,
           value: args.value,
           dismissed: args.dismissed,
+          cycleId: args.cycleId,
+          control: args.control,
         });
         writeResponse(id, {
           content: [{ type: 'text', text: `Action ${args.action} completed.` }],

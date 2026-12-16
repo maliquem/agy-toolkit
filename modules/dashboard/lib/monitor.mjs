@@ -32,6 +32,7 @@ import { DEFAULT_CONFIG as CACHE_DEFAULTS } from '../../inbox-and-cache-guard/li
 import { getDefaultAiMemoryDbPath } from '../../inbox-and-cache-guard/lib/inbox.mjs';
 import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
 import { getRuntimeActivity } from './runtime.mjs';
+import { controlCarbonLoop, getCarbonLoopSnapshot } from './carbon_loop.mjs';
 
 export { getConfigDir };
 
@@ -661,6 +662,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     backgroundTasks: runtime.backgroundTasks,
     power,
     inbox: getAllPendingInbox(),
+    carbonLoop: getCarbonLoopSnapshot(),
     health,
   };
 }
@@ -737,6 +739,14 @@ export async function runDashboardAction(action, opts = {}) {
   if (action === 'diagnostics') {
     const snap = await getDashboardSnapshot({ moduleFilter: 'all', limit: 120, forceHealth: true });
     return { ok: true, action, text: buildDiagnosticsText(snap), snapshot: snap };
+  }
+  if (action === 'carbon_loop_control') {
+    const res = controlCarbonLoop(opts.control, opts.cycleId);
+    return {
+      ...res,
+      action,
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+    };
   }
   throw new Error(`Ação desconhecida / Unknown action: ${action}`);
 }

@@ -373,18 +373,18 @@
       min-width: 0;
     }
     .pane.active { display: flex; }
-    .side-column { display: contents; }
+    .main-column, .side-column { display: contents; }
 
     @media (min-width: 860px) {
       .tabs { display: none; }
       .workspace {
         display: grid;
         grid-template-columns: minmax(0, 1fr) 340px;
-        align-items: stretch;
+        align-items: start;
         gap: 14px;
       }
       .pane { display: flex !important; }
-      .pane[data-pane='feed'] > .card { height: 100%; }
+      .main-column,
       .side-column {
         display: flex;
         flex-direction: column;
@@ -488,6 +488,7 @@
     .mod-tools .event-rail { background: var(--cyan); }
     .mod-lab .event-rail, .mod-toolkit .event-rail { background: var(--accent); }
     .mod-windows .event-rail { background: var(--tx-3); }
+    .mod-carbon-loop .event-rail { background: var(--purple); }
     .event.st-error .event-rail { background: var(--err); }
 
     .event-body {
@@ -523,6 +524,7 @@
     .mod-model-router .tag { background: var(--purple-soft); color: var(--purple); }
     .mod-cache-guard .tag, .mod-inbox .tag { background: var(--warn-soft); color: var(--warn); }
     .mod-tools .tag { background: var(--cyan-soft); color: var(--cyan); }
+    .mod-carbon-loop .tag { background: var(--purple-soft); color: var(--purple); }
     .event.st-error .tag { background: var(--err-soft); color: var(--err); }
 
     .event-title { font-weight: 600; color: var(--tx-1); overflow-wrap: break-word; word-break: break-word; }
@@ -747,6 +749,150 @@
     }
     .health-footer.show { display: flex; }
 
+    /* Carbon Loop Panel */
+    .cl-head-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .cl-code {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--purple-soft);
+      color: var(--purple);
+      border: 1px solid var(--bd-1);
+      cursor: pointer;
+    }
+    .cl-stepper {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+    }
+    @media (max-width: 500px) {
+      .cl-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .cl-step {
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-1);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tx-3);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .cl-step-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cl-step-num {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--bg-3);
+      color: var(--tx-2);
+      font-size: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+    }
+    .cl-step.done { border-color: var(--ok-soft); color: var(--ok); }
+    .cl-step.done .cl-step-num { background: var(--ok-soft); color: var(--ok); }
+    .cl-step.active { border-color: var(--purple); background: var(--purple-soft); color: var(--tx-1); }
+    .cl-step.active .cl-step-num { background: var(--purple); color: #0f1117; }
+    .cl-cycle-bar {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      background: var(--bg-1);
+      border: 1px solid var(--bd-1);
+      border-radius: 8px;
+    }
+    .cl-cycle-info { min-width: 0; flex: 1 1 200px; }
+    .cl-cycle-title {
+      font-weight: 700;
+      font-size: 12.5px;
+      color: var(--tx-1);
+      overflow-wrap: anywhere;
+    }
+    .cl-cycle-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--tx-3);
+    }
+    .cl-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .cl-box {
+      background: var(--bg-1);
+      border: 1px solid var(--bd-1);
+      border-radius: 8px;
+      padding: 7px 9px;
+      min-width: 0;
+    }
+    .cl-box > summary {
+      cursor: pointer;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--tx-2);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      list-style: none;
+    }
+    .cl-box > summary::-webkit-details-marker { display: none; }
+    .cl-pre {
+      margin: 6px 0 0;
+      padding: 7px 8px;
+      background: var(--bg-2);
+      border: 1px solid var(--bd-1);
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--tx-2);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    .cl-history {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .cl-empty {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 9px 10px;
+      border: 1px dashed var(--bd-2);
+      border-radius: 8px;
+      color: var(--tx-2);
+      font-size: 11.5px;
+    }
+
     .footer-note {
       font-size: 11px;
       color: var(--tx-3);
@@ -821,6 +967,9 @@
       <button class="tab active" role="tab" aria-selected="true" data-tab="feed" type="button">
         <span id="tabLblFeed">Activity</span> <span id="tabFeedCount" class="tab-badge">0</span>
       </button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="carbon" type="button">
+        <span id="tabLblCarbon">Carbon Loop</span> <span id="tabCarbonBadge" class="tab-badge" style="display:none">0</span>
+      </button>
       <button class="tab" role="tab" aria-selected="false" data-tab="health" type="button">
         <span id="tabLblHealth">Health</span> <span id="tabHealthBadge" class="tab-badge" style="display:none">!</span>
       </button>
@@ -830,19 +979,31 @@
     </nav>
 
     <main class="workspace">
-      <section class="pane active" data-pane="feed" aria-label="Activity feed">
-        <div class="card">
-          <div class="card-head">
-            <span id="cardFeedTitle" class="card-title">Live activity</span>
-            <span id="feedMeta" class="card-meta">0 events</span>
+      <div class="main-column">
+        <section class="pane" data-pane="carbon" aria-label="Carbon Loop orchestrator">
+          <div class="card">
+            <div class="card-head">
+              <span id="cardCarbonTitle" class="card-title">Carbon Loop</span>
+              <div id="carbonHeaderRight" class="cl-head-right"></div>
+            </div>
+            <div id="carbonBody" style="display:flex;flex-direction:column;gap:8px;min-width:0"></div>
           </div>
-          <div class="filter-bar">
-            <div id="filterChips" class="chips" role="group" aria-label="Filter by module"></div>
-            <input id="searchInput" class="search-input" type="search" placeholder="Filter by text, file, or model…" aria-label="Filter activity" />
+        </section>
+
+        <section class="pane active" data-pane="feed" aria-label="Activity feed">
+          <div class="card">
+            <div class="card-head">
+              <span id="cardFeedTitle" class="card-title">Live activity</span>
+              <span id="feedMeta" class="card-meta">0 events</span>
+            </div>
+            <div class="filter-bar">
+              <div id="filterChips" class="chips" role="group" aria-label="Filter by module"></div>
+              <input id="searchInput" class="search-input" type="search" placeholder="Filter by text, file, or model…" aria-label="Filter activity" />
+            </div>
+            <div id="feedList" class="feed"></div>
           </div>
-          <div id="feedList" class="feed"></div>
-        </div>
-      </section>
+        </section>
+      </div>
 
       <div class="side-column">
         <section class="pane" data-pane="health" aria-label="Health and environment">
@@ -928,9 +1089,41 @@
         adjOne: 'ajustado',
         adjMany: 'ajustados',
         tabFeed: 'Atividade',
+        tabCarbon: 'Carbon Loop',
         tabHealth: 'Saúde',
         tabControls: 'Controles',
+        cardCarbon: 'Carbon Loop · Orquestrador',
         cardFeed: 'Agindo agora',
+        clOnline: 'Servidor online',
+        clOffline: 'Servidor offline',
+        clPairing: 'Pairing',
+        clPairingCopied: 'Pairing code copiado.',
+        clClearDone: 'Limpar concluídos',
+        clPause: 'Pausar',
+        clResume: 'Retomar',
+        clStop: 'Parar',
+        clStepPlan: 'Carbon Planeja',
+        clStepExec: 'Neon/H2 Executa',
+        clStepReview: 'Carbon Revisa',
+        clStepDone: 'Aprovado/Fix',
+        clCarbonPlan: 'Plano do Carbon',
+        clCarbonReview: 'Revisão do Carbon',
+        clExecOutput: 'Execução & Diff',
+        clLiveSteps: 'Passos ao vivo',
+        clEmptyOffline: 'Nenhum ciclo do Carbon ainda. Rode `node src/cli.mjs serve` em Agy-gemini-orchestrator para conectar o Carbon.',
+        clEmptyOnline: 'Servidor pronto e aguardando o primeiro plano do Carbon no Gemini Web.',
+        clRoundOf: (i, m) => `Rodada ${i}/${m}`,
+        clToastCtrl: (a) => `Comando "${a}" enviado ao Carbon Loop.`,
+        clStatuses: {
+          planned: 'Planejado',
+          executing: 'Executando',
+          awaiting_review: 'Aguardando Carbon',
+          changes_requested: 'Correção pedida',
+          approved: 'Aprovado',
+          paused: 'Pausado',
+          stopped: 'Parado',
+          failed: 'Falhou',
+        },
         cardEnv: 'Ambiente ao vivo',
         cardInbox: 'Inbox ai-memory',
         cardHealth: 'Binários & Hooks',
@@ -953,7 +1146,7 @@
         emptyFilteredSub: 'Limpe o filtro de módulo ou a busca para ver toda a linha do tempo.',
         emptyTitle: 'Nenhuma ação registrada ainda',
         emptySub: 'Assim que um hook (Media Slim, Model Router, Cache Guard) ou tool do agy-toolkit agir, o registro aparece aqui ao vivo.',
-        modLabels: { all: 'Todos', 'media-slim': 'Mídia', 'model-router': 'Router', 'cache-guard': 'Cache', inbox: 'Inbox', tools: 'Tools', lab: 'Lab', windows: 'Windows', toolkit: 'Toolkit' },
+        modLabels: { all: 'Todos', 'carbon-loop': 'Carbon', 'media-slim': 'Mídia', 'model-router': 'Router', 'cache-guard': 'Cache', inbox: 'Inbox', tools: 'Tools', lab: 'Lab', windows: 'Windows', toolkit: 'Toolkit' },
         toggleDesc: {
           'model-router': 'Ajusta automaticamente o modelo/esforço de subagentes, swarm e sessões.',
           'media-slim': 'Comprime uploads pesados e gera previews <=1280px preservando originais.',
@@ -1058,9 +1251,41 @@
         adjOne: 'adjusted',
         adjMany: 'adjusted',
         tabFeed: 'Activity',
+        tabCarbon: 'Carbon Loop',
         tabHealth: 'Health',
         tabControls: 'Controls',
+        cardCarbon: 'Carbon Loop · Orchestrator',
         cardFeed: 'Live activity',
+        clOnline: 'Server online',
+        clOffline: 'Server offline',
+        clPairing: 'Pairing',
+        clPairingCopied: 'Pairing code copied.',
+        clClearDone: 'Clear done',
+        clPause: 'Pause',
+        clResume: 'Resume',
+        clStop: 'Stop',
+        clStepPlan: 'Carbon Plans',
+        clStepExec: 'Neon/H2 Runs',
+        clStepReview: 'Carbon Reviews',
+        clStepDone: 'Approved/Fix',
+        clCarbonPlan: 'Carbon Plan',
+        clCarbonReview: 'Carbon Review',
+        clExecOutput: 'Execution & Diff',
+        clLiveSteps: 'Live steps',
+        clEmptyOffline: 'No Carbon cycles yet. Run `node src/cli.mjs serve` in Agy-gemini-orchestrator to connect Carbon.',
+        clEmptyOnline: 'Server ready and waiting for Carbon’s first plan from Gemini Web.',
+        clRoundOf: (i, m) => `Round ${i}/${m}`,
+        clToastCtrl: (a) => `Sent "${a}" to Carbon Loop.`,
+        clStatuses: {
+          planned: 'Planned',
+          executing: 'Executing',
+          awaiting_review: 'Awaiting Carbon',
+          changes_requested: 'Fix requested',
+          approved: 'Approved',
+          paused: 'Paused',
+          stopped: 'Stopped',
+          failed: 'Failed',
+        },
         cardEnv: 'Live environment',
         cardInbox: 'ai-memory Inbox',
         cardHealth: 'Binaries & Hooks',
@@ -1083,7 +1308,7 @@
         emptyFilteredSub: 'Clear the module filter or search query to see the full timeline.',
         emptyTitle: 'No activity recorded yet',
         emptySub: 'As soon as a hook (Media Slim, Model Router, Cache Guard) or agy-toolkit tool runs, events will appear here live.',
-        modLabels: { all: 'All', 'media-slim': 'Media', 'model-router': 'Router', 'cache-guard': 'Cache', inbox: 'Inbox', tools: 'Tools', lab: 'Lab', windows: 'Windows', toolkit: 'Toolkit' },
+        modLabels: { all: 'All', 'carbon-loop': 'Carbon', 'media-slim': 'Media', 'model-router': 'Router', 'cache-guard': 'Cache', inbox: 'Inbox', tools: 'Tools', lab: 'Lab', windows: 'Windows', toolkit: 'Toolkit' },
         toggleDesc: {
           'model-router': 'Automatically selects optimal model & effort for subagents, swarm, and sessions.',
           'media-slim': 'Compresses heavy uploads and creates <=1280px previews while keeping originals intact.',
@@ -1166,7 +1391,7 @@
       },
     };
 
-    const MODULE_IDS = ['all', 'media-slim', 'model-router', 'cache-guard', 'inbox', 'tools', 'lab', 'windows'];
+    const MODULE_IDS = ['all', 'carbon-loop', 'media-slim', 'model-router', 'cache-guard', 'inbox', 'tools', 'lab', 'windows'];
 
     function normalizeLang(raw) {
       const s = String(raw || '').trim().toLowerCase();
@@ -1183,6 +1408,7 @@
       langLockedByUser: Boolean(urlLang),
       snapshot: null,
       activeTab: 'feed',
+      selectedCycleId: '',
       moduleFilter: 'all',
       query: '',
       paused: false,
@@ -1258,9 +1484,11 @@
       $('kpiLblMcp').textContent = t.kpiMcp;
 
       $('tabLblFeed').textContent = t.tabFeed;
+      $('tabLblCarbon').textContent = t.tabCarbon;
       $('tabLblHealth').textContent = t.tabHealth;
       $('tabLblControls').textContent = t.tabControls;
 
+      $('cardCarbonTitle').textContent = t.cardCarbon;
       $('cardFeedTitle').textContent = t.cardFeed;
       $('cardEnvTitle').textContent = t.cardEnv;
       $('cardInboxTitle').textContent = t.cardInbox;
@@ -1416,6 +1644,12 @@
           backgroundTasks: { available: true, count: 0, items: [] },
           power: { activePlan: 'Balanced', perfActive: false, perfState: null },
           inbox: { available: true, count: 0, items: [] },
+          carbonLoop: {
+            server: { online: false, port: 4877, pairingCode: '', allowedReposCount: 0, mcpUrl: '' },
+            activeCycle: null,
+            cycles: [],
+            activeCount: 0,
+          },
           health: baseHealth,
         };
       }
@@ -1434,6 +1668,86 @@
             { ts: new Date(now - 160000).toISOString(), module: 'inbox', action: 'inbox_alert', status: 'warn', title: 'Inbox · recomp/shadow-hearts', detail: '1 pending: "ABAB benchmark results for GS Vulkan"' },
             { ts: new Date(now - 310000).toISOString(), module: 'lab', action: 'queue_status', status: 'ok', title: 'lab · queue_status', detail: '2/4 pts · 1 running, 0 waiting', durationMs: 4 },
             { ts: new Date(now - 520000).toISOString(), module: 'windows', action: 'mostrar_atalhos', status: 'ok', title: 'Shortcuts · 1 item', detail: 'translation_review_round2.html' },
+          ];
+
+      const clDemoCycles = mode === 'long'
+        ? [
+            {
+              id: 'cyc_demo_long',
+              title: 'Refactor Vulkan GS texture upload ring buffer and fix race on high-DPI resize with long title wrapping test',
+              repoName: 'ShadowHeartsRecomp',
+              executorModel: 'gemini-4-neon-high',
+              status: 'awaiting_review',
+              iteration: 2,
+              maxIterations: 3,
+              plan: '1. Replace single staging buffer with triple-buffered ring allocator in gs_vulkan_upload.cpp.\n2. Guard descriptor pool reset against active fence.\n3. Add stress test for 4K resize + CLUT swaps.',
+              acceptanceCriteria: ['Zero validation errors', 'p99 < 12ms', 'All GS tests pass'],
+              rounds: [
+                {
+                  iteration: 1,
+                  kind: 'implement',
+                  model: 'gemini-4-neon-high',
+                  status: 'completed',
+                  liveSteps: ['edit_file (DONE)', 'run_command (DONE)'],
+                  response: 'Implemented ring allocator.',
+                  diffStat: ' src/gs_vulkan_upload.cpp | 84 ++++++++---',
+                  diffPreview: '',
+                  review: { verdict: 'changes_requested', summary: 'Missing overflow guard when staging exceeds ring capacity.', feedback: 'Add fallback one-shot staging buffer when size > kRingCapacity.' },
+                },
+                {
+                  iteration: 2,
+                  kind: 'fix',
+                  model: 'gemini-4-neon-high',
+                  status: 'completed',
+                  liveSteps: ['edit_file (DONE)', 'build_and_test (DONE)', 'Result: SUCCESS'],
+                  response: 'Added fallback staging allocation for >4MB uploads. 24/24 GS tests passed.',
+                  diffStat: ' src/gs_vulkan_upload.cpp | 112 +++++++++++---\n tests/gs_upload_test.cpp | 46 ++++++',
+                  diffPreview: '@@ -148,6 +148,14 @@\n+  if (bytes > kRingCapacity) return allocOneShotStaging(bytes);',
+                  review: null,
+                },
+              ],
+              updatedAt: new Date(now - 15000).toISOString(),
+            },
+            {
+              id: 'cyc_demo_prev',
+              title: 'Add PT-BR fallback for settings panel',
+              repoName: 'Prisma',
+              executorModel: 'gemini-4-hydrogen-high',
+              status: 'approved',
+              iteration: 1,
+              maxIterations: 3,
+              plan: 'Fallback missing locale keys to English before raw key IDs.',
+              acceptanceCriteria: [],
+              rounds: [{ iteration: 1, kind: 'implement', model: 'gemini-4-hydrogen-high', status: 'completed', liveSteps: ['Result: SUCCESS'], response: 'Done.', diffStat: ' src/i18n.ts | 8 +++-', diffPreview: '', review: { verdict: 'approved', summary: 'Clean and minimal.', feedback: '' } }],
+              updatedAt: new Date(now - 420000).toISOString(),
+            },
+          ]
+        : [
+            {
+              id: 'cyc_demo_1',
+              title: 'Add retry backoff to texture cache loader',
+              repoName: 'Agy-gemini-orchestrator',
+              executorModel: 'gemini-4-neon-high',
+              status: 'executing',
+              iteration: 1,
+              maxIterations: 3,
+              plan: '1. Wrap texture read with 3x bounded exponential backoff.\n2. Add unit test simulating EBUSY lock on Windows.',
+              acceptanceCriteria: ['All tests pass', 'No unbounded sleep'],
+              rounds: [
+                {
+                  iteration: 1,
+                  kind: 'implement',
+                  model: 'gemini-4-neon-high',
+                  status: 'running',
+                  liveSteps: ['Started gemini-4-neon-high', 'read_file (DONE)', 'edit_file (ACTIVE)'],
+                  response: '',
+                  diffStat: '',
+                  diffPreview: '',
+                  review: null,
+                },
+              ],
+              updatedAt: new Date(now - 6000).toISOString(),
+            },
           ];
 
       return {
@@ -1522,6 +1836,14 @@
                 { target: 'recomp/shadow-hearts', subject: 'ABAB benchmark results for GS Vulkan', fromAgent: 'perf-worker', createdAt: now - 160000 },
               ],
         },
+        carbonLoop: {
+          server: mode === 'long'
+            ? { online: true, pid: 14200, port: 4877, publicUrl: 'https://raissa-pc.tailnet.ts.net', mcpUrl: 'https://raissa-pc.tailnet.ts.net/mcp', pairingCode: 'K8M4-QX9P', allowedReposCount: 5 }
+            : { online: true, pid: 14200, port: 4877, publicUrl: '', mcpUrl: 'http://127.0.0.1:4877/mcp', pairingCode: 'AB4C-9X2K', allowedReposCount: 4 },
+          activeCount: 1,
+          activeCycle: clDemoCycles[0],
+          cycles: clDemoCycles,
+        },
         health: baseHealth,
       };
     }
@@ -1561,6 +1883,149 @@
       $('kpiMcpSub').textContent = 'tools · lab · windows';
 
       $('tabFeedCount').textContent = String(sum.totalEvents || 0);
+      const clData = snap.carbonLoop || { server: { online: false }, activeCycle: null, cycles: [], activeCount: 0 };
+      const clBadge = $('tabCarbonBadge');
+      if (clData.activeCount > 0) {
+        clBadge.style.display = 'inline-block';
+        clBadge.className = clData.activeCycle?.status === 'executing' ? 'tab-badge' : 'tab-badge warn';
+        clBadge.textContent = clData.activeCycle ? `${clData.activeCycle.iteration}/${clData.activeCycle.maxIterations}` : String(clData.activeCount);
+      } else if ((clData.cycles || []).length > 0) {
+        clBadge.style.display = 'inline-block';
+        clBadge.className = 'tab-badge';
+        clBadge.textContent = String(clData.cycles.length);
+      } else {
+        clBadge.style.display = 'none';
+      }
+
+      // Carbon Loop Panel
+      const clSig = JSON.stringify({ lang: state.lang, selectedCycleId: state.selectedCycleId, clData });
+      if (state.domSig.carbon !== clSig) {
+        state.domSig.carbon = clSig;
+        const srv = clData.server || {};
+        const srvPill = `<span class="pill ${srv.online ? 'pill-ok' : 'pill-muted'}">${esc(srv.online ? t.clOnline : t.clOffline)}</span>`;
+        const pairBtn = srv.online && srv.pairingCode
+          ? `<button id="btnCopyPairing" class="cl-code" type="button" title="${esc(srv.mcpUrl || '')}">${esc(t.clPairing)}: ${esc(srv.pairingCode)}</button>`
+          : '';
+        const clearBtn = (clData.cycles || []).some((c) => c.status !== 'executing')
+          ? `<button id="btnClearCarbon" class="btn btn-sm" type="button">${esc(t.clClearDone)}</button>`
+          : '';
+        $('carbonHeaderRight').innerHTML = `${srvPill}${pairBtn}${clearBtn}`;
+        if ($('btnCopyPairing')) {
+          $('btnCopyPairing').onclick = async () => {
+            const ok = await copyToClipboard(srv.pairingCode);
+            showBanner(ok ? t.clPairingCopied : t.toastDiagFail, ok ? 'ok' : 'warn');
+          };
+        }
+        if ($('btnClearCarbon')) {
+          $('btnClearCarbon').onclick = () => handleAction('carbon_loop_control', { control: 'clear' });
+        }
+
+        const cycles = Array.isArray(clData.cycles) ? clData.cycles : [];
+        const selected = cycles.find((c) => c.id === state.selectedCycleId) || clData.activeCycle || cycles[0] || null;
+        if (!selected) {
+          $('carbonBody').innerHTML = `<div class="cl-empty"><span>${esc(srv.online ? t.clEmptyOnline : t.clEmptyOffline)}</span></div>`;
+        } else {
+          const st = selected.status || 'planned';
+          const stepState = (idx) => {
+            if (st === 'approved') return 'done';
+            if (idx === 1) return st === 'planned' ? 'active' : 'done';
+            if (idx === 2) return st === 'executing' ? 'active' : (['awaiting_review', 'changes_requested'].includes(st) ? 'done' : '');
+            if (idx === 3) return st === 'awaiting_review' ? 'active' : (st === 'changes_requested' ? 'done' : '');
+            if (idx === 4) return st === 'changes_requested' ? 'active' : '';
+            return '';
+          };
+          const statusPillCls = st === 'approved' ? 'pill-ok' : (st === 'executing' ? 'pill-purple' : (st === 'failed' || st === 'stopped' ? 'pill-err' : 'pill-warn'));
+          const statusLabel = t.clStatuses?.[st] || st;
+          const canPause = ['executing', 'awaiting_review', 'changes_requested', 'planned'].includes(st);
+          const canResume = st === 'paused';
+          const canStop = ['executing', 'awaiting_review', 'changes_requested', 'paused', 'planned'].includes(st);
+
+          const rounds = Array.isArray(selected.rounds) ? selected.rounds : [];
+          const latestRound = rounds[rounds.length - 1] || null;
+          const latestReviewed = [...rounds].reverse().find((r) => r.review) || null;
+
+          const historyHtml = cycles.length > 1
+            ? `<div class="cl-history">${cycles.slice(0, 6).map((c) => `<button class="chip ${c.id === selected.id ? 'active' : ''}" type="button" data-cycle="${esc(c.id)}">${esc(c.title.slice(0, 28))}${c.title.length > 28 ? '…' : ''} <span class="chip-count">${c.iteration}/${c.maxIterations}</span></button>`).join('')}</div>`
+            : '';
+
+          const criteriaText = (selected.acceptanceCriteria || []).length
+            ? `\n\nCriteria:\n${selected.acceptanceCriteria.map((x) => `- ${x}`).join('\n')}`
+            : '';
+
+          const reviewHtml = latestReviewed?.review
+            ? `<details class="cl-box" open>
+                <summary>
+                  <span>${esc(t.clCarbonReview)} (#${latestReviewed.iteration})</span>
+                  <span class="pill ${latestReviewed.review.verdict === 'approved' ? 'pill-ok' : 'pill-warn'}">${esc(latestReviewed.review.verdict)}</span>
+                </summary>
+                <pre class="cl-pre">${esc([latestReviewed.review.summary, latestReviewed.review.feedback].filter(Boolean).join('\n\n'))}</pre>
+              </details>`
+            : '';
+
+          const execBits = [];
+          if (latestRound?.liveSteps?.length) execBits.push(`${t.clLiveSteps}: ${latestRound.liveSteps.slice(-5).join(' → ')}`);
+          if (latestRound?.response) execBits.push(latestRound.response);
+          if (latestRound?.diffStat) execBits.push(latestRound.diffStat);
+          if (latestRound?.diffPreview) execBits.push(latestRound.diffPreview);
+          if (latestRound?.error) execBits.push(`ERROR: ${latestRound.error}`);
+          const execHtml = latestRound
+            ? `<details class="cl-box" ${st === 'executing' ? 'open' : ''}>
+                <summary>
+                  <span>${esc(t.clExecOutput)} · ${esc(latestRound.model || selected.executorModel)} (#${latestRound.iteration})</span>
+                  <span class="pill pill-cyan">${esc(latestRound.status)}</span>
+                </summary>
+                <pre class="cl-pre">${esc(execBits.join('\n\n') || '…')}</pre>
+              </details>`
+            : '';
+
+          $('carbonBody').innerHTML = `
+            ${historyHtml}
+            <div class="cl-stepper" aria-label="Loop progress">
+              <div class="cl-step ${stepState(1)}"><span class="cl-step-num">1</span><span class="cl-step-label">${esc(t.clStepPlan)}</span></div>
+              <div class="cl-step ${stepState(2)}"><span class="cl-step-num">2</span><span class="cl-step-label">${esc(t.clStepExec)}</span></div>
+              <div class="cl-step ${stepState(3)}"><span class="cl-step-num">3</span><span class="cl-step-label">${esc(t.clStepReview)}</span></div>
+              <div class="cl-step ${stepState(4)}"><span class="cl-step-num">4</span><span class="cl-step-label">${esc(t.clStepDone)}</span></div>
+            </div>
+            <div class="cl-cycle-bar">
+              <div class="cl-cycle-info">
+                <div class="cl-cycle-title">${esc(selected.title)}</div>
+                <div class="cl-cycle-meta">
+                  <span class="pill ${statusPillCls}">${esc(statusLabel)}</span>
+                  <span>${esc(selected.repoName || '')}</span>
+                  <span>·</span>
+                  <span>${esc(selected.executorModel || '')}</span>
+                  <span>·</span>
+                  <span>${esc(t.clRoundOf(selected.iteration || 0, selected.maxIterations || 3))}</span>
+                </div>
+              </div>
+              <div class="cl-actions">
+                ${canPause ? `<button class="btn btn-sm" type="button" data-cl-ctrl="pause" data-cl-id="${esc(selected.id)}">${esc(t.clPause)}</button>` : ''}
+                ${canResume ? `<button class="btn btn-primary btn-sm" type="button" data-cl-ctrl="resume" data-cl-id="${esc(selected.id)}">${esc(t.clResume)}</button>` : ''}
+                ${canStop ? `<button class="btn btn-danger btn-sm" type="button" data-cl-ctrl="stop" data-cl-id="${esc(selected.id)}">${esc(t.clStop)}</button>` : ''}
+              </div>
+            </div>
+            <details class="cl-box" ${!latestReviewed ? 'open' : ''}>
+              <summary><span>${esc(t.clCarbonPlan)}</span><span class="card-meta">${esc(fmtRelTime(selected.updatedAt))}</span></summary>
+              <pre class="cl-pre">${esc((selected.plan || '') + criteriaText)}</pre>
+            </details>
+            ${reviewHtml}
+            ${execHtml}`;
+
+          $('carbonBody').querySelectorAll('[data-cycle]').forEach((b) => {
+            b.onclick = () => {
+              state.selectedCycleId = b.dataset.cycle || '';
+              renderSnapshot(state.snapshot);
+            };
+          });
+          $('carbonBody').querySelectorAll('[data-cl-ctrl]').forEach((b) => {
+            b.onclick = () => handleAction('carbon_loop_control', {
+              control: b.dataset.clCtrl,
+              cycleId: b.dataset.clId,
+            });
+          });
+        }
+      }
+
       const healthFails = (snap.health || []).filter((h) => !h.ok).length;
       const badge = $('tabHealthBadge');
       if (healthFails > 0 || (snap.inbox?.count || 0) > 0) {
@@ -2109,6 +2574,22 @@
         } else if (action === 'diagnostics') {
           await copyToClipboard('AGY Toolkit Diagnostics (demo)');
           showBanner(L().toastDiagCopied, 'ok');
+        } else if (action === 'carbon_loop_control') {
+          const cl = state.snapshot?.carbonLoop;
+          if (cl && extra.control === 'clear') {
+            cl.cycles = (cl.cycles || []).filter((c) => c.status === 'executing');
+            cl.activeCycle = cl.cycles[0] || null;
+            cl.activeCount = cl.cycles.length;
+          } else if (cl && extra.cycleId) {
+            const c = (cl.cycles || []).find((x) => x.id === extra.cycleId);
+            if (c) {
+              if (extra.control === 'pause') c.status = 'paused';
+              else if (extra.control === 'resume') c.status = 'awaiting_review';
+              else if (extra.control === 'stop') c.status = 'stopped';
+            }
+          }
+          renderSnapshot(state.snapshot);
+          showBanner(L().clToastCtrl(extra.control || ''), 'ok');
         } else {
           showBanner(L().toastRefreshed, 'ok');
         }
@@ -2133,6 +2614,8 @@
         } else if (action === 'diagnostics' && sc?.text) {
           const copied = await copyToClipboard(sc.text);
           showBanner(copied ? L().toastDiagCopied : L().toastDiagFail, copied ? 'ok' : 'warn');
+        } else if (action === 'carbon_loop_control') {
+          showBanner(L().clToastCtrl(extra.control || ''), 'ok');
         } else if (sc?.path) {
           showBanner(L().toastOpened(sc.path), 'ok');
         }
