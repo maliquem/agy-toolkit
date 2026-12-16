@@ -1,4 +1,4 @@
-import { TIERS, inferSubagentTierFromModelName, loadRouterConfig } from './catalog.mjs';
+import { TIERS, inferSubagentTierFromModelName, loadRouterConfig, normalizeRouterTier } from './catalog.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
 
 export function normalizeText(raw) {
@@ -102,24 +102,23 @@ export function classifyTask(input = {}) {
     };
   }
 
-  // Dedicated rule for built-in browser subagent: respects <subagents> instruction
-  // ("pass Model 'flash' by default ... never switch models on your own").
+  // Dedicated rule for built-in browser subagent: always uses TIERS[0] (Hydrogen Medium / flash).
   if (typeName === 'browser') {
-    const reqNorm = requestedModel.toLowerCase();
-    const chosenTier = reqNorm === 'flash_lite' ? TIERS[0] : TIERS[1];
+    const chosenTier = TIERS[0];
     return {
       skipped: false,
       tierIndex: chosenTier.index,
       modelId: chosenTier.modelId,
+      family: chosenTier.family,
       effort: chosenTier.effort,
       subagentModel: chosenTier.subagentModel,
       label: chosenTier.label,
-      score: 2,
+      score: 0,
       reasons: [
         msg(
           lang,
-          'Subagente browser segue padrão flash/flash_lite sem escalar para pro',
-          'Browser subagent follows flash/flash_lite default without escalating to pro',
+          'Subagente browser segue padrão flash (Hydrogen Medium) sem escalar para pro',
+          'Browser subagent follows flash (Hydrogen Medium) default without escalating to pro',
         ),
       ],
     };
@@ -130,10 +129,10 @@ export function classifyTask(input = {}) {
   const normRole = normalizeText(rawRole);
   const combined = `${normRole}\n${normPrompt}`.trim();
 
-  let score = 2; // Baseline ~ Hydrogen Medium
+  let score = 0; // Baseline -> Hydrogen Medium (TIERS[0])
   let floorTier = 0;
-  let ceilingTier = 6;
-  let hardCeilingTier = 6;
+  let ceilingTier = 3;
+  let hardCeilingTier = 3;
   const reasons = [];
 
   // Pre-compute cross-cutting signals used by research / read-only / visual caps
@@ -178,12 +177,11 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, 'type=research (somente leitura)', 'type=research (read-only)'));
     const criticalSystemsResearch = extremeSystems && !readOnlyLookup && !uiVisualCheck && !explicitFlashRequest;
     if (!deepAuditOrRootCause && !criticalSystemsResearch) {
-      hardCeilingTier = Math.min(hardCeilingTier, 2); // Keep routine read-only research on flash/flash_lite
+      hardCeilingTier = Math.min(hardCeilingTier, 1); // Keep routine read-only research on flash (Hydrogen Medium/High)
     }
   }
   if (workspace === 'share' || workspace === 'branch') {
     score += 1;
-    floorTier = Math.max(floorTier, 1);
     reasons.push(
       msg(
         lang,
@@ -193,11 +191,11 @@ export function classifyTask(input = {}) {
     );
   }
 
-  // 2. Trivial / Read-only / Mechanical Signals
+  // 2. Trivial / Read-only / Mechanical Signals -> Hydrogen Medium (TIERS[0])
   if (readOnlyLookup && !writeIntent && !deepAuditOrRootCause) {
     score -= 3;
-    ceilingTier = Math.min(ceilingTier, 1); // Never waste Neon/Carbon on pure inspection/log summaries
-    hardCeilingTier = Math.min(hardCeilingTier, 1);
+    ceilingTier = Math.min(ceilingTier, 0);
+    hardCeilingTier = Math.min(hardCeilingTier, 0);
     reasons.push(msg(lang, 'tarefa somente leitura / inspeção / resumo', 'read-only / lookup / summary task'));
   }
 
@@ -206,42 +204,41 @@ export function classifyTask(input = {}) {
   ]);
   if (trivialFix && !hasAny(combined, [/\b(multi|todos\s+os\s+arquivos|across\s+the)\b/])) {
     score -= 2;
-    ceilingTier = Math.min(ceilingTier, 1);
+    ceilingTier = Math.min(ceilingTier, 0);
     reasons.push(msg(lang, 'ajuste mecânico trivial', 'trivial mechanical fix'));
   }
 
   // 3. UI / Image / Screenshot Visual Inspection (Hydrogen Medium/High — never pro)
   // Review/watcher briefs that merely mention checking visual QA evidence must NOT be capped at flash.
   if (uiVisualCheck && !codeRewriteIntent && !workflowReviewOrPerf) {
-    floorTier = Math.max(floorTier, 1);
-    ceilingTier = Math.min(ceilingTier, 2);
-    hardCeilingTier = Math.min(hardCeilingTier, 2);
+    ceilingTier = Math.min(ceilingTier, 1);
+    hardCeilingTier = Math.min(hardCeilingTier, 1);
     reasons.push(msg(lang, 'verificação/inspeção visual (teto flash)', 'visual inspection / UI QA (flash cap)'));
   }
 
-  // 4. Standard Feature / Testing / Refactoring Signals
-  if (hasAny(combined, [/\b(unit\s+tests?|teste\s+unitario|integration\s+tests?|teste\s+de\s+integracao|playwright|smoke\s+test|e2e)\b/])) {
+  // 4. Standard Feature / Testing / Refactoring Signals -> Hydrogen High (TIERS[1])
+  if (hasAny(combined, [/\b(unit\s+tests?|teste\s+unitario|testes\s+unitarios|integration\s+tests?|teste\s+de\s+integracao|playwright|smoke\s+test|e2e)\b/])) {
     score += 1;
     floorTier = Math.max(floorTier, 1);
     reasons.push(msg(lang, 'criação/execução de testes', 'test authoring / execution'));
   }
 
-  if (hasAny(combined, [/\b(algoritmo|algorithm|parser|tokenizer|binary\s+search|index|cache|pipeline|state\s+machine|webhook|plugin|mcp\s+server|cli\s+tool|ocr|ete\s+textur|outpaint|colab)\b/])) {
+  if (hasAny(combined, [/\b(algoritmo|algorithm|parser|tokenizer|binary\s+search|busca\s+binaria|index|indice|cache|pipeline|state\s+machine|webhook|plugin|mcp\s+server|cli\s+tool|ocr|ete\s+textur|texturas\s+ete|outpaint|colab)\b/])) {
     score += 2;
-    floorTier = Math.max(floorTier, 2); // Hydrogen High+
+    floorTier = Math.max(floorTier, 1); // Hydrogen High
     reasons.push(msg(lang, 'lógica/pipeline não trivial', 'non-trivial logic / pipeline'));
   }
 
-  if (hasAny(combined, [/\b(multi-?arquivo|multi-?file|varios\s+arquivos|multiple\s+files|across\s+modules|refatoracao|refactor|api\s+design|cross-?module|entre\s+modulos)\b/])) {
+  if (hasAny(combined, [/\b(multi-?arquivo|multi-?file|varios\s+arquivos|multiple\s+files|across\s+modules|refator\w*|refactor|api\s+design|cross-?module|entre\s+modulos)\b/])) {
     score += 2;
-    floorTier = Math.max(floorTier, 2);
+    floorTier = Math.max(floorTier, 1); // Hydrogen High
     reasons.push(msg(lang, 'escopo multi-arquivo/módulos', 'multi-file / cross-module scope'));
   }
 
-  // 5. High-Criticality Domains -> Floor Neon Medium / Neon High
+  // 5. High-Criticality Domains -> Floor Neon High (TIERS[2])
   if (extremeSystems) {
     score += 5;
-    floorTier = Math.max(floorTier, 4); // Neon High
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(
       msg(
         lang,
@@ -257,7 +254,7 @@ export function classifyTask(input = {}) {
   ]);
   if (securityOrArch) {
     score += 3;
-    floorTier = Math.max(floorTier, 3); // At least Neon Medium (higher with more signals)
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'arquitetura ou segurança/criptografia', 'architecture or security/cryptography'));
   }
 
@@ -266,49 +263,49 @@ export function classifyTask(input = {}) {
   ]);
   if (isoReinsert && !uiVisualCheck) {
     score += 3;
-    floorTier = Math.max(floorTier, 3);
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'inserção binária/texto em ISO/recomp', 'binary/text reinsertion in ISO/recomp'));
   } else if (hasAny(combined, [/\b(vwf|clut)\b/]) && !uiVisualCheck) {
     score += 1;
-    floorTier = Math.max(floorTier, 2);
+    floorTier = Math.max(floorTier, 1); // Hydrogen High
     reasons.push(msg(lang, 'formatação/quantização VWF/CLUT', 'VWF/CLUT layout or quantization'));
   }
 
-  // 6. Workflow Skills & Review Calibration
+  // 6. Workflow Skills & Review Calibration -> Neon High (TIERS[2])
   if (hasAny(combined, [/\b(auditoria|ponytail-audit|full\s+repo(?:sitory)?\s+audit|todo\s+o\s+repositorio|whole\s+(?:repo|codebase)|entire\s+codebase\s+audit)\b/])) {
-    score += 6;
-    floorTier = Math.max(floorTier, 5); // Neon XHigh
+    score += 5;
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'auditoria completa de repositório', 'full repository audit'));
   } else if (hasAny(combined, [/(?:\/analise\b|\b(?:ponytail-review|pre-?merge\s+review|post-?commit\s+review|clean\s+code\s+reviewer|revisao\s+(?:pos-?commit|pre-?merge|do\s+diff)|code\s+review\s+(?:of\s+)?(?:the\s+)?diff|review\s+(?:do|the)\s+diff|deep\s+(?:code\s+)?review|analise\s+(?:de\s+codigo|do\s+diff|profunda|completa|ponytail))\b)/])) {
     score += 4;
-    floorTier = Math.max(floorTier, 4); // Neon High
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'revisão profunda (analise/ponytail-review)', 'deep pre-merge review'));
   } else if (hasAny(combined, [/(?:\/watcher\b|\b(?:watcher|objective\s+(?:task\s+)?watcher)\b)/])) {
-    score += 2;
-    floorTier = Math.max(floorTier, 3); // Neon Medium (maps to pro for subagents)
+    score += 3;
+    floorTier = Math.max(floorTier, 2); // Neon High (pro)
     reasons.push(msg(lang, 'verificação objetiva watcher', 'objective watcher verification'));
   }
 
   if (hasAny(combined, [/(?:\/desempenho\b|\b(?:desempenho|estudo\s+de\s+desempenho|conta\s+do\s+atraso|ficha\s+de\s+ataque|performance\s+(?:study|profiling|optimization|analysis)|cpu\/gpu|frametime|frame\s*pacing|profiling|bottleneck|hitches)\b)/])) {
-    score += 3;
-    floorTier = Math.max(floorTier, 4); // Neon High
+    score += 4;
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'estudo/otimização de desempenho', 'performance study / optimization'));
   }
 
-  // Localization / Editorial Prose
+  // Localization / Editorial Prose -> Neon High (TIERS[2])
   const proseWork = hasAny(combined, [
     /\b(biblia\s+de\s+localizacao|localization\s+bible|glossario|glossary|revisao\s+de\s+traducao|translation\s+review|alto\s+valor\s+de\s+prosa|high\s+prose|narrativa|narrative\s+prose|localizacao\s+literaria|literary\s+localization|editorial\s+review|consenso\s+de\s+traducao|traduzir\s+dialogos|translate\s+dialog(?:ue)?s?)\b/,
   ]);
   if (proseWork) {
     score += 3;
-    floorTier = Math.max(floorTier, 3); // Neon Medium+
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'prosa narrativa / localização / glossário', 'narrative prose / localization / glossary'));
   }
 
-  // 7. Debugging Root-Cause & Retry Escalation
+  // 7. Debugging Root-Cause & Retry Escalation -> Neon High (TIERS[2])
   if (hasAny(combined, [/\b(root\s+cause|causa\s+raiz|intermitente|intermittent|sem\s+pista|misterio|sutil|subtle\s+bug|edge\s+cases?)\b/])) {
-    score += 2;
-    floorTier = Math.max(floorTier, 3);
+    score += 3;
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'depuração de causa raiz / edge cases', 'root-cause / edge-case debugging'));
   }
 
@@ -316,8 +313,8 @@ export function classifyTask(input = {}) {
     /\b(falhou\s+novamente|failed\s+again|segunda\s+tentativa|second\s+attempt|retry|continua\s+(?:falhando|quebrado)|still\s+(?:failing|broken)|nao\s+funcionou|didn'?t\s+work|did\s+not\s+work|neon\s+falhou|neon\s+failed|escalar|escalat(?:e|ion))\b/,
   ]);
   if (retryEscalation) {
-    score += 2;
-    floorTier = Math.max(floorTier, 4);
+    score += 3;
+    floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'escalonamento após falha anterior', 'escalation after previous failure'));
   }
 
@@ -325,8 +322,8 @@ export function classifyTask(input = {}) {
   const reqBullets = countMatches(normPrompt, /^\s*(?:\d+\.|[-*]\s+\[[ x]\])/gm);
   const wordCount = strippedPrompt.trim() ? strippedPrompt.trim().split(/\s+/).length : 0;
   if (reqBullets >= 5 || wordCount >= 180) {
-    score += 2;
-    floorTier = Math.max(floorTier, 2);
+    score += 1;
+    floorTier = Math.max(floorTier, 1); // Hydrogen High
     reasons.push(
       msg(
         lang,
@@ -339,35 +336,32 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, `escopo detalhado (${wordCount} palavras)`, `detailed scope (${wordCount} words)`));
   }
 
-  // 9. Explicit Carbon Override/Escalation Gate
-  let maxAllowed = cfg.maxTier ?? 5;
+  // 9. Explicit Carbon Override/Escalation Gate (TIERS[3] — strictly opt-in)
+  let maxAllowed = normalizeRouterTier(cfg.maxTier, 2, { role: 'max' });
   if (cfg.allowCarbonOnExplicitRequest && CARBON_OVERRIDE_RE.test(normPrompt)) {
-    maxAllowed = 6;
-    floorTier = 6;
+    maxAllowed = 3;
+    floorTier = 3;
     reasons.push(msg(lang, 'pedido explícito de Carbon', 'explicit Carbon request'));
   } else if (
     retryEscalation &&
     hasAny(combined, [/\b(neon\s+(?:x?high\s+)?(?:falhou|failed)|tentativa\s+3|attempt\s+3|third\s+attempt)\b/])
   ) {
-    maxAllowed = 6;
-    floorTier = Math.max(floorTier, 6);
+    maxAllowed = 3;
+    floorTier = Math.max(floorTier, 3);
     reasons.push(msg(lang, 'escalonamento para Carbon após falha em Neon', 'escalated to Carbon after Neon failure'));
   }
 
-  // Map aggregate score -> tier index cleanly
+  // Map aggregate score -> Pareto tier index cleanly
   let rawTier;
-  if (score <= 0) rawTier = 0; // Hydrogen Low
-  else if (score <= 2) rawTier = 1; // Hydrogen Medium
-  else if (score <= 6) rawTier = 2; // Hydrogen High
-  else if (score <= 8) rawTier = 3; // Neon Medium
-  else if (score <= 11) rawTier = 4; // Neon High
-  else rawTier = 5; // Neon XHigh (unless Carbon gate explicitly opened above)
+  if (score <= 1) rawTier = 0; // Hydrogen Medium
+  else if (score <= 7) rawTier = 1; // Hydrogen High
+  else rawTier = 2; // Neon High (Carbon at index 3 is strictly gated above)
 
-  const minAllowed = Math.max(0, Math.min(6, cfg.minTier ?? 0));
+  const minAllowed = normalizeRouterTier(cfg.minTier, 0, { role: 'min' });
   ceilingTier = Math.min(ceilingTier, hardCeilingTier, maxAllowed);
   const effectiveFloor = Math.min(floorTier, hardCeilingTier, maxAllowed);
   const clampedTier = Math.max(minAllowed, effectiveFloor, Math.min(ceilingTier, rawTier));
-  const chosen = TIERS[clampedTier] || TIERS[1];
+  const chosen = TIERS[clampedTier] || TIERS[0];
 
   // Determine whether a caller override differs from what would actually run.
   let effectiveRequestedSubagent = '';

@@ -4,7 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -29,6 +29,16 @@ import {
 } from '../lib/monitor.mjs';
 import { loadToolkitSettings, resolveLanguage, saveToolkitSettings } from '../../shared/settings.mjs';
 import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
+import { resolvePythonBin } from '../../shared/python.mjs';
+import { VALID_MODEL_IDS } from '../../model-router/lib/catalog.mjs';
+import {
+  enableTailscaleFunnel,
+  inspectTailscaleStatus,
+  isFunnelActiveForPort,
+  loadCarbonLoopConfig,
+  resolvePublicUrl,
+  saveCarbonLoopConfig,
+} from '../lib/carbon_loop.mjs';
 import { extractOpenBackgroundTasks, getRuntimeActivity } from '../lib/runtime.mjs';
 import { getTranscriptMetrics, parseTranscriptText } from '../lib/transcript_metrics.mjs';
 import { readLatestContextMetrics } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
@@ -303,7 +313,7 @@ test('5. agy-toolkit_router MCP server exposes MCP App resource, entrypoints and
     assert.equal(htmlContent?.mimeType, 'text/html;profile=mcp-app');
     assert.ok(htmlContent?.text?.includes('ui/initialize'), 'HTML must implement MCP Apps handshake');
     assert.ok(htmlContent?.text?.includes('ui/resource-teardown'), 'HTML must handle teardown');
-    assert.ok(Buffer.byteLength(htmlContent.text, 'utf8') < 130_000);
+    assert.ok(Buffer.byteLength(htmlContent.text, 'utf8') < 155_000);
 
     const openRes = byId.get(6)?.result;
     assert.equal(openRes?.structuredContent?.moduleFilter, 'media-slim');
@@ -547,9 +557,18 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     assert.equal(savedCache.cacheWarnTokens, 160000);
     assert.equal(savedCache.longCmdMinTokens, 160000);
 
-    setQuickSetting('maxTier', 4);
-    assert.equal(getQuickSettings().maxTier, 4);
+    // Legacy maxTier=5 on disk normalizes to 2 (Neon High) and maxTier=6 to 3 (Carbon High)
+    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 5 }), 'utf8');
+    assert.equal(getQuickSettings().maxTier, 2);
+    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 6 }), 'utf8');
+    assert.equal(getQuickSettings().maxTier, 3);
 
+    setQuickSetting('maxTier', 2);
+    assert.equal(getQuickSettings().maxTier, 2);
+    setQuickSetting('maxTier', 3);
+    assert.equal(getQuickSettings().maxTier, 3);
+
+    assert.throws(() => setQuickSetting('maxTier', 4), /Invalid value/);
     assert.throws(() => setQuickSetting('maxTier', 99), /Invalid value/);
     assert.throws(() => setQuickSetting('unknownKey', 1), /Unknown setting/);
 
@@ -757,7 +776,21 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
               maxIterations: 3,
               plan: 'Update parser with token sk-secret1234567890abcdef redacted',
               acceptanceCriteria: ['tests pass'],
-              rounds: [{ iteration: 1, status: 'completed', review: { verdict: 'changes_requested', summary: 'Fix edge case' } }],
+              rounds: [{
+                iteration: 1,
+                status: 'completed',
+                analise: {
+                  ran: true,
+                  status: 'fixed',
+                  passed: false,
+                  verdict: 'fixed_pre_review',
+                  report: 'Fixed issue with secret sk-secret1234567890abcdef redacted',
+                  fixApplied: true,
+                  fixSummary: 'Patched and verified tests',
+                  durationMs: 12345,
+                },
+                review: { verdict: 'changes_requested', summary: 'Fix edge case' },
+              }],
             },
             {
               id: 'cyc_done',
@@ -782,6 +815,10 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
     assert.equal(snap.carbonLoop.activeCycle.id, 'cyc_active');
     assert.equal(snap.carbonLoop.activeCount, 1);
     assert.ok(!snap.carbonLoop.activeCycle.plan.includes('sk-secret1234567890abcdef'));
+    assert.equal(snap.carbonLoop.activeCycle.rounds[0].analise.ran, true);
+    assert.equal(snap.carbonLoop.activeCycle.rounds[0].analise.fixApplied, true);
+    assert.equal(snap.carbonLoop.activeCycle.rounds[0].analise.durationMs, 12345);
+    assert.ok(!snap.carbonLoop.activeCycle.rounds[0].analise.report.includes('sk-secret1234567890abcdef'));
 
     // Online pause & clear write atomic per-command files in controls/ without racing state.json
     const paused = await runDashboardAction('carbon_loop_control', { control: 'pause', cycleId: 'cyc_active' });
@@ -966,6 +1003,595 @@ test('13. transcript_metrics computes cache hit, turns/10ops, stalls >60s, tool 
     else process.env.AGY_BRAIN_DIR = prevBrain;
     if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
     else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnostics Carbon Loop line, and resolvePythonBin', async () => {
+  const tmp = makeTempDir('agy-cl-zcfg-');
+  const prevOrchData = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  const prevPubEnv = process.env.AGY_ORCHESTRATOR_PUBLIC_URL;
+  process.env.AGY_ORCHESTRATOR_DATA_DIR = tmp;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+  delete process.env.AGY_ORCHESTRATOR_PUBLIC_URL;
+
+  try {
+    // 1. saveCarbonLoopConfig preserves unrelated keys and validates fields
+    const cfgPath = path.join(tmp, 'config.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({ allowedRepos: ['C:\\src\\demo'], customKeep: true }), 'utf8');
+
+    const saved = saveCarbonLoopConfig({
+      publicUrl: 'https://demo-box.tailnet.ts.net/',
+      defaultExecutor: 'hydrogen-high',
+      maxIterations: 5,
+      autoStartServer: true,
+      autoAnalise: false,
+    });
+    assert.equal(saved.publicUrl, 'https://demo-box.tailnet.ts.net');
+    assert.equal(saved.defaultExecutor, 'hydrogen-high');
+    assert.equal(saved.maxIterations, 5);
+    assert.equal(saved.autoStartServer, true);
+    assert.equal(saved.autoAnalise, false);
+
+    const disk = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    assert.deepEqual(disk.allowedRepos, ['C:\\src\\demo']);
+    assert.equal(disk.customKeep, true);
+
+    assert.throws(() => saveCarbonLoopConfig({ publicUrl: 'ftp://bad.host' }), /Invalid publicUrl/);
+    assert.throws(() => saveCarbonLoopConfig({ defaultExecutor: 'unknown-model' }), /Invalid defaultExecutor/);
+    assert.throws(() => saveCarbonLoopConfig({ maxIterations: 99 }), /maxIterations/);
+    assert.throws(() => saveCarbonLoopConfig({ autoAnalise: 'yes' }), /autoAnalise/);
+
+    // Action dispatch via monitor.mjs normalizes legacy executors (neon-medium -> hydrogen-high, neon-xhigh -> neon-high, hydrogen-low -> hydrogen-medium)
+    const actRes = await runDashboardAction('save_carbon_config', {
+      carbonConfig: { publicUrl: '', defaultExecutor: 'neon-medium', autoAnalise: true },
+    });
+    assert.equal(actRes.ok, true);
+    assert.equal(actRes.restarted, false);
+    assert.equal(actRes.restartDeferred, false);
+    assert.equal(actRes.config.defaultExecutor, 'hydrogen-high');
+    assert.equal(actRes.config.publicUrl, '');
+    assert.equal(actRes.config.autoAnalise, true);
+    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'hydrogen-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'neon-xhigh' }).defaultExecutor, 'neon-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-low' }).defaultExecutor, 'hydrogen-medium');
+
+    // Online server with an executing cycle defers automatic restart on publicUrl change
+    const execHealthSrv = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'agy-gemini-orchestrator' }));
+    });
+    await new Promise((r) => execHealthSrv.listen(0, '127.0.0.1', r));
+    try {
+      fs.writeFileSync(
+        path.join(tmp, 'server.json'),
+        JSON.stringify({
+          pid: process.pid,
+          host: '127.0.0.1',
+          port: execHealthSrv.address().port,
+          updatedAt: new Date().toISOString(),
+        }),
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(tmp, 'state.json'),
+        JSON.stringify({
+          version: 1,
+          updatedAt: new Date().toISOString(),
+          cycles: [{ id: 'cyc_exec', title: 'Busy', repo: 'C:\\src\\demo', status: 'executing', iteration: 1, maxIterations: 3, rounds: [] }],
+        }),
+        'utf8',
+      );
+      const deferredRes = await runDashboardAction('save_carbon_config', {
+        carbonConfig: { publicUrl: 'https://deferred.tailnet.ts.net' },
+        restartIfOnline: true,
+      });
+      assert.equal(deferredRes.ok, true);
+      assert.equal(deferredRes.restarted, false);
+      assert.equal(deferredRes.restartDeferred, true);
+      assert.equal(deferredRes.config.publicUrl, 'https://deferred.tailnet.ts.net');
+    } finally {
+      await new Promise((r) => execHealthSrv.close(r));
+      fs.rmSync(path.join(tmp, 'server.json'), { force: true });
+      fs.rmSync(path.join(tmp, 'state.json'), { force: true });
+    }
+
+    // Legacy config.json on disk normalizes executor and defaults autoAnalise=true
+    fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'neon-mid' }), 'utf8');
+    const legacyLoaded = loadCarbonLoopConfig();
+    assert.equal(legacyLoaded.defaultExecutor, 'hydrogen-high');
+    assert.equal(legacyLoaded.autoAnalise, true);
+
+    // 2. Tailscale Funnel false-positive filter
+    assert.equal(isFunnelActiveForPort('No serve config\n', 4877), false);
+    assert.equal(
+      isFunnelActiveForPort(
+        'https://pc.tailnet.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:4877\n',
+        4877,
+      ),
+      false,
+    );
+    assert.equal(
+      isFunnelActiveForPort(
+        'https://pc.tailnet.ts.net (funnel on)\n|-- / proxy http://127.0.0.1:8080\n',
+        4877,
+      ),
+      false,
+    );
+    assert.equal(
+      isFunnelActiveForPort(
+        'https://pc.tailnet.ts.net (funnel on)\n|-- / proxy http://127.0.0.1:4877\n',
+        4877,
+      ),
+      true,
+    );
+
+    const mockTsOff = async (_bin, args) => {
+      if (args[0] === 'status') return { stdout: JSON.stringify({ Self: { DNSName: 'pc.tailnet.ts.net.' } }) };
+      return { stdout: 'No serve config\n' };
+    };
+    const tsOff = await inspectTailscaleStatus(4877, { execFn: mockTsOff });
+    assert.equal(tsOff.installed, true);
+    assert.equal(tsOff.dnsName, 'https://pc.tailnet.ts.net');
+    assert.equal(tsOff.funnelActive, false);
+    assert.equal(await resolvePublicUrl(tmp, {}, { tailscaleStatus: tsOff }), '');
+
+    const mockTsOn = async (_bin, args) => {
+      if (args[0] === 'status') return { stdout: JSON.stringify({ Self: { DNSName: 'pc.tailnet.ts.net.' } }) };
+      return { stdout: 'https://pc.tailnet.ts.net (funnel on)\n|-- / proxy http://127.0.0.1:4877\n' };
+    };
+    const tsOn = await inspectTailscaleStatus(4877, { execFn: mockTsOn });
+    assert.equal(tsOn.funnelActive, true);
+    assert.equal(await resolvePublicUrl(tmp, {}, { tailscaleStatus: tsOn }), 'https://pc.tailnet.ts.net');
+
+    // 3. buildDiagnosticsText includes Carbon Loop line with secret redaction
+    const diag = buildDiagnosticsText({
+      language: 'en',
+      languageSetting: 'en',
+      settings: { cacheWarnTokens: 120000, maxImageEdge: 1280, maxTier: 5 },
+      queue: { usedPoints: 0, maxPoints: 4, paused: false, running: [], waiting: [] },
+      power: { activePlan: 'Balanced', perfActive: false },
+      carbonLoop: {
+        server: {
+          online: true,
+          execBackend: 'conversation',
+          lsBridgeReady: true,
+          allowedReposCount: 3,
+          publicUrl: 'https://user:secretpw@demo.ts.net',
+        },
+      },
+      metrics: { sessionsAnalyzed: 0 },
+      toggles: {},
+      health: [],
+      events: [],
+    });
+    assert.match(diag, /Carbon Loop: online \(backend=conversation, lsBridgeReady=true, allowedRepos=3, publicUrl=https:\/\/user:\[REDACTED\]@demo\.ts\.net\)/);
+    assert.ok(!diag.includes('secretpw'));
+
+    // 4. resolvePythonBin skips WindowsApps stub on Windows
+    if (process.platform === 'win32') {
+      const stubDir = path.join(tmp, 'Microsoft', 'WindowsApps');
+      const realDir = path.join(tmp, 'local', 'Programs', 'Python', 'Python399');
+      fs.mkdirSync(stubDir, { recursive: true });
+      fs.mkdirSync(realDir, { recursive: true });
+      fs.copyFileSync(process.execPath, path.join(stubDir, 'python.exe'));
+      fs.copyFileSync(process.execPath, path.join(realDir, 'python.exe'));
+      const found = resolvePythonBin({
+        bypassCache: true,
+        env: {
+          PATH: stubDir,
+          LOCALAPPDATA: path.join(tmp, 'local'),
+          ProgramFiles: path.join(tmp, 'empty-pf'),
+        },
+      });
+      assert.equal(found, path.join(realDir, 'python.exe'));
+    }
+
+    // 5. VALID_MODEL_IDS includes orchestrator models
+    assert.ok(VALID_MODEL_IDS.has('gemini-pro-orchestrator-neon'));
+    assert.ok(VALID_MODEL_IDS.has('gemini-pro-orchestrator-argon'));
+    assert.ok(VALID_MODEL_IDS.has('gemini-pro-orchestrator'));
+  } finally {
+    if (prevOrchData === undefined) delete process.env.AGY_ORCHESTRATOR_DATA_DIR;
+    else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevOrchData;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    if (prevPubEnv === undefined) delete process.env.AGY_ORCHESTRATOR_PUBLIC_URL;
+    else process.env.AGY_ORCHESTRATOR_PUBLIC_URL = prevPubEnv;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('15. model-router open_session falls back to ls-bridge.json and retries once on 401; install.ps1 AST validates -WithOrchestrator', async () => {
+  const tmp = makeTempDir('agy-os-br-');
+  const seenTokens = [];
+  const mockLs = http.createServer((req, res) => {
+    const tok = req.headers['x-antigravity-csrf-token'];
+    seenTokens.push(tok);
+    if (tok !== 'good-bridge-tok') {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ conversation: { id: 'conv-bridge-ok' } }));
+  });
+  await new Promise((r) => mockLs.listen(0, '127.0.0.1', r));
+  const lsPort = mockLs.address().port;
+
+  try {
+    const bridgeDir = path.join(tmp, 'carbon-loop');
+    fs.mkdirSync(bridgeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(bridgeDir, 'ls-bridge.json'),
+      JSON.stringify({
+        lsAddress: `127.0.0.1:${lsPort}`,
+        csrfToken: 'good-bridge-tok',
+        projectId: 'proj-bridge',
+        pid: process.pid,
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8',
+    );
+
+    const runCallAsync = (extraEnv) =>
+      new Promise((resolve, reject) => {
+        const reqs = [
+          { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+          { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'open_session', arguments: { prompt: 'List files in repo' } } },
+        ];
+        const env = {
+          ...process.env,
+          AGY_TOOLKIT_CONFIG_DIR: tmp,
+          AGY_TOOLKIT_DATA_DIR: tmp,
+          AGY_ORCHESTRATOR_DATA_DIR: bridgeDir,
+          AGY_TOOLKIT_ACTIVITY_LOG: path.join(tmp, 'activity.jsonl'),
+          ...extraEnv,
+        };
+        if (extraEnv.ANTIGRAVITY_LS_ADDRESS === undefined) delete env.ANTIGRAVITY_LS_ADDRESS;
+        if (extraEnv.ANTIGRAVITY_CSRF_TOKEN === undefined) delete env.ANTIGRAVITY_CSRF_TOKEN;
+        const proc = spawn(process.execPath, [ROUTER_SERVER], {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env,
+        });
+        let out = '';
+        let err = '';
+        const timer = setTimeout(() => {
+          proc.kill();
+          reject(new Error(`Timeout in runCallAsync: ${err}`));
+        }, 10000);
+        proc.stdout.on('data', (d) => { out += d.toString('utf8'); });
+        proc.stderr.on('data', (d) => { err += d.toString('utf8'); });
+        proc.on('close', (code) => {
+          clearTimeout(timer);
+          if (code !== 0) {
+            reject(new Error(`Exit ${code}: ${err}`));
+            return;
+          }
+          const msgs = out.trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+          resolve(msgs.find((m) => m.id === 2));
+        });
+        proc.stdin.end(reqs.map((r) => JSON.stringify(r)).join('\n') + '\n');
+      });
+
+    // Case A: Missing env vars -> reads directly from ls-bridge.json
+    const resMissingEnv = await runCallAsync({ ANTIGRAVITY_LS_ADDRESS: undefined, ANTIGRAVITY_CSRF_TOKEN: undefined });
+    const parsedA = JSON.parse(resMissingEnv.result.content[0].text);
+    assert.equal(parsedA.conversationId, 'conv-bridge-ok');
+
+    // Case B: Stale token in running server env -> 401 triggers 1 retry from updated ls-bridge.json
+    seenTokens.length = 0;
+    const child = spawn(process.execPath, [ROUTER_SERVER], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        AGY_TOOLKIT_CONFIG_DIR: tmp,
+        AGY_TOOLKIT_DATA_DIR: tmp,
+        AGY_ORCHESTRATOR_DATA_DIR: bridgeDir,
+        AGY_TOOLKIT_ACTIVITY_LOG: path.join(tmp, 'activity.jsonl'),
+        ANTIGRAVITY_LS_ADDRESS: `127.0.0.1:${lsPort}`,
+        ANTIGRAVITY_CSRF_TOKEN: 'stale-env-tok',
+      },
+    });
+    try {
+      const waitReply = (wantedId) =>
+        new Promise((resolve, reject) => {
+          let buf = '';
+          const timer = setTimeout(() => reject(new Error(`Timeout waiting for id=${wantedId}`)), 8000);
+          const onData = (chunk) => {
+            buf += chunk.toString('utf8');
+            for (const line of buf.split(/\r?\n/)) {
+              if (!line.trim()) continue;
+              try {
+                const msg = JSON.parse(line);
+                if (msg.id === wantedId) {
+                  clearTimeout(timer);
+                  child.stdout.off('data', onData);
+                  resolve(msg);
+                  return;
+                }
+              } catch {
+                // wait for full line
+              }
+            }
+          };
+          child.stdout.on('data', onData);
+        });
+
+      child.stdin.write(
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }) + '\n',
+      );
+      await waitReply(1);
+
+      // Simulate a newer session updating ls-bridge.json after server started
+      fs.writeFileSync(
+        path.join(bridgeDir, 'ls-bridge.json'),
+        JSON.stringify({
+          lsAddress: `127.0.0.1:${lsPort}`,
+          csrfToken: 'good-bridge-tok',
+          projectId: 'proj-bridge',
+          pid: process.pid,
+          updatedAt: new Date().toISOString(),
+        }),
+        'utf8',
+      );
+
+      child.stdin.write(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'open_session', arguments: { prompt: 'List files in repo' } },
+        }) + '\n',
+      );
+      const reply2 = await waitReply(2);
+      const parsedB = JSON.parse(reply2.result.content[0].text);
+      assert.equal(parsedB.conversationId, 'conv-bridge-ok');
+      assert.deepEqual(seenTokens, ['stale-env-tok', 'good-bridge-tok']);
+    } finally {
+      child.stdin.end();
+      child.kill();
+    }
+
+    // Verify tools/list includes save_carbon_config & enable_funnel
+    const listProc = spawnSync(process.execPath, [ROUTER_SERVER], {
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n',
+      encoding: 'utf8',
+      timeout: 10000,
+      env: { ...process.env, AGY_ORCHESTRATOR_DATA_DIR: bridgeDir, AGY_TOOLKIT_CONFIG_DIR: tmp },
+    });
+    assert.equal(listProc.status, 0, listProc.stderr);
+    const tools = JSON.parse(listProc.stdout.trim()).result.tools;
+    const monitorAction = tools.find((t) => t.name === 'monitor_action');
+    assert.ok(monitorAction.inputSchema.properties.action.enum.includes('save_carbon_config'));
+    assert.ok(monitorAction.inputSchema.properties.control.enum.includes('enable_funnel'));
+
+    // Verify install.ps1 parses cleanly with pwsh and exposes -WithOrchestrator
+    const pwshVer = spawnSync('pwsh', ['--version'], { encoding: 'utf8', timeout: 5000 });
+    if (pwshVer.status === 0) {
+      const installPs1 = path.resolve(__dirname, '..', '..', '..', 'scripts', 'install.ps1');
+      const psCheck = `
+        $tokens = $null; $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile('${installPs1.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors)
+        if ($errors.Count -gt 0) { throw "Parse errors: $($errors | Out-String)" }
+        $p = $ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'WithOrchestrator' }
+        if (-not $p) { throw 'WithOrchestrator param missing' }
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Register-CarbonOrchestrator' }, $true)
+        if (-not $fn) { throw 'Register-CarbonOrchestrator missing' }
+        Write-Output 'AST_OK'
+      `;
+      const astProc = spawnSync('pwsh', ['-NoProfile', '-Command', psCheck], { encoding: 'utf8', timeout: 8000 });
+      assert.equal(astProc.status, 0, astProc.stderr);
+      assert.ok(astProc.stdout.includes('AST_OK'));
+    }
+  } finally {
+    await new Promise((r) => mockLs.close(r));
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('16. Regression: enableTailscaleFunnel, resolvePublicUrl empty override, ls-bridge priority on start, restartIfOnline, numeric Python sort, and install.ps1 non-object config guard', async () => {
+  const tmp = makeTempDir('agy-reg-r2-');
+  const prevData = process.env.AGY_TOOLKIT_DATA_DIR;
+  const prevOrchData = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+  const prevOrchDir = process.env.AGY_ORCHESTRATOR_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  const prevPubEnv = process.env.AGY_ORCHESTRATOR_PUBLIC_URL;
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevLsTok = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  const prevDisableTs = process.env.AGY_DISABLE_TAILSCALE_PROBE;
+
+  const clDir = path.join(tmp, 'carbon-loop');
+  fs.mkdirSync(clDir, { recursive: true });
+  process.env.AGY_TOOLKIT_DATA_DIR = tmp;
+  process.env.AGY_ORCHESTRATOR_DATA_DIR = clDir;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+  process.env.AGY_DISABLE_TAILSCALE_PROBE = '1';
+  delete process.env.AGY_ORCHESTRATOR_PUBLIC_URL;
+
+  try {
+    // 1. resolvePublicUrl respects explicit empty publicUrl="" instead of falling back to stale serverInfo.publicUrl
+    fs.writeFileSync(path.join(clDir, 'config.json'), JSON.stringify({ publicUrl: '' }), 'utf8');
+    const resolvedCleared = await resolvePublicUrl(
+      clDir,
+      { publicUrl: 'https://stale-crashed.ts.net', port: 4877 },
+      { tailscaleStatus: { installed: true, dnsName: 'https://pc.ts.net', funnelActive: false } },
+    );
+    assert.equal(resolvedCleared, '');
+
+    // 2. enableTailscaleFunnel rejects and does NOT persist publicUrl when Funnel stays inactive
+    const mockFunnelStillOff = async (_bin, args) => {
+      if (args[0] === 'status') return { stdout: JSON.stringify({ Self: { DNSName: 'pc.tailnet.ts.net.' } }) };
+      if (args[0] === 'funnel' && args[1] === '--bg') return { stdout: '' };
+      return { stdout: 'No serve config\n' };
+    };
+    await assert.rejects(
+      () => enableTailscaleFunnel(clDir, 4877, { execFn: mockFunnelStillOff, restartIfOnline: false }),
+      /did not activate/,
+    );
+    assert.equal(loadCarbonLoopConfig(clDir).publicUrl, '');
+
+    // 2b. enableTailscaleFunnel persists publicUrl when Funnel activates cleanly
+    let funnelOn = false;
+    const mockFunnelTurnsOn = async (_bin, args) => {
+      if (args[0] === 'status') return { stdout: JSON.stringify({ Self: { DNSName: 'pc.tailnet.ts.net.' } }) };
+      if (args[0] === 'funnel' && args[1] === '--bg') {
+        funnelOn = true;
+        return { stdout: '' };
+      }
+      return {
+        stdout: funnelOn
+          ? 'https://pc.tailnet.ts.net (funnel on)\n|-- / proxy http://127.0.0.1:4877\n'
+          : 'No serve config\n',
+      };
+    };
+    const fnRes = await enableTailscaleFunnel(clDir, 4877, { execFn: mockFunnelTurnsOn, restartIfOnline: false });
+    assert.equal(fnRes.ok, true);
+    assert.equal(fnRes.funnelActive, true);
+    assert.equal(fnRes.publicUrl, 'https://pc.tailnet.ts.net');
+    assert.equal(loadCarbonLoopConfig(clDir).publicUrl, 'https://pc.tailnet.ts.net');
+
+    // 3. start_server prefers fresh ls-bridge.json over stale process.env and save_carbon_config restarts online server when publicUrl changes
+    const fakeOrchDir = path.join(tmp, 'fake-orch-r2');
+    fs.mkdirSync(path.join(fakeOrchDir, 'src'), { recursive: true });
+    const envDumpPath = path.join(tmp, 'child-env.json');
+    fs.writeFileSync(
+      path.join(fakeOrchDir, 'src', 'cli.mjs'),
+      `import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+const dir = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+const pubIdx = process.argv.indexOf('--public-url');
+const publicUrl = pubIdx >= 0 ? process.argv[pubIdx + 1] : '';
+fs.writeFileSync(${JSON.stringify(envDumpPath)}, JSON.stringify({
+  pid: process.pid,
+  lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS || '',
+  csrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN || '',
+  nodeUseSystemCa: process.env.NODE_USE_SYSTEM_CA || '',
+  publicUrl,
+}));
+const srv = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, service: 'agy-gemini-orchestrator' }));
+});
+srv.listen(0, '127.0.0.1', () => {
+  fs.writeFileSync(path.join(dir, 'server.json'), JSON.stringify({
+    pid: process.pid, host: '127.0.0.1', port: srv.address().port,
+    publicUrl, pairingCode: 'R2OK-9999', execBackend: 'conversation', updatedAt: new Date().toISOString()
+  }));
+});
+process.on('SIGTERM', () => srv.close(() => process.exit(0)));
+`,
+      'utf8',
+    );
+    process.env.AGY_ORCHESTRATOR_DIR = fakeOrchDir;
+    process.env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:11111';
+    process.env.ANTIGRAVITY_CSRF_TOKEN = 'stale-parent-token';
+    fs.writeFileSync(
+      path.join(clDir, 'ls-bridge.json'),
+      JSON.stringify({
+        lsAddress: '127.0.0.1:22222',
+        csrfToken: 'fresh-session-token',
+        projectId: 'proj-fresh',
+        pid: 99999,
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8',
+    );
+
+    const started = await runDashboardAction('carbon_loop_control', { control: 'start_server' });
+    assert.equal(started.ok, true);
+    const firstPid = started.pid;
+    const childEnv1 = JSON.parse(fs.readFileSync(envDumpPath, 'utf8'));
+    assert.equal(childEnv1.lsAddress, '127.0.0.1:22222');
+    assert.equal(childEnv1.csrfToken, 'fresh-session-token');
+    assert.equal(childEnv1.nodeUseSystemCa, '1');
+    const bridgeAfterStart = JSON.parse(fs.readFileSync(path.join(clDir, 'ls-bridge.json'), 'utf8'));
+    assert.equal(bridgeAfterStart.csrfToken, 'fresh-session-token');
+
+    // save_carbon_config with restartIfOnline=true restarts server cleanly when publicUrl changes
+    const savedRestart = await runDashboardAction('save_carbon_config', {
+      carbonConfig: { publicUrl: 'https://updated-host.ts.net', defaultExecutor: 'hydrogen-high' },
+      restartIfOnline: true,
+    });
+    assert.equal(savedRestart.ok, true);
+    assert.equal(savedRestart.restarted, true);
+    assert.equal(savedRestart.snapshot.carbonLoop.server.online, true);
+    assert.notEqual(savedRestart.snapshot.carbonLoop.server.pid, firstPid);
+    const childEnv2 = JSON.parse(fs.readFileSync(envDumpPath, 'utf8'));
+    assert.equal(childEnv2.publicUrl, 'https://updated-host.ts.net');
+
+    await runDashboardAction('carbon_loop_control', { control: 'stop_server' });
+
+    // 4. resolvePythonBin sorts Python312 ahead of Python39 numerically on Windows
+    if (process.platform === 'win32') {
+      const pyRoot = path.join(tmp, 'py-num', 'Programs', 'Python');
+      const py39 = path.join(pyRoot, 'Python39');
+      const py312 = path.join(pyRoot, 'Python312');
+      fs.mkdirSync(py39, { recursive: true });
+      fs.mkdirSync(py312, { recursive: true });
+      fs.copyFileSync(process.execPath, path.join(py39, 'python.exe'));
+      fs.copyFileSync(process.execPath, path.join(py312, 'python.exe'));
+      const found = resolvePythonBin({
+        bypassCache: true,
+        env: {
+          PATH: '',
+          LOCALAPPDATA: path.join(tmp, 'py-num'),
+          ProgramFiles: path.join(tmp, 'empty-pf'),
+        },
+      });
+      assert.equal(found, path.join(py312, 'python.exe'));
+    }
+
+    // 5. install.ps1 Register-CarbonOrchestrator refuses to overwrite empty or non-object ("[]") config.json
+    const pwshVer = spawnSync('pwsh', ['--version'], { encoding: 'utf8', timeout: 5000 });
+    if (pwshVer.status === 0) {
+      const installPs1 = path.resolve(__dirname, '..', '..', '..', 'scripts', 'install.ps1');
+      const fakeHome = path.join(tmp, 'fake-home');
+      const fakeCarbonDir = path.join(fakeHome, '.gemini', 'antigravity', 'plugin_data', 'agy-toolkit', 'carbon-loop');
+      const fakeProgramsOrch = path.join(tmp, 'fake-local', 'Programs', 'agy-gemini-orchestrator', 'src');
+      fs.mkdirSync(fakeCarbonDir, { recursive: true });
+      fs.mkdirSync(fakeProgramsOrch, { recursive: true });
+      fs.writeFileSync(path.join(fakeProgramsOrch, 'cli.mjs'), '// stub', 'utf8');
+
+      const cfgPath = path.join(fakeCarbonDir, 'config.json');
+      for (const badContent of ['[]', '']) {
+        fs.writeFileSync(cfgPath, badContent, 'utf8');
+        const psGuard = `
+          $tokens = $null; $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile('${installPs1.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors)
+          $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Register-CarbonOrchestrator' }, $true)
+          function T([string]$Key, [object[]]$Fmt = @()) { return $Key }
+          $RepoRoot = '${path.join(tmp, 'repo').replace(/'/g, "''")}'
+          $WithOrchestrator = $false
+          $env:LOCALAPPDATA = '${path.join(tmp, 'fake-local').replace(/'/g, "''")}'
+          Invoke-Expression $fn.Extent.Text
+          Register-CarbonOrchestrator -CarbonDir '${fakeCarbonDir.replace(/'/g, "''")}' 3>&1 | Out-String
+        `;
+        const proc = spawnSync('pwsh', ['-NoProfile', '-Command', psGuard], { encoding: 'utf8', timeout: 8000 });
+        assert.equal(proc.status, 0, proc.stderr);
+        assert.match(proc.stdout, /OrchCfgMalformed/);
+        assert.equal(fs.readFileSync(cfgPath, 'utf8'), badContent);
+      }
+    }
+  } finally {
+    if (prevData === undefined) delete process.env.AGY_TOOLKIT_DATA_DIR;
+    else process.env.AGY_TOOLKIT_DATA_DIR = prevData;
+    if (prevOrchData === undefined) delete process.env.AGY_ORCHESTRATOR_DATA_DIR;
+    else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevOrchData;
+    if (prevOrchDir === undefined) delete process.env.AGY_ORCHESTRATOR_DIR;
+    else process.env.AGY_ORCHESTRATOR_DIR = prevOrchDir;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    if (prevPubEnv === undefined) delete process.env.AGY_ORCHESTRATOR_PUBLIC_URL;
+    else process.env.AGY_ORCHESTRATOR_PUBLIC_URL = prevPubEnv;
+    if (prevLsAddr === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    if (prevLsTok === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    else process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsTok;
+    if (prevDisableTs === undefined) delete process.env.AGY_DISABLE_TAILSCALE_PROBE;
+    else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevDisableTs;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

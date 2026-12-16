@@ -25,14 +25,20 @@ import {
   writeJsonAtomic,
 } from '../../shared/settings.mjs';
 import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
+import { resolvePythonBin } from '../../shared/python.mjs';
 import { resolveNativeBin } from '../../dev-toolbox/lib/search.mjs';
 import { DEFAULT_CONFIG as MEDIA_DEFAULTS, resolveFfmpegBin } from '../../media-slim/lib/media.mjs';
-import { DEFAULT_USER_CONFIG as ROUTER_DEFAULTS } from '../../model-router/lib/catalog.mjs';
+import { DEFAULT_USER_CONFIG as ROUTER_DEFAULTS, normalizeRouterTier } from '../../model-router/lib/catalog.mjs';
 import { DEFAULT_CONFIG as CACHE_DEFAULTS } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
 import { getDefaultAiMemoryDbPath } from '../../inbox-and-cache-guard/lib/inbox.mjs';
 import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
 import { getRuntimeActivity } from './runtime.mjs';
-import { controlCarbonLoop, getCarbonLoopSnapshot } from './carbon_loop.mjs';
+import {
+  controlCarbonLoop,
+  getCarbonLoopSnapshot,
+  loadCarbonLoopConfig,
+  saveCarbonLoopConfig,
+} from './carbon_loop.mjs';
 import { getTranscriptMetrics } from './transcript_metrics.mjs';
 
 export { getConfigDir };
@@ -164,7 +170,7 @@ export const QUICK_SETTING_SPECS = Object.freeze({
     key: 'maxTier',
     type: 'int',
     min: 0,
-    max: 6,
+    max: 3,
     defaultVal: ROUTER_DEFAULTS.maxTier,
   },
 });
@@ -186,7 +192,7 @@ export function getQuickSettings() {
     resolvedLanguage: resolveLanguage(),
     cacheWarnTokens: numOr(cacheCfg.cacheWarnTokens, CACHE_DEFAULTS.cacheWarnTokens, 40_000, 500_000),
     maxImageEdge: numOr(mediaCfg.maxImageEdge, MEDIA_DEFAULTS.maxImageEdge, 512, 4096),
-    maxTier: numOr(routerCfg.maxTier, ROUTER_DEFAULTS.maxTier, 0, 6),
+    maxTier: normalizeRouterTier(routerCfg.maxTier, ROUTER_DEFAULTS.maxTier, { role: 'max' }),
   };
 }
 
@@ -344,10 +350,14 @@ export function getAllPendingInbox(dbPath = getDefaultAiMemoryDbPath()) {
   }
 }
 
-async function checkPythonPillowAsync() {
+async function checkPythonPillowAsync(force = false) {
+  const pyBin = resolvePythonBin({ bypassCache: force });
+  if (!pyBin) {
+    return { ok: false, detailCode: 'python_missing', detail: 'Python not found' };
+  }
   try {
     const { stdout } = await execFileAsync(
-      'python',
+      pyBin,
       ['-I', '-c', 'import PIL; print(getattr(PIL, "__version__", "ok"))'],
       { encoding: 'utf8', timeout: 2500, windowsHide: true },
     );
@@ -405,7 +415,7 @@ export async function getSystemHealth(force = false) {
   const fd = resolveNativeBin('fd', { bypassCache: force });
   const ffmpeg = resolveFfmpegBin({ bypassCache: force });
   const ripwire = resolveRipwireBin({ bypassCache: force });
-  const pillow = await checkPythonPillowAsync();
+  const pillow = await checkPythonPillowAsync(force);
   const aiMem = checkAiMemoryHooks();
   const rtk = checkRtkConfig();
 
@@ -529,6 +539,8 @@ export function buildDiagnosticsText(snap) {
     .slice(0, 5)
     .map((e) => `  - [${e.ts || ''}] ${e.module}/${e.action}: ${redactSecrets(e.title || '')} — ${redactSecrets(e.detail || '')}`);
 
+  const clSrv = snap.carbonLoop?.server || {};
+  const clPublic = clSrv.publicUrl ? redactSecrets(clSrv.publicUrl) : 'none';
   const lines = [
     `AGY Toolkit Diagnostics`,
     `Version: ${version} | Node: ${process.version} | OS: ${process.platform} ${os.release()} (${os.arch()})`,
@@ -536,6 +548,7 @@ export function buildDiagnosticsText(snap) {
     `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}`,
     `Queue: ${snap.queue?.usedPoints ?? 0}/${snap.queue?.maxPoints ?? 4} pts (paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0})`,
     `Power: ${snap.power?.activePlan || 'unknown'} (perfActive=${Boolean(snap.power?.perfActive)})`,
+    `Carbon Loop: ${clSrv.online ? 'online' : 'offline'} (backend=${clSrv.execBackend || 'none'}, lsBridgeReady=${Boolean(clSrv.lsBridgeReady)}, allowedRepos=${clSrv.allowedReposCount ?? 0}, publicUrl=${clPublic})`,
     `Session Metrics (${snap.metrics?.sessionsAnalyzed ?? 0} recent): cacheHit=${snap.metrics?.cacheHitPct ?? 'n/a'}%, turns/10ops=${snap.metrics?.turnsPer10Actions ?? 'n/a'}, stalls>60s=${snap.metrics?.stallsOver60s ?? 0} (${snap.metrics?.stallPct ?? 0}%), avgToolOut=${snap.metrics?.avgToolReturnLabel || '0 B'}`,
     `Toggles:`,
     ...toggleLines,
@@ -749,6 +762,44 @@ export async function runDashboardAction(action, opts = {}) {
     return {
       ...res,
       action,
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+    };
+  }
+  if (action === 'save_carbon_config') {
+    const patch =
+      opts.carbonConfig && typeof opts.carbonConfig === 'object' && !Array.isArray(opts.carbonConfig)
+        ? opts.carbonConfig
+        : opts.key
+          ? { [opts.key]: opts.value }
+          : {};
+    const prevCfg = loadCarbonLoopConfig();
+    const config = saveCarbonLoopConfig(patch);
+    let restarted = false;
+    let restartDeferred = false;
+    if (opts.restartIfOnline === true && Object.hasOwn(patch, 'publicUrl') && config.publicUrl !== prevCfg.publicUrl) {
+      const before = await getCarbonLoopSnapshot();
+      const hasExecuting = (before.cycles || []).some((c) => c.status === 'executing');
+      if (before.server.online && hasExecuting) {
+        restartDeferred = true;
+      } else if (before.server.online && !hasExecuting) {
+        await controlCarbonLoop('stop_server');
+        await controlCarbonLoop('start_server');
+        restarted = true;
+      }
+    }
+    logActivity({
+      module: 'carbon-loop',
+      action: 'save_config',
+      status: 'ok',
+      title: resolveLanguage() === 'en' ? 'Carbon Loop config saved' : 'Configuração do Carbon Loop salva',
+      detail: `executor=${config.defaultExecutor}${config.publicUrl ? ` · ${redactSecrets(config.publicUrl)}` : ''}${restarted ? ' · restarted' : restartDeferred ? ' · restart deferred' : ''}`,
+    });
+    return {
+      ok: true,
+      action,
+      config,
+      restarted,
+      restartDeferred,
       snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
     };
   }

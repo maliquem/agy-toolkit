@@ -1,37 +1,39 @@
 ---
 name: analise
-description: Revisão obrigatória após cada commit e antes de entregar um branch ou fazer merge — um subagente de contexto limpo (TypeName research, Model pro/inherit) roda ponytail-review sobre o diff materializado com os guias de linguagem do agy-toolkit, pré-check ripwire, duas partes e itens não julgados, e a sessão atual confere e corrige todos os pontos confirmados. Usar após cada commit de implementação/feature/fix, antes de merge, ou quando a usuária pedir /analise.
+description: Revisão obrigatória pós-sessão (worktree/rodada antes de avaliar, commitar ou fazer merge), pós-commit e pré-merge — um subagente de contexto limpo (TypeName research, Model pro / Neon High) roda ponytail-review sobre o diff materializado com os guias de linguagem do agy-toolkit, pré-check ripwire, duas partes e itens não julgados, e a sessão atual confere e corrige todos os pontos confirmados. Usar ao fim de cada sessão executora antes da avaliação/merge, após cada commit de implementação/feature/fix, antes de merge, ou quando a usuária pedir /analise.
 ---
 
-# Analise (Revisão de Contexto Limpo Pós-Commit e Pré-Merge)
+# Analise (Revisão de Contexto Limpo Pós-Sessão, Pós-Commit e Pré-Merge)
 
 Aceita opcionalmente `<base>` (commit/ref base) como argumento.
-- **Pós-commit (padrão após cada commit):** sem argumento → revisa `HEAD~1..HEAD` (em commit inicial sem pai: `git show HEAD`).
+- **Pós-sessão / Worktree (obrigatório ao terminar sessão filha, worktree ou rodada do Carbon Loop, antes de avaliar, commitar ou fazer merge):** quando `git status --porcelain` não estiver vazio (mudanças ainda não commitadas na worktree), revisa `git diff HEAD` + conteúdo dos arquivos novos relevantes não rastreados (`git ls-files --others --exclude-standard`), corrige diretamente na worktree (1 única rodada anti-loop) e re-roda build/testes **antes** da avaliação final / aprovação / commit / merge.
+- **Pós-commit (padrão após cada commit):** árvore limpa e sem argumento → revisa `HEAD~1..HEAD` (em commit inicial sem pai: `git show HEAD`).
 - **Pré-merge (branch inteiro):** com `<base>` informado → `<base>..HEAD`; se chamado para revisar um branch inteiro sem `<base>` → `git merge-base HEAD master` (ou `main`) `..HEAD`.
-- **Anti-loop:** não rodar `/analise` sobre o commit de correção gerado pela própria `/analise` (só repetir se a correção mudou o desenho/arquitetura) nem em commit puramente de registro (ex.: `auditoria R<n>`).
+- **Anti-loop:** não rodar `/analise` sobre o commit ou rodada de correção gerado pela própria `/analise` (só repetir se a correção mudou o desenho/arquitetura) nem em commit puramente de registro (ex.: `auditoria R<n>`).
 
 ## 1. Preparar (sessão principal)
 
-- **Árvore limpa:** `git status --porcelain` sem modificações pendentes e sem arquivos novos relevantes não rastreados (`??`, fora `.gitignore`); se houver, commitar ou limpar antes.
-- **Faixa do diff:** definir `<base>..HEAD` conforme o modo acima. Diff vazio → avisar em 1 linha e parar.
-- **Diff materializado:** gravar o diff limpo em `<Artifact Directory Path>/scratch/analise-diff.patch` excluindo ruído (`:(exclude)*lock*`, `:(exclude)build*`, `:(exclude)target`, `:(exclude)_deps`, `:(exclude)vendor`, `:(exclude)third_party`, código gerado e binários), junto do `git diff --stat <base>..HEAD`.
+- **Detectar modo (Pós-sessão/Worktree vs Commitado):**
+  - **Modo Pós-sessão / Worktree (`git status --porcelain` não vazio):** materializar `git diff HEAD` (excluindo ruído abaixo) + conteúdo dos arquivos novos relevantes não rastreados (`git ls-files --others --exclude-standard`, excluindo lockfiles/build/artefatos não relacionados) em `<Artifact Directory Path>/scratch/analise-diff.patch` (ou usar o patch já gerado pelo orquestrador), junto do `git diff --stat HEAD` e lista dos arquivos novos.
+  - **Modo Pós-commit / Pré-merge (árvore limpa):** definir `<base>..HEAD` conforme acima e gravar o diff limpo em `<Artifact Directory Path>/scratch/analise-diff.patch` junto do `git diff --stat <base>..HEAD`. Se o diff estiver vazio → avisar em 1 linha e parar.
+- **Exclusões de ruído no diff:** `:(exclude)*lock*`, `:(exclude)build*`, `:(exclude)target`, `:(exclude)_deps`, `:(exclude)vendor`, `:(exclude)third_party`, código gerado e binários.
 - **Pré-check determinístico (`agy-toolkit_code` / `ripwire`):** quando o repositório for suportado, rodar `quality_delta`, `affected` (nos arquivos alterados) e `doc_drift`; anexar a saída **bruta** (sem interpretações nem desculpas da sessão).
 - **Pedido original da usuária:** copiar literal, sem resumir.
-- **Linguagens e UI no diff** (`git diff --name-only <base>..HEAD`):
+- **Linguagens e UI no diff** (`git diff --name-only` + arquivos novos relevantes no modo worktree):
   - `.rs` → `rust.md`; `.c`/`.h` → `c.md`; `.cpp`/`.hpp`/`.cc`/`.cxx` → `cpp.md`; `.js`/`.mjs`/`.cjs`/`.ts`/`.tsx` → `js-ts.md`; `.py` → `python.md`; `.ps1`/`.psm1` → `powershell.md`.
   - Se o diff tocar UI/HTML/CSS/layout: marcar `UI_TOUCHED=sim` (exige evidência de conferência visual por subagente).
 
 ## 2. Revisor (subagente de contexto limpo)
 
-Chame `invoke_subagent` com `TypeName: "research"`, `Model: "pro"` (ou `"inherit"`), `Role: "Clean Code Reviewer"`.
+Chame `invoke_subagent` com `TypeName: "research"`, `Model: "pro"` (`Neon High`, ou `"inherit"` se já em Neon High), `Role: "Clean Code Reviewer"`.
 O brief leva **só isto**, nunca o resumo nem as justificativas de quem implementou:
 
 ```text
-/analise — pre-merge review / post-commit review (ponytail-review).
-Repositório: <raiz> | Branch: <branch> | Diff: <base>..<HEAD> | UI tocada: <sim|não>
+/analise — post-session / pre-merge / post-commit review (ponytail-review).
+Repositório: <raiz> | Branch: <branch> | Diff: <HEAD+worktree | base..HEAD> | UI tocada: <sim|não>
 Diff salvo em: <Artifact Directory Path>/scratch/analise-diff.patch
 Resumo de arquivos (--stat):
-<saída de git diff --stat>
+<saída de git diff --stat + arquivos novos se worktree>
 
 Pré-check ripwire (saída bruta, se disponível):
 <saída bruta ou "não aplicável">
@@ -58,9 +60,9 @@ Instruções:
 - `falta` e `parcial` da parte "Fez o que ela pediu" se implementam agora — nunca viram "fica para depois" (salvo corte já aprovado pela usuária ou bloqueio real já avisado).
 - Para cada bug lógico confirmado, adicionar teste pequeno de regressão quando o projeto tiver suíte.
 - Decidir um a um os itens de "Não julgado": corrigir, verificar ou justificar por que fica.
-- Rodar build e testes **após a última edição** via `agy-toolkit_lab/build_and_test` (usa `fila-build.ps1` se instalado ou executa direto com log resumido); commitar as correções.
-- **Uma rodada só:** não rodar `/analise` novamente sobre o commit de correção gerado aqui; só repetir se a correção mudou o desenho/arquitetura da solução.
+- Rodar build e testes **após a última edição** via `agy-toolkit_lab/build_and_test` (usa `fila-build.ps1` se instalado ou executa direto com log resumido). No modo pós-sessão/worktree, deixar a worktree pronta e verificada **antes** da avaliação final / aprovação / merge (sem commitar se o orquestrador ou a usuária controlar os commits); no modo pós-commit, commitar as correções.
+- **Uma rodada só:** não rodar `/analise` novamente sobre a correção gerada aqui; só repetir se a correção mudou o desenho/arquitetura da solução.
 
 ## 4. Relatório
 
-Uma linha por ponto: `corrigido (<commit>)`, `falso (<por quê>)` ou `não corrigido (<por quê>)`, mais o que foi decidido nos itens de "Não julgado".
+Uma linha por ponto: `corrigido (<commit ou worktree>)`, `falso (<por quê>)` ou `não corrigido (<por quê>)`, mais o que foi decidido nos itens de "Não julgado".

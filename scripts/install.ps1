@@ -11,6 +11,7 @@ Options / Opções:
   -InstallDepsOnly       Skip plugin copy and only check/install dependencies (alias: -ApenasDependencias).
   -RemoveLegacy          Remove the 8 legacy split plugins (alias: -RemoverLegados).
   -ApplyConfigs          Safely merge/apply config templates with backups (alias: -AplicarConfigs).
+  -WithOrchestrator      Clone/register Agy-gemini-orchestrator for Carbon Loop (alias: -InstalarOrquestrador).
   -Yes                   Non-interactive mode (accept defaults without prompting; alias: -NaoInterativo).
 #>
 param(
@@ -32,11 +33,15 @@ param(
     [Alias('ApenasDependencias')]
     [switch]$InstallDepsOnly,
 
+    [Alias('InstalarOrquestrador')]
+    [switch]$WithOrchestrator,
+
     [Alias('NaoInterativo', 'NonInteractive')]
     [switch]$Yes
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $env:NODE_USE_SYSTEM_CA) { $env:NODE_USE_SYSTEM_CA = '1' }
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $ConfigDir = Join-Path $HOME '.gemini\config'
 $PluginsDir = Join-Path $ConfigDir 'plugins'
@@ -87,6 +92,12 @@ $Strings = @{
         ShaVerifyFail       = 'SHA-256 divergente para {0}! Download abortado por segurança.'
         ShaMissingWarn      = 'Checksum oficial não encontrado na release de {0}; continuando com download HTTPS oficial.'
         PathAdded           = 'Adicionado ao PATH do usuário: {0}'
+        PipTrustFallback    = 'pip --use-feature=truststore não suportado ou falhou; tentando pip padrão ...'
+        OrchCloning         = 'Clonando Agy-gemini-orchestrator em {0} ...'
+        OrchRegistered      = 'Carbon Loop orchestratorDir registrado em {0}: {1}'
+        OrchCloneFail       = 'Não foi possível clonar Agy-gemini-orchestrator: {0}'
+        OrchGitMissing      = 'git não encontrado — pule ou clone Agy-gemini-orchestrator manualmente.'
+        OrchCfgMalformed    = 'carbon-loop/config.json inválido; preservando arquivo sem sobrescrever.'
         Done                = 'Concluído! Reinicie o Antigravity (ou abra uma nova conversa) para carregar o AGY Toolkit.'
         FinalCheck          = 'Resumo final das dependências:'
     }
@@ -113,6 +124,12 @@ $Strings = @{
         ShaVerifyFail       = 'SHA-256 mismatch for {0}! Aborting download for safety.'
         ShaMissingWarn      = 'No official checksum file found for {0}; continuing with official HTTPS release asset.'
         PathAdded           = 'Added to User PATH: {0}'
+        PipTrustFallback    = 'pip --use-feature=truststore unsupported or failed; falling back to standard pip ...'
+        OrchCloning         = 'Cloning Agy-gemini-orchestrator to {0} ...'
+        OrchRegistered      = 'Registered Carbon Loop orchestratorDir in {0}: {1}'
+        OrchCloneFail       = 'Could not clone Agy-gemini-orchestrator: {0}'
+        OrchGitMissing      = 'git not found — skip or clone Agy-gemini-orchestrator manually.'
+        OrchCfgMalformed    = 'carbon-loop/config.json is malformed; preserving file without overwriting.'
         Done                = 'Done! Restart Antigravity (or start a new conversation) to load AGY Toolkit.'
         FinalCheck          = 'Final dependency summary:'
     }
@@ -475,7 +492,11 @@ function Install-MissingDependencies($Deps) {
         } else {
             Write-Host "[install] $(T 'InstallingDep' @('Python + Pillow'))" -ForegroundColor Cyan
             try {
-                & $pyExe -m pip install --upgrade pillow
+                & $pyExe -m pip install --upgrade --use-feature=truststore pillow
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "[install] $(T 'PipTrustFallback')" -ForegroundColor DarkGray
+                    & $pyExe -m pip install --upgrade pillow
+                }
                 if ($LASTEXITCODE -eq 0) {
                     Write-Host "[install] $(T 'DepInstalled' @('Python + Pillow'))" -ForegroundColor Green
                 } else {
@@ -568,6 +589,71 @@ function Install-MissingDependencies($Deps) {
     }
 }
 
+function Register-CarbonOrchestrator {
+    param(
+        [string]$CarbonDir = (Join-Path $HOME '.gemini\antigravity\plugin_data\agy-toolkit\carbon-loop')
+    )
+    $carbonDir = $CarbonDir
+    $carbonCfgPath = Join-Path $carbonDir 'config.json'
+
+    $existing = [ordered]@{}
+    if (Test-Path -LiteralPath $carbonCfgPath) {
+        try {
+            $parsed = Get-Content -LiteralPath $carbonCfgPath -Raw | ConvertFrom-Json -AsHashtable
+            if ($parsed -is [hashtable]) {
+                foreach ($k in $parsed.Keys) { $existing[$k] = $parsed[$k] }
+            } else {
+                Write-Warning "[install] $(T 'OrchCfgMalformed')"
+                return
+            }
+        } catch {
+            Write-Warning "[install] $(T 'OrchCfgMalformed')"
+            return
+        }
+    }
+
+    $existingDir = [string]$existing['orchestratorDir']
+    if ($existingDir -and (Test-Path -LiteralPath (Join-Path $existingDir 'src\cli.mjs'))) {
+        return
+    }
+
+    $siblingDir = Join-Path (Split-Path -Parent $RepoRoot) 'Agy-gemini-orchestrator'
+    $programsDir = Join-Path $env:LOCALAPPDATA 'Programs\agy-gemini-orchestrator'
+    $foundDir = ''
+    foreach ($cand in @($siblingDir, $programsDir)) {
+        if ($cand -and (Test-Path -LiteralPath (Join-Path $cand 'src\cli.mjs'))) {
+            $foundDir = $cand
+            break
+        }
+    }
+
+    if (-not $foundDir -and $WithOrchestrator) {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+            Write-Warning "[install] $(T 'OrchGitMissing')"
+            return
+        }
+        Write-Host "[install] $(T 'OrchCloning' @($programsDir))" -ForegroundColor Cyan
+        try {
+            New-Item -ItemType Directory -Force (Split-Path -Parent $programsDir) | Out-Null
+            & git clone https://github.com/maliquem/Agy-gemini-orchestrator.git $programsDir
+            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $programsDir 'src\cli.mjs'))) {
+                $foundDir = $programsDir
+            } else {
+                Write-Warning "[install] $(T 'OrchCloneFail' @("git exit $LASTEXITCODE"))"
+            }
+        } catch {
+            Write-Warning "[install] $(T 'OrchCloneFail' @($_.Exception.Message))"
+        }
+    }
+
+    if (-not $foundDir) { return }
+
+    $existing['orchestratorDir'] = $foundDir
+    New-Item -ItemType Directory -Force $carbonDir | Out-Null
+    ($existing | ConvertTo-Json -Depth 10) + "`n" | Set-Content -LiteralPath $carbonCfgPath -Encoding utf8NoBOM
+    Write-Host "[install] $(T 'OrchRegistered' @($carbonCfgPath, $foundDir))" -ForegroundColor Green
+}
+
 function Prompt-YesNo([string]$Question) {
     while ($true) {
         $ans = (Read-Host $Question).Trim().ToLower()
@@ -636,6 +722,10 @@ if (-not $InstallDepsOnly) {
     if ($Lang -eq 'pt' -or $Lang -eq 'en') {
         Save-ToolkitLanguage $Lang
     }
+}
+
+if (-not $InstallDepsOnly -or $WithOrchestrator) {
+    Register-CarbonOrchestrator
 }
 
 # --- Dependency check & first-time install prompt ---

@@ -11,6 +11,7 @@ import {
 } from '../lib/catalog.mjs';
 import { classifyTask } from '../lib/classifier.mjs';
 import { logActivity } from '../../shared/activity.mjs';
+import { publishLsBridgeFromEnv, readLsBridge } from '../../shared/ls_bridge.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
 import {
   getDashboardSnapshot,
@@ -155,14 +156,17 @@ const TOOLS = [
             'dismiss_onboarding',
             'diagnostics',
             'carbon_loop_control',
+            'save_carbon_config',
           ],
         },
         moduleFilter: { type: 'string' },
         language: { type: 'string' },
         cycleId: { type: 'string' },
-        control: { type: 'string', enum: ['pause', 'resume', 'stop', 'clear', 'start_server', 'stop_server'] },
+        control: { type: 'string', enum: ['pause', 'resume', 'stop', 'clear', 'start_server', 'stop_server', 'enable_funnel'] },
         key: { type: 'string' },
         value: {},
+        carbonConfig: { type: 'object' },
+        restartIfOnline: { type: 'boolean' },
         dismissed: { type: 'boolean' },
       },
     },
@@ -171,6 +175,20 @@ const TOOLS = [
     },
   },
 ];
+
+async function callCreateConversation(lsAddress, csrfToken, body) {
+  const res = await fetch(`http://${lsAddress}/product.v1.ConversationService/CreateConversation`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Connect-Protocol-Version': '1',
+      'x-antigravity-csrf-token': csrfToken,
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { res, text };
+}
 
 async function handleOpenSession(args) {
   const prompt = String(args?.prompt || '').trim();
@@ -203,8 +221,10 @@ async function handleOpenSession(args) {
     chosenModelId = routing.modelId || 'gemini-4-hydrogen-medium';
   }
 
-  const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || '';
-  const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+  const initialBridge =
+    !process.env.ANTIGRAVITY_LS_ADDRESS || !process.env.ANTIGRAVITY_CSRF_TOKEN ? readLsBridge() : null;
+  let lsAddress = String(process.env.ANTIGRAVITY_LS_ADDRESS || initialBridge?.lsAddress || '').trim();
+  let csrfToken = String(process.env.ANTIGRAVITY_CSRF_TOKEN || initialBridge?.csrfToken || '').trim();
   if (!lsAddress || !csrfToken) {
     return {
       isError: true,
@@ -225,7 +245,7 @@ async function handleOpenSession(args) {
     prompt: [{ text: prompt }],
   };
   if (args?.title) body.title = String(args.title);
-  const projectId = args?.projectId || process.env.ANTIGRAVITY_PROJECT_ID || '';
+  const projectId = args?.projectId || process.env.ANTIGRAVITY_PROJECT_ID || initialBridge?.projectId || '';
   if (projectId && projectId !== 'outside-of-project') {
     body.projectId = projectId;
   }
@@ -236,17 +256,31 @@ async function handleOpenSession(args) {
     body.tags = args.tags.map(String);
   }
 
-  const res = await fetch(`http://${lsAddress}/product.v1.ConversationService/CreateConversation`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Connect-Protocol-Version': '1',
-      'x-antigravity-csrf-token': csrfToken,
-    },
-    body: JSON.stringify(body),
-  });
+  let res;
+  let text;
+  let firstErr = null;
+  try {
+    ({ res, text } = await callCreateConversation(lsAddress, csrfToken, body));
+  } catch (err) {
+    firstErr = err;
+  }
 
-  const text = await res.text();
+  if (firstErr || res.status === 401 || res.status === 403) {
+    const fresh = readLsBridge();
+    if (fresh && (fresh.lsAddress !== lsAddress || fresh.csrfToken !== csrfToken)) {
+      lsAddress = fresh.lsAddress;
+      csrfToken = fresh.csrfToken;
+      if (!body.projectId && fresh.projectId && fresh.projectId !== 'outside-of-project') {
+        body.projectId = fresh.projectId;
+        if (args?.environmentId) body.environmentId = String(args.environmentId);
+      }
+      ({ res, text } = await callCreateConversation(lsAddress, csrfToken, body));
+      firstErr = null;
+    } else if (firstErr) {
+      throw firstErr;
+    }
+  }
+
   if (!res.ok) {
     throw new Error(`CreateConversation HTTP ${res.status}: ${text}`);
   }
@@ -348,6 +382,8 @@ function writeResponse(id, result, error) {
   process.stdout.write(JSON.stringify(msg) + '\n');
 }
 
+publishLsBridgeFromEnv();
+
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 rl.on('line', async (line) => {
@@ -364,6 +400,7 @@ rl.on('line', async (line) => {
   const { id, method, params } = req;
   try {
     if (method === 'initialize') {
+      publishLsBridgeFromEnv();
       writeResponse(id, {
         protocolVersion: params?.protocolVersion || '2025-03-26',
         capabilities: { tools: {}, resources: {} },
@@ -478,6 +515,8 @@ rl.on('line', async (line) => {
           language: args.language,
           key: args.key,
           value: args.value,
+          carbonConfig: args.carbonConfig,
+          restartIfOnline: args.restartIfOnline,
           dismissed: args.dismissed,
           cycleId: args.cycleId,
           control: args.control,

@@ -6,6 +6,7 @@ import path from 'node:path';
 export const QUEUE_CAPACITY = 4;
 const CLAIM_LOCK_STALE_MS = 15_000;
 const DEFAULT_POLL_MS = 200;
+const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 export function getFilaDir() {
   if (process.env.FILA_BUILD_DIR) return process.env.FILA_BUILD_DIR;
@@ -55,10 +56,7 @@ function writeJsonAtomicSync(filePath, obj, { allowCopyFallback = true } = {}) {
       return;
     } catch (err) {
       if (attempt < 3 && (err?.code === 'EPERM' || err?.code === 'EBUSY' || err?.code === 'EACCES')) {
-        const until = Date.now() + 12 * (attempt + 1);
-        while (Date.now() < until) {
-          // brief Windows rename backoff
-        }
+        Atomics.wait(SLEEP_BUF, 0, 0, 12 * (attempt + 1));
         continue;
       }
       break;

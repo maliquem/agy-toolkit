@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { resolvePythonBin } from '../../shared/python.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const IMG_HELPER = path.resolve(__dirname, '..', 'bin', 'img_helper.py');
@@ -16,14 +17,19 @@ function assertAbsolutePath(raw, fieldName) {
 }
 
 function runImgHelper(payload, timeoutMs = 20_000) {
+  const pyBin = resolvePythonBin();
+  if (!pyBin) {
+    throw new Error('Python não encontrado (instale Python 3 + Pillow via scripts/install.ps1 -InstallDepsOnly).');
+  }
   let stdout;
   try {
-    stdout = execFileSync('python', ['-I', IMG_HELPER], {
+    stdout = execFileSync(pyBin, ['-I', IMG_HELPER], {
       input: JSON.stringify(payload),
       encoding: 'utf8',
       maxBuffer: 4 * 1024 * 1024,
       timeout: timeoutMs,
       stdio: 'pipe',
+      windowsHide: true,
     });
   } catch (err) {
     // The last line of a Python traceback is the message; the rest is noise for the caller.

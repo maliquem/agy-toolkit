@@ -13,6 +13,12 @@ import {
   resolveSessionWorkspaceDir,
   truncateUtf8,
 } from '../hooks/session-start.mjs';
+import {
+  getCarbonLoopDataDir,
+  getLsBridgePath,
+  publishLsBridgeFromEnv,
+  readLsBridge,
+} from '../ls_bridge.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -114,4 +120,83 @@ test('4. hooks.json registers SessionStart and mcp_config.json enables selective
   // Keep less frequent servers lazy to avoid fixed prompt bloat
   assert.equal(mcp.mcpServers.windows.tools, undefined);
   assert.equal(mcp.mcpServers.code.tools, undefined);
+});
+
+test('5. ls_bridge.mjs publishes atomically, skips fresh duplicates, and integrates with processSessionStart before early returns', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lsb-'));
+  const prevDir = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+  process.env.AGY_ORCHESTRATOR_DATA_DIR = tmp;
+  try {
+    assert.equal(getCarbonLoopDataDir(), path.resolve(tmp));
+    assert.equal(getLsBridgePath(), path.join(path.resolve(tmp), 'ls-bridge.json'));
+    assert.equal(readLsBridge(), null);
+
+    // Missing env -> no write
+    assert.equal(publishLsBridgeFromEnv({}), false);
+    assert.equal(readLsBridge(), null);
+
+    // Valid env -> publishes atomically
+    const env1 = {
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:51234',
+      ANTIGRAVITY_CSRF_TOKEN: 'tok-alpha-123',
+      ANTIGRAVITY_PROJECT_ID: 'proj-demo',
+    };
+    assert.equal(publishLsBridgeFromEnv(env1), true);
+    const first = readLsBridge();
+    assert.ok(first);
+    assert.equal(first.lsAddress, '127.0.0.1:51234');
+    assert.equal(first.csrfToken, 'tok-alpha-123');
+    assert.equal(first.projectId, 'proj-demo');
+    assert.equal(first.pid, process.pid);
+
+    // Same values within 30s -> skipped
+    assert.equal(publishLsBridgeFromEnv(env1), false);
+    assert.equal(readLsBridge().updatedAt, first.updatedAt);
+
+    // Changed token -> rewritten
+    assert.equal(
+      publishLsBridgeFromEnv({
+        ...env1,
+        ANTIGRAVITY_CSRF_TOKEN: 'tok-beta-456',
+      }),
+      true,
+    );
+    assert.equal(readLsBridge().csrfToken, 'tok-beta-456');
+
+    // processSessionStart publishes even when AGY_TOOLKIT_SNAPSHOT=0 (before early returns)
+    const res = processSessionStart(
+      {},
+      {
+        env: {
+          AGY_TOOLKIT_SNAPSHOT: '0',
+          ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:59999',
+          ANTIGRAVITY_CSRF_TOKEN: 'tok-hook-789',
+        },
+        log: false,
+      },
+    );
+    assert.deepEqual(res, {});
+    const fromHook = readLsBridge();
+    assert.equal(fromHook.lsAddress, '127.0.0.1:59999');
+    assert.equal(fromHook.csrfToken, 'tok-hook-789');
+
+    // publishBridge: false suppresses bridge updates
+    processSessionStart(
+      {},
+      {
+        publishBridge: false,
+        env: {
+          AGY_TOOLKIT_SNAPSHOT: '0',
+          ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:50000',
+          ANTIGRAVITY_CSRF_TOKEN: 'tok-ignored',
+        },
+        log: false,
+      },
+    );
+    assert.equal(readLsBridge().csrfToken, 'tok-hook-789');
+  } finally {
+    if (prevDir === undefined) delete process.env.AGY_ORCHESTRATOR_DATA_DIR;
+    else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevDir;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

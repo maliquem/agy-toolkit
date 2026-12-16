@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { logActivity } from '../activity.mjs';
+import { publishLsBridgeFromEnv } from '../ls_bridge.mjs';
 import { getToolkitSettingsPath, readJsonObjSafe } from '../settings.mjs';
 
 const MAX_STDIN_BYTES = 256 * 1024;
@@ -321,6 +322,9 @@ export function buildWorkspaceSnapshot(workspaceDir, options = {}) {
 
 export function processSessionStart(payload = {}, options = {}) {
   const env = options.env || process.env;
+  if (options.publishBridge !== false) {
+    publishLsBridgeFromEnv(env);
+  }
   if (env.AGY_TOOLKIT_SNAPSHOT === '0' || env.AGY_TOOLKIT_SNAPSHOT === 'false') {
     return {};
   }

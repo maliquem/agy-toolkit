@@ -893,6 +893,77 @@
       color: var(--tx-2);
       font-size: 11.5px;
     }
+    .cl-setup-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 8px;
+    }
+    .cl-setup-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .cl-setup-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tx-2);
+      flex: 0 0 108px;
+    }
+    .cl-input {
+      flex: 1 1 160px;
+      min-width: 0;
+      font: 500 11.5px var(--mono);
+      color: var(--tx-1);
+      background: var(--bg-2);
+      border: 1px solid var(--bd-1);
+      border-radius: 6px;
+      padding: 5px 8px;
+    }
+    .cl-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .cl-setup-hint {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--tx-2);
+      background: var(--bg-2);
+      border: 1px dashed var(--bd-2);
+      border-radius: 6px;
+      padding: 6px 8px;
+      overflow-wrap: anywhere;
+    }
+    .cl-setup-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .cl-setup-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--tx-1);
+      cursor: pointer;
+      user-select: none;
+    }
+    .cl-setup-check input[type="checkbox"] {
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    @media (max-width: 500px) {
+      .cl-setup-label { flex-basis: 100%; }
+    }
 
     .footer-note {
       font-size: 11px;
@@ -1027,6 +1098,7 @@
               <div id="carbonHeaderRight" class="cl-head-right"></div>
             </div>
             <div id="carbonBody" style="display:flex;flex-direction:column;gap:8px;min-width:0"></div>
+            <div id="carbonSetup" style="margin-top:8px;min-width:0"></div>
           </div>
         </section>
 
@@ -1152,6 +1224,30 @@
         clServerStopped: 'Servidor do Carbon desligado.',
         clPairing: 'Pairing',
         clPairingCopied: 'Pairing code copiado.',
+        clCopyMcpUrl: 'Copiar URL MCP',
+        clMcpUrlCopied: 'URL MCP copiada.',
+        clLsBridgeOk: 'LS Bridge OK',
+        clLsBridgeTitle: 'Ponte local do Antigravity pronta (ls-bridge.json)',
+        clQuickSetup: 'Configuração Rápida',
+        clPublicUrlLabel: 'URL Pública',
+        clPublicUrlPh: 'https://seu-pc.ts.net',
+        clExecutorLabel: 'Executor padrão',
+        clAutoAnaliseLabel: 'Auto /analise pós-sessão',
+        clAnaliseTitle: '/analise Pós-Sessão',
+        clAnalisePassed: 'APROVADO — 0 pontos',
+        clAnaliseFixed: 'Corrigido pré-review',
+        clAnaliseReviewed: 'Pontos revisados',
+        clAnaliseFixApplied: 'Correção aplicada',
+        clSaveConfig: 'Salvar',
+        clSaving: 'Salvando…',
+        clConfigSaved: 'Configuração do Carbon Loop salva.',
+        clConfigSavedRestart: 'Configuração salva e servidor reiniciado.',
+        clEnableFunnel: 'Ativar Tailscale Funnel',
+        clEnablingFunnel: 'Ativando Funnel…',
+        clFunnelOffHint: (dns) => `Tailscale detectado (${dns}), mas o Funnel está desligado.`,
+        clFunnelOn: 'Funnel ON',
+        clFunnelOff: 'Funnel OFF',
+        clFunnelEnabled: (url) => `Tailscale Funnel ativado${url ? `: ${url}` : '.'}`,
         clClearDone: 'Limpar concluídos',
         clPause: 'Pausar',
         clResume: 'Retomar',
@@ -1337,6 +1433,30 @@
         clServerStopped: 'Carbon server stopped.',
         clPairing: 'Pairing',
         clPairingCopied: 'Pairing code copied.',
+        clCopyMcpUrl: 'Copy MCP URL',
+        clMcpUrlCopied: 'MCP URL copied.',
+        clLsBridgeOk: 'LS Bridge OK',
+        clLsBridgeTitle: 'Local Antigravity LS bridge ready (ls-bridge.json)',
+        clQuickSetup: 'Quick Setup',
+        clPublicUrlLabel: 'Public URL',
+        clPublicUrlPh: 'https://your-pc.ts.net',
+        clExecutorLabel: 'Default executor',
+        clAutoAnaliseLabel: 'Auto post-session /analise',
+        clAnaliseTitle: 'Post-Session /analise',
+        clAnalisePassed: 'APPROVED — 0 issues',
+        clAnaliseFixed: 'Fixed pre-review',
+        clAnaliseReviewed: 'Issues reviewed',
+        clAnaliseFixApplied: 'Fix applied',
+        clSaveConfig: 'Save',
+        clSaving: 'Saving…',
+        clConfigSaved: 'Carbon Loop config saved.',
+        clConfigSavedRestart: 'Config saved and server restarted.',
+        clEnableFunnel: 'Enable Tailscale Funnel',
+        clEnablingFunnel: 'Enabling Funnel…',
+        clFunnelOffHint: (dns) => `Tailscale detected (${dns}), but Funnel is off.`,
+        clFunnelOn: 'Funnel ON',
+        clFunnelOff: 'Funnel OFF',
+        clFunnelEnabled: (url) => `Tailscale Funnel enabled${url ? `: ${url}` : '.'}`,
         clClearDone: 'Clear done',
         clPause: 'Pause',
         clResume: 'Resume',
@@ -1505,6 +1625,7 @@
       selectedCycleId: '',
       clOpenDetails: {},
       clServerBusy: '',
+      clSetupBusy: '',
       moduleFilter: 'all',
       query: '',
       paused: false,
@@ -1710,7 +1831,7 @@
         resolvedLanguage: state.lang,
         cacheWarnTokens: 120000,
         maxImageEdge: 1280,
-        maxTier: 5,
+        maxTier: 2,
         allowCarbonOnExplicitRequest: true,
       };
       const missingItems = baseHealth.filter((h) => !h.ok);
@@ -1743,7 +1864,8 @@
           inbox: { available: true, count: 0, items: [] },
           metrics: { available: true, sessionsAnalyzed: 0, totalTurns: 0, totalActions: 0, cacheHitPct: null, turnsPer10Actions: null, actionsPerTurn: null, continuousTurns: 0, stallsOver60s: 0, stallPct: 0, avgToolReturnBytes: 0, avgToolReturnLabel: '0 B', recentSessions: [] },
           carbonLoop: {
-            server: { online: false, canStart: true, port: 4877, pairingCode: '', allowedReposCount: 0, mcpUrl: '' },
+            config: { publicUrl: '', defaultExecutor: 'neon-high', orchestratorDir: '', maxIterations: 3, autoStartServer: false, autoAnalise: true },
+            server: { online: false, canStart: true, port: 4877, pairingCode: '', allowedReposCount: 0, mcpUrl: '', lsBridgeReady: true, tailscaleDns: 'https://demo-pc.tailnet.ts.net', funnelActive: false },
             activeCycle: null,
             cycles: [],
             activeCount: 0,
@@ -1756,7 +1878,7 @@
         ? [
             { ts: new Date(now - 9000).toISOString(), module: 'media-slim', action: 'read_file_image', status: 'ok', title: 'Preview · capture_vulkan_gs_frame_000482_shadow_hearts_recomp_4k_ultrawide.png', detail: '3840×2160 · 6.8 MB → 294 KB (-96%) preserving original file in C:\\Projects\\ShadowHearts\\docs\\screenshots\\golden_compare_very_long_directory_name', savedBytes: 6820000 },
             { ts: new Date(now - 38000).toISOString(), module: 'model-router', action: 'route_override', status: 'ok', title: 'Subagent · Vulkan GS Texture Cache & Concurrency Deep Auditor', detail: 'inherit → pro (Neon High · critical systems domain: vulkan/gs/concurrency)', meta: { overwritten: true } },
-            { ts: new Date(now - 95000).toISOString(), module: 'cache-guard', action: 'context_warn', status: 'warn', title: 'KV Cache Alert · ~162K tokens', detail: 'Context above 120K (cache: 151K + input: 11K) — delegate long builds to flash_lite or run /compact' },
+            { ts: new Date(now - 95000).toISOString(), module: 'cache-guard', action: 'context_warn', status: 'warn', title: 'KV Cache Alert · ~162K tokens', detail: 'Context above 120K (cache: 151K + input: 11K) — delegate long builds to flash (Hydrogen Medium) or run /compact' },
             { ts: new Date(now - 180000).toISOString(), module: 'lab', action: 'build_and_test', status: 'error', title: 'lab · build_and_test', detail: 'cmake --build build-dev --target ps2_gs_vulkan_backend · exit 1 (2 unique errors)', durationMs: 14280 },
           ]
         : [
@@ -1801,6 +1923,16 @@
                   response: 'Added fallback staging allocation for >4MB uploads. 24/24 GS tests passed.',
                   diffStat: ' src/gs_vulkan_upload.cpp | 112 +++++++++++---\n tests/gs_upload_test.cpp | 46 ++++++',
                   diffPreview: '@@ -148,6 +148,14 @@\n+  if (bytes > kRingCapacity) return allocOneShotStaging(bytes);',
+                  analise: {
+                    ran: true,
+                    status: 'fixed',
+                    passed: false,
+                    verdict: 'fixed_pre_review',
+                    report: '1. [Should] gs_vulkan_upload.cpp::allocOneShotStaging — Missing vkUnmapMemory guard on allocation failure.\n2. [Nice] gs_upload_test.cpp:38 — Assert exact staging byte count.',
+                    fixApplied: true,
+                    fixSummary: 'Guarded vkUnmapMemory on error path and added exact byte-count assertion (24/24 GS tests passing).',
+                    durationMs: 18400,
+                  },
                   review: null,
                 },
               ],
@@ -1816,7 +1948,27 @@
               maxIterations: 3,
               plan: 'Fallback missing locale keys to English before raw key IDs.',
               acceptanceCriteria: [],
-              rounds: [{ iteration: 1, kind: 'implement', model: 'gemini-4-hydrogen-high', status: 'completed', liveSteps: ['Result: SUCCESS'], response: 'Done.', diffStat: ' src/i18n.ts | 8 +++-', diffPreview: '', review: { verdict: 'approved', summary: 'Clean and minimal.', feedback: '' } }],
+              rounds: [{
+                iteration: 1,
+                kind: 'implement',
+                model: 'gemini-4-hydrogen-high',
+                status: 'completed',
+                liveSteps: ['Result: SUCCESS'],
+                response: 'Done.',
+                diffStat: ' src/i18n.ts | 8 +++-',
+                diffPreview: '',
+                analise: {
+                  ran: true,
+                  status: 'passed',
+                  passed: true,
+                  verdict: 'approved',
+                  report: 'APROVADO — 0 pontos. Conferido fallback i18n e cobertura de chaves ausentes.',
+                  fixApplied: false,
+                  fixSummary: '',
+                  durationMs: 9200,
+                },
+                review: { verdict: 'approved', summary: 'Clean and minimal.', feedback: '' },
+              }],
               updatedAt: new Date(now - 420000).toISOString(),
             },
           ]
@@ -1935,9 +2087,12 @@
               ],
         },
         carbonLoop: {
+          config: mode === 'long'
+            ? { publicUrl: 'https://raissa-pc.tailnet.ts.net', defaultExecutor: 'neon-high', orchestratorDir: 'C:\\src\\Agy-gemini-orchestrator', maxIterations: 3, autoStartServer: false, autoAnalise: true }
+            : { publicUrl: '', defaultExecutor: 'neon-high', orchestratorDir: 'C:\\src\\Agy-gemini-orchestrator', maxIterations: 3, autoStartServer: false, autoAnalise: true },
           server: mode === 'long'
-            ? { online: true, canStart: true, execBackend: 'conversation', pid: 14200, port: 4877, publicUrl: 'https://raissa-pc.tailnet.ts.net', mcpUrl: 'https://raissa-pc.tailnet.ts.net/mcp', pairingCode: 'K8M4-QX9P', allowedReposCount: 5 }
-            : { online: true, canStart: true, execBackend: 'conversation', pid: 14200, port: 4877, publicUrl: '', mcpUrl: 'http://127.0.0.1:4877/mcp', pairingCode: 'AB4C-9X2K', allowedReposCount: 4 },
+            ? { online: true, canStart: true, execBackend: 'conversation', pid: 14200, port: 4877, publicUrl: 'https://raissa-pc.tailnet.ts.net', mcpUrl: 'https://raissa-pc.tailnet.ts.net/mcp', pairingCode: 'K8M4-QX9P', allowedReposCount: 5, lsBridgeReady: true, tailscaleDns: 'https://raissa-pc.tailnet.ts.net', funnelActive: true }
+            : { online: true, canStart: true, execBackend: 'conversation', pid: 14200, port: 4877, publicUrl: '', mcpUrl: 'http://127.0.0.1:4877/mcp', pairingCode: 'AB4C-9X2K', allowedReposCount: 4, lsBridgeReady: true, tailscaleDns: 'https://raissa-pc.tailnet.ts.net', funnelActive: false },
           activeCount: 1,
           activeCycle: clDemoCycles[0],
           cycles: clDemoCycles,
@@ -2041,8 +2196,14 @@
           ? `${t.clOnline}${srv.execBackend === 'conversation' ? ' · UI' : (srv.execBackend === 'cli' ? ' · CLI' : '')}`
           : t.clOffline;
         const srvPill = `<span class="pill ${srv.online ? 'pill-ok' : 'pill-muted'}">${esc(srvLabel)}</span>`;
+        const lsBridgeBadge = srv.lsBridgeReady
+          ? `<span class="pill pill-ok" title="${esc(t.clLsBridgeTitle)}">${esc(t.clLsBridgeOk)}</span>`
+          : '';
         const pairBtn = srv.online && srv.pairingCode
           ? `<button id="btnCopyPairing" class="cl-code" type="button" title="${esc(srv.mcpUrl || '')}">${esc(t.clPairing)}: ${esc(srv.pairingCode)}</button>`
+          : '';
+        const mcpUrlBtn = srv.mcpUrl
+          ? `<button id="btnCopyMcpUrl" class="btn btn-sm" type="button" title="${esc(srv.mcpUrl)}">${esc(t.clCopyMcpUrl)}</button>`
           : '';
         const srvToggleBtn = srv.online
           ? `<button id="btnCarbonServer" class="btn btn-danger btn-sm" type="button" ${state.clServerBusy ? 'disabled' : ''}>${esc(state.clServerBusy === 'stop_server' ? t.clStopping : t.clStopServer)}</button>`
@@ -2052,11 +2213,17 @@
         const clearBtn = (clData.cycles || []).some((c) => ['approved', 'stopped', 'failed'].includes(c.status))
           ? `<button id="btnClearCarbon" class="btn btn-sm" type="button">${esc(t.clClearDone)}</button>`
           : '';
-        $('carbonHeaderRight').innerHTML = `${srvPill}${pairBtn}${srvToggleBtn}${clearBtn}`;
+        $('carbonHeaderRight').innerHTML = `${srvPill}${lsBridgeBadge}${pairBtn}${mcpUrlBtn}${srvToggleBtn}${clearBtn}`;
         if ($('btnCopyPairing')) {
           $('btnCopyPairing').onclick = async () => {
             const ok = await copyToClipboard(srv.pairingCode);
             showBanner(ok ? t.clPairingCopied : t.toastDiagFail, ok ? 'ok' : 'warn');
+          };
+        }
+        if ($('btnCopyMcpUrl')) {
+          $('btnCopyMcpUrl').onclick = async () => {
+            const ok = await copyToClipboard(srv.mcpUrl);
+            showBanner(ok ? t.clMcpUrlCopied : t.toastDiagFail, ok ? 'ok' : 'warn');
           };
         }
         if ($('btnCarbonServer')) {
@@ -2149,6 +2316,27 @@
               </details>`
             : '';
 
+          const analiseData = latestRound?.analise?.ran ? latestRound.analise : null;
+          const analiseBadgeCls = analiseData?.passed ? 'pill-ok' : 'pill-warn';
+          const analiseBadgeLabel = analiseData?.passed
+            ? t.clAnalisePassed
+            : (analiseData?.fixApplied ? t.clAnaliseFixed : t.clAnaliseReviewed);
+          const analiseText = analiseData
+            ? [
+                analiseData.report,
+                analiseData.fixSummary ? `${t.clAnaliseFixApplied}:\n${analiseData.fixSummary}` : '',
+              ].filter(Boolean).join('\n\n')
+            : '';
+          const analiseHtml = analiseData
+            ? `<details class="cl-box" data-cl-detail="analise" ${isOpen('analise', !analiseData.passed || !latestReviewed) ? 'open' : ''}>
+                <summary>
+                  <span>${esc(t.clAnaliseTitle)} (#${latestRound.iteration})</span>
+                  <span class="pill ${analiseBadgeCls}">${esc(analiseBadgeLabel)}</span>
+                </summary>
+                <pre class="cl-pre">${esc(analiseText || '…')}</pre>
+              </details>`
+            : '';
+
           $('carbonBody').innerHTML = `
             ${historyHtml}
             <div class="cl-stepper" aria-label="Loop progress">
@@ -2175,12 +2363,13 @@
                 ${canStop ? `<button class="btn btn-danger btn-sm" type="button" data-cl-ctrl="stop" data-cl-id="${esc(selected.id)}">${esc(t.clStop)}</button>` : ''}
               </div>
             </div>
-            <details class="cl-box" data-cl-detail="plan" ${isOpen('plan', !latestReviewed) ? 'open' : ''}>
+            <details class="cl-box" data-cl-detail="plan" ${isOpen('plan', !latestReviewed && !analiseData) ? 'open' : ''}>
               <summary><span>${esc(t.clCarbonPlan)}</span><span class="card-meta">${esc(fmtRelTime(selected.updatedAt))}</span></summary>
               <pre class="cl-pre">${esc((selected.plan || '') + criteriaText + notesText)}</pre>
             </details>
-            ${reviewHtml}
-            ${execHtml}`;
+            ${execHtml}
+            ${analiseHtml}
+            ${reviewHtml}`;
 
           $('carbonBody').querySelectorAll('details[data-cl-detail]').forEach((det) => {
             det.ontoggle = () => {
@@ -2201,6 +2390,123 @@
               cycleId: b.dataset.clId,
             });
           });
+        }
+      }
+
+      // Carbon Loop Quick Setup (rendered independently so live polling never blurs active inputs)
+      const clSrv = clData.server || {};
+      const clCfg = clData.config || { publicUrl: '', defaultExecutor: 'neon-high', autoAnalise: true };
+      const clCyclesLen = Array.isArray(clData.cycles) ? clData.cycles.length : 0;
+      const clSetupSig = JSON.stringify({
+        lang: state.lang,
+        publicUrl: clCfg.publicUrl || '',
+        defaultExecutor: clCfg.defaultExecutor || 'neon-high',
+        autoAnalise: clCfg.autoAnalise !== false,
+        online: Boolean(clSrv.online),
+        hasCycles: clCyclesLen > 0,
+        tailscaleDns: clSrv.tailscaleDns || '',
+        funnelActive: Boolean(clSrv.funnelActive),
+        busy: state.clSetupBusy,
+      });
+      const setupHost = $('carbonSetup');
+      const setupEditing = setupHost && setupHost.contains(document.activeElement) && document.activeElement.matches('input, select');
+      if (!setupEditing && state.domSig.carbonSetup !== clSetupSig) {
+        state.domSig.carbonSetup = clSetupSig;
+        const setupOpen = Object.hasOwn(state.clOpenDetails, '__setup')
+          ? state.clOpenDetails.__setup
+          : (!clSrv.online && clCyclesLen === 0);
+        const funnelBadge = clSrv.tailscaleDns
+          ? `<span class="pill ${clSrv.funnelActive ? 'pill-ok' : 'pill-warn'}">${esc(clSrv.funnelActive ? t.clFunnelOn : t.clFunnelOff)}</span>`
+          : '';
+        const funnelHintHtml = clSrv.tailscaleDns && !clSrv.funnelActive
+          ? `<div class="cl-setup-hint">
+               <span>${esc(t.clFunnelOffHint(clSrv.tailscaleDns))}</span>
+               <button id="btnEnableFunnel" class="btn btn-sm" type="button" ${state.clSetupBusy ? 'disabled' : ''}>${esc(state.clSetupBusy === 'enable_funnel' ? t.clEnablingFunnel : t.clEnableFunnel)}</button>
+             </div>`
+          : '';
+        const execLegacyMap = {
+          'neon-medium': 'hydrogen-high',
+          'neon-mid': 'hydrogen-high',
+          'neon-xhigh': 'neon-high',
+          neon: 'neon-high',
+          'neon-low': 'hydrogen-medium',
+          'hydrogen-low': 'hydrogen-medium',
+          'hydrogen-mid': 'hydrogen-medium',
+        };
+        const rawExec = String(clCfg.defaultExecutor || 'neon-high').toLowerCase().replace(/^gemini-4-/, '');
+        const curExec = execLegacyMap[rawExec] || rawExec;
+        const execLabels = { 'neon-high': 'Neon High', 'hydrogen-high': 'Hydrogen High', 'hydrogen-medium': 'Hydrogen Mid' };
+        const execOptions = ['neon-high', 'hydrogen-high', 'hydrogen-medium']
+          .map((opt) => `<option value="${opt}" ${curExec === opt ? 'selected' : ''}>${execLabels[opt]}</option>`)
+          .join('');
+        const autoAnaliseOn = clCfg.autoAnalise !== false;
+        setupHost.innerHTML = `
+          <details class="cl-box" id="clSetupBox" ${setupOpen ? 'open' : ''}>
+            <summary>
+              <span>${esc(t.clQuickSetup)}</span>
+              ${funnelBadge}
+            </summary>
+            <div class="cl-setup-grid">
+              <div class="cl-setup-row">
+                <label class="cl-setup-label" for="clCfgPublicUrl">${esc(t.clPublicUrlLabel)}</label>
+                <input id="clCfgPublicUrl" class="cl-input" type="url" value="${esc(clCfg.publicUrl || '')}" placeholder="${esc(t.clPublicUrlPh)}" />
+              </div>
+              ${funnelHintHtml}
+              <div class="cl-setup-row">
+                <label class="cl-setup-label" for="clCfgExecutor">${esc(t.clExecutorLabel)}</label>
+                <select id="clCfgExecutor" class="setting-select" style="flex:1 1 160px;min-width:0">${execOptions}</select>
+              </div>
+              <div class="cl-setup-row">
+                <label class="cl-setup-check" for="clCfgAutoAnalise">
+                  <input id="clCfgAutoAnalise" type="checkbox" ${autoAnaliseOn ? 'checked' : ''} />
+                  <span>${esc(t.clAutoAnaliseLabel)}</span>
+                </label>
+              </div>
+              <div class="cl-setup-actions">
+                <button id="btnSaveCarbonCfg" class="btn btn-primary btn-sm" type="button" ${state.clSetupBusy ? 'disabled' : ''}>${esc(state.clSetupBusy === 'save_config' ? t.clSaving : t.clSaveConfig)}</button>
+              </div>
+            </div>
+          </details>`;
+        const detBox = $('clSetupBox');
+        if (detBox) {
+          detBox.ontoggle = () => {
+            state.clOpenDetails.__setup = detBox.open;
+            notifyResize();
+          };
+        }
+        if ($('btnEnableFunnel')) {
+          $('btnEnableFunnel').onclick = async () => {
+            state.clSetupBusy = 'enable_funnel';
+            state.domSig.carbonSetup = '';
+            renderSnapshot(state.snapshot);
+            try {
+              await handleAction('carbon_loop_control', { control: 'enable_funnel' });
+            } finally {
+              state.clSetupBusy = '';
+              state.domSig.carbonSetup = '';
+              renderSnapshot(state.snapshot);
+            }
+          };
+        }
+        if ($('btnSaveCarbonCfg')) {
+          $('btnSaveCarbonCfg').onclick = async () => {
+            const publicUrl = String($('clCfgPublicUrl')?.value || '').trim();
+            const defaultExecutor = String($('clCfgExecutor')?.value || 'neon-high').trim();
+            const autoAnalise = Boolean($('clCfgAutoAnalise')?.checked);
+            state.clSetupBusy = 'save_config';
+            state.domSig.carbonSetup = '';
+            renderSnapshot(state.snapshot);
+            try {
+              await handleAction('save_carbon_config', {
+                carbonConfig: { publicUrl, defaultExecutor, autoAnalise },
+                restartIfOnline: true,
+              });
+            } finally {
+              state.clSetupBusy = '';
+              state.domSig.carbonSetup = '';
+              renderSnapshot(state.snapshot);
+            }
+          };
         }
       }
 
@@ -2343,16 +2649,16 @@
       }
 
       // Quick Settings
-      const cfg = snap.settings || { language: 'auto', cacheWarnTokens: 120000, maxImageEdge: 1280, maxTier: 5 };
+      const cfg = snap.settings || { language: 'auto', cacheWarnTokens: 120000, maxImageEdge: 1280, maxTier: 2 };
       const settingsSig = JSON.stringify({ lang: state.lang, cfg, busy: [...state.busySettings].sort() });
       if (state.domSig.settings !== settingsSig) {
         state.domSig.settings = settingsSig;
         const opt = (val, cur, label) => `<option value="${esc(val)}" ${String(val) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
         const withCustom = (presets, curVal) => (presets.includes(curVal) ? presets : [...presets, curVal].sort((a, b) => a - b));
-        const tierLabels = { 0: 'Hydrogen Low', 1: 'Hydrogen Med', 2: 'Hydrogen High', 3: 'Neon Med', 4: 'Neon High', 5: 'Neon XHigh', 6: 'Carbon High' };
+        const tierLabels = { 0: 'Hydrogen Mid', 1: 'Hydrogen High', 2: 'Neon High', 3: 'Carbon High' };
         const cacheOpts = withCustom([80000, 100000, 120000, 160000, 200000], cfg.cacheWarnTokens || 120000);
         const imgOpts = withCustom([768, 1024, 1280, 1600, 1920], cfg.maxImageEdge || 1280);
-        const tierOpts = withCustom([2, 4, 5, 6], cfg.maxTier ?? 5);
+        const tierOpts = withCustom([1, 2, 3], cfg.maxTier ?? 2);
         $('settingsList').innerHTML = `
           <div class="setting-row">
             <div class="setting-info">
@@ -2389,7 +2695,7 @@
               <div class="setting-desc">${esc(t.setTierDesc)}</div>
             </div>
             <select class="setting-select" data-setting="maxTier" aria-label="${esc(t.setTierName)}" ${state.busySettings.has('maxTier') ? 'disabled' : ''}>
-              ${tierOpts.map((v) => opt(v, cfg.maxTier ?? 5, tierLabels[v] || `Tier ${v}`)).join('')}
+              ${tierOpts.map((v) => opt(v, cfg.maxTier ?? 2, tierLabels[v] || `Tier ${v}`)).join('')}
             </select>
           </div>`;
         $('settingsList').querySelectorAll('[data-setting]').forEach((sel) => {
@@ -2817,6 +3123,14 @@
             showBanner(L().clServerStopped, 'warn');
             return;
           }
+          if (cl && extra.control === 'enable_funnel') {
+            const url = cl.server?.tailscaleDns || 'https://demo-pc.tailnet.ts.net';
+            cl.server = { ...cl.server, funnelActive: true, publicUrl: url, mcpUrl: `${url}/mcp` };
+            cl.config = { ...(cl.config || {}), publicUrl: url };
+            renderSnapshot(state.snapshot);
+            showBanner(L().clFunnelEnabled(url), 'ok');
+            return;
+          }
           if (cl && extra.control === 'clear') {
             cl.cycles = (cl.cycles || []).filter((c) => !['approved', 'stopped', 'failed'].includes(c.status));
             cl.activeCycle = cl.cycles[0] || null;
@@ -2831,6 +3145,16 @@
           }
           renderSnapshot(state.snapshot);
           showBanner(L().clToastCtrl(extra.control || ''), 'ok');
+        } else if (action === 'save_carbon_config') {
+          const cl = state.snapshot?.carbonLoop;
+          if (cl && extra.carbonConfig) {
+            cl.config = { ...(cl.config || {}), ...extra.carbonConfig };
+            if (extra.carbonConfig.publicUrl) {
+              cl.server = { ...cl.server, publicUrl: extra.carbonConfig.publicUrl, mcpUrl: `${extra.carbonConfig.publicUrl.replace(/\/+$/, '')}/mcp` };
+            }
+          }
+          renderSnapshot(state.snapshot);
+          showBanner(L().clConfigSaved, 'ok');
         } else {
           showBanner(L().toastRefreshed, 'ok');
         }
@@ -2858,7 +3182,10 @@
         } else if (action === 'carbon_loop_control') {
           if (extra.control === 'start_server') showBanner(L().clServerStarted, 'ok');
           else if (extra.control === 'stop_server') showBanner(L().clServerStopped, 'warn');
+          else if (extra.control === 'enable_funnel') showBanner(L().clFunnelEnabled(sc?.publicUrl || ''), 'ok', 4500);
           else showBanner(L().clToastCtrl(extra.control || ''), 'ok');
+        } else if (action === 'save_carbon_config') {
+          showBanner(sc?.restarted ? L().clConfigSavedRestart : L().clConfigSaved, 'ok');
         } else if (sc?.path) {
           showBanner(L().toastOpened(sc.path), 'ok');
         }

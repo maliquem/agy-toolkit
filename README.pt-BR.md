@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/idiomas-PT--BR%20%7C%20EN-22c55e?style=flat-square" alt="Idiomas PT-BR | EN" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/testes-78%2F78%20passando-16a34a?style=flat-square" alt="Testes 78/78 passando" />
+  <img src="https://img.shields.io/badge/testes-83%2F83%20passando-16a34a?style=flat-square" alt="Testes 83/83 passando" />
 </p>
 
 <p align="center">
@@ -69,16 +69,17 @@ O AGY Toolkit reúne **5 servidores MCP**, **6 hooks de ciclo de vida** (incluin
 - **Ambiente ao Vivo (`modules/dashboard/lib/runtime.mjs`):** lê o estado local do Antigravity (`<5ms` em cache) exibindo processos da fila de build, subagentes ativos (papel, tipo, modelo, sessão), background tasks/timers fora da fila e o plano de energia / trava de GPU do Windows.
 - **Métricas Offline de Sessão (`modules/dashboard/lib/transcript_metrics.mjs`):** analisa os `transcript.jsonl` locais recentes (`cache hit`, `turnos / 10 ops`, `stalls >60s`, retorno médio de tools) direto no card de Saúde e no diagnóstico.
 - **Saúde do Ambiente e 1ª Configuração:** monitora `ripgrep (rg)`, `fd`, `ripwire`, `ffmpeg`, `Python + Pillow`, `ai-memory hooks` e `rtk config`, exibindo botão para instalar automaticamente tudo que faltar.
-- **Controles, Configurações Rápidas e Diagnóstico:** liga/pausa `Model Router`, `Media Slim`, `Cache Guard` e `Inbox ai-memory`; ajusta limite de alerta do KV cache (`80K`–`200K`), borda máxima do Media Slim (`768px`–`1920px`) e teto do Router (`Hydrogen High`–`Carbon High`); abre pastas de config/logs no Explorer; e copia relatório de diagnóstico sem segredos em 1 clique.
+- **Integração Carbon Loop (`modules/dashboard/lib/carbon_loop.mjs` + `ls-bridge.json`):** pareamento *Zero-Config* com o `Agy-gemini-orchestrator` — ponte automática `ls-bridge.json`, cópia em 1 clique da **URL MCP** e do Pairing Code, detecção real de Tailscale Funnel + ativação em 1 clique, painel compacto de **Configuração Rápida** (`publicUrl`, `defaultExecutor` de Pareto e opção `Auto /analise pós-sessão`) e card de revisão `/analise` pós-sessão em cada ciclo.
+- **Controles, Configurações Rápidas e Diagnóstico:** liga/pausa `Model Router`, `Media Slim`, `Cache Guard` e `Inbox ai-memory`; ajusta limite de alerta do KV cache (`80K`–`200K`), borda máxima do Media Slim (`768px`–`1920px`) e teto do Router (`Hydrogen High` → `Neon High` → `Carbon High`); abre pastas de config/logs no Explorer; e copia relatório de diagnóstico (incluindo status do Carbon Loop) sem segredos em 1 clique.
 
 ### 2. Abrir no Windows (`modules/abrir-windows/` → `agy-toolkit_windows`)
 - `mostrar_atalhos`: exibe card compacto inline no chat com botões **Abrir no Navegador / App Padrão**, **Abrir no Explorer** e **Copiar** (aceita parâmetros em português e inglês).
 - `abrir_externo`: abre o arquivo no app padrão do Windows (protegido contra injeção de shell via variável de ambiente) ou seleciona no Explorer (`explorer.exe /select`).
 
 ### 3. Model Router Dinâmico (`modules/model-router/` → `agy-toolkit_router` + `PreToolUse`)
-- Classifica tarefas em **português e inglês** em 7 níveis calibrados (`Hydrogen Low` → `Hydrogen Medium` → `Hydrogen High` → `Neon Medium` → `Neon High` → `Neon XHigh` → `Carbon High`).
-- Intercepta `invoke_subagent`, `swarm add`, CLI `agy` e chamadas HTTP `ConversationService/CreateConversation` via `PreToolUse`.
-- Respeita `[keep-model]` / `[no-route]`, sessões de benchmark A/B, `[use-carbon]`, padrão `flash` do subagente `browser` e teto `flash` para QA visual.
+- Classifica tarefas em **português e inglês** nas **3 combinações de Pareto** automáticas (`Hydrogen Medium` → `Hydrogen High` → `Neon High`), mantendo `Carbon High` estritamente opt-in (`[use-carbon]` ou 3ª tentativa após falha em Neon) com migração retrocompatível automática de configs legadas `0..6`.
+- Intercepta `invoke_subagent`, `swarm add`, CLI `agy` e chamadas HTTP `ConversationService/CreateConversation` via `PreToolUse` (atualizando callers legados `flash_lite` para `flash`/`pro` automaticamente).
+- Respeita `[keep-model]` / `[no-route]`, sessões de benchmark A/B, `[use-carbon]`, padrão `flash` (`Hydrogen Medium`) do subagente `browser` e teto `flash` para QA visual.
 - Tools MCP: `route_prompt` (simulação), `open_session` (`CreateConversation` roteado) e `routing_stats`.
 
 ### 4. Media Slim (`modules/media-slim/` → `PreInvocation` + `PreToolUse`)
@@ -118,7 +119,7 @@ O AGY Toolkit reúne **5 servidores MCP**, **6 hooks de ciclo de vida** (incluin
 | Skill | Descrição |
 | :--- | :--- |
 | `agent-desktop` | Lê e opera apps nativos do Windows pela árvore de acessibilidade sem fotos e sem roubar o foco. |
-| `analise` | Revisão obrigatória pós-commit e pré-merge em contexto limpo (`ponytail-review` + guias de linguagem + pré-check `ripwire`). |
+| `analise` | Revisão obrigatória pós-sessão (worktree antes de avaliar/merge), pós-commit e pré-merge em contexto limpo (`ponytail-review` + guias de linguagem + pré-check `ripwire`). |
 | `auditoria` | Auditoria completa do repositório (bugs, segurança, gargalos, bloat) registrada em `docs/AUDITORIA.md`. |
 | `compactar` | Prepara âncora enxuta com decisões, caminhos e pendências antes de rodar `/compact`. |
 | `desempenho` | Estudo de CPU/GPU baseado em medição e ficha de ataque curta antes de otimizar. |
@@ -149,7 +150,7 @@ Na **primeira instalação**, `scripts/install.ps1` verifica todas as dependênc
 | **ripgrep (`rg`)** | `dev-toolbox` (`fast_search`) | `winget install -e --id BurntSushi.ripgrep.MSVC` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) |
 | **fd (`fd-find`)** | `dev-toolbox` (`fast_find`) | `winget install -e --id sharkdp.fd` | [sharkdp/fd](https://github.com/sharkdp/fd) |
 | **FFmpeg** | `media-slim` (compressão de imagem/vídeo/áudio) | `winget install -e --id Gyan.FFmpeg` | [ffmpeg.org](https://ffmpeg.org/) |
-| **Pillow (`PIL`)** | `dev-toolbox` (`img_inspect`, `img_contact_sheet`) | `python -m pip install --upgrade pillow` | [python-pillow.org](https://python-pillow.org/) |
+| **Pillow (`PIL`)** | `dev-toolbox` (`img_inspect`, `img_contact_sheet`) | `python -m pip install --upgrade --use-feature=truststore pillow` (com fallback) | [python-pillow.org](https://python-pillow.org/) |
 | **ripwire** | `agy-toolkit_code` (MCP de símbolos/impacto C++/Rust) | Release oficial GitHub + SHA-256 → `%LOCALAPPDATA%\Programs\ripwire` | [redhat-et/ripwire](https://github.com/redhat-et/ripwire) |
 | **ai-memory** | `inbox-and-cache-guard` + Inbox do Monitor + `hooks.json` | Release oficial GitHub + SHA-256 + `ai-memory setup --agent antigravity-cli` | [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory) |
 | **RTK (Rust Token Killer)** | Compactação de saída de shell + `%APPDATA%\rtk\config.toml` | Release oficial GitHub + SHA-256 + `rtk init -g --agent antigravity` | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) |
@@ -187,6 +188,9 @@ pwsh -NoProfile -File .\scripts\install.ps1 -Lang pt
 # Instalação completa sem perguntas + remover legados + merge seguro de configs
 pwsh -NoProfile -File .\scripts\install.ps1 -InstalarDependencias -RemoverLegados -AplicarConfigs -NaoInterativo
 
+# Clonar e registrar o Agy-gemini-orchestrator para o Carbon Loop (ou auto-registra se já existir no disco)
+pwsh -NoProfile -File .\scripts\install.ps1 -WithOrchestrator
+
 # Pular pergunta de dependências
 pwsh -NoProfile -File .\scripts\install.ps1 -PularDependencias
 
@@ -194,7 +198,7 @@ pwsh -NoProfile -File .\scripts\install.ps1 -PularDependencias
 pwsh -NoProfile -File .\scripts\install.ps1 -ApenasDependencias
 ```
 
-> **Merge seguro (`-AplicarConfigs`):** cria backups `.bak.*` com timestamp antes de alterar arquivos existentes e mescla apenas o bloco `ai-memory` em `~/.gemini/config/hooks.json`, sem apagar hooks de outros plugins.
+> **Merge seguro (`-AplicarConfigs`) & TLS Corporativo:** cria backups `.bak.*` com timestamp antes de alterar arquivos existentes, mescla apenas o bloco `ai-memory` em `~/.gemini/config/hooks.json`, usa os certificados do Windows (`--use-feature=truststore` no `pip` + `NODE_USE_SYSTEM_CA=1`) e auto-registra `orchestratorDir` em `carbon-loop/config.json` sem sobrescrever configurações existentes.
 
 ---
 
@@ -242,4 +246,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Executa todas as suítes (`78` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.
+Executa todas as suítes (`83` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.

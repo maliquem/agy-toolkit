@@ -1,24 +1,60 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { getToolkitDataDir, redactSecrets } from '../../shared/activity.mjs';
-import { stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
+import { fileURLToPath } from 'node:url';
+import { redactSecrets } from '../../shared/activity.mjs';
+import { getCarbonLoopDataDir, publishLsBridgeFromEnv, readLsBridge } from '../../shared/ls_bridge.mjs';
+import { readJsonObjStrictForWrite, stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
 
 const execFileAsync = promisify(execFile);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PLUGIN_ROOT = path.resolve(__dirname, '..', '..', '..');
 
-const VALID_CONTROLS = new Set(['pause', 'resume', 'stop', 'clear', 'start_server', 'stop_server']);
+const VALID_CONTROLS = new Set(['pause', 'resume', 'stop', 'clear', 'start_server', 'stop_server', 'enable_funnel']);
 const ACTIVE_STATUSES = new Set(['executing', 'awaiting_review', 'changes_requested', 'paused', 'planned']);
 const TERMINAL_STATUSES = new Set(['approved', 'stopped', 'failed']);
+export const VALID_CARBON_EXECUTORS = Object.freeze([
+  'neon-high',
+  'hydrogen-high',
+  'hydrogen-medium',
+]);
+const EXECUTOR_ALIASES = Object.freeze({
+  'neon-high': 'neon-high',
+  'neon-xhigh': 'neon-high',
+  neon: 'neon-high',
+  'neon-medium': 'hydrogen-high',
+  'neon-mid': 'hydrogen-high',
+  'hydrogen-high': 'hydrogen-high',
+  'hydrogen-medium': 'hydrogen-medium',
+  'hydrogen-mid': 'hydrogen-medium',
+  'hydrogen-low': 'hydrogen-medium',
+  'neon-low': 'hydrogen-medium',
+});
+
+export function normalizeCarbonExecutor(raw, { strict = false } = {}) {
+  const rawStr = String(raw || '').trim();
+  const key = rawStr.toLowerCase().replace(/^gemini-4-/, '');
+  if (Object.hasOwn(EXECUTOR_ALIASES, key)) {
+    return EXECUTOR_ALIASES[key];
+  }
+  if (strict) {
+    throw new Error(`Invalid defaultExecutor: ${rawStr}`);
+  }
+  return 'neon-high';
+}
+const TAILSCALE_CACHE_MS = 20_000;
 
 let startInFlight = null;
+let cachedTailscale = null;
+let cachedTailscalePort = null;
+let cachedTailscaleAt = 0;
 
 export function getCarbonLoopDir() {
-  if (process.env.AGY_ORCHESTRATOR_DATA_DIR) {
-    return path.resolve(process.env.AGY_ORCHESTRATOR_DATA_DIR);
-  }
-  return path.join(getToolkitDataDir(), 'carbon-loop');
+  return getCarbonLoopDataDir();
 }
 
 function readJsonSafe(filePath, fallback) {
@@ -52,12 +88,16 @@ function isProcessAlive(pid) {
   }
 }
 
-function resolveOrchestratorDir(dir, serverInfo) {
+export function resolveOrchestratorDir(dir, serverInfo) {
   const cfg = readJsonSafe(path.join(dir, 'config.json'), {});
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const candidates = [
     process.env.AGY_ORCHESTRATOR_DIR,
     cfg?.orchestratorDir,
     serverInfo?.orchestratorDir,
+    path.resolve(PLUGIN_ROOT, '..', 'Agy-gemini-orchestrator'),
+    path.join(localAppData, 'Programs', 'agy-gemini-orchestrator'),
+    path.join(os.homedir(), 'src', 'Agy-gemini-orchestrator'),
     'C:\\src\\Agy-gemini-orchestrator',
   ].filter(Boolean);
   for (const c of candidates) {
@@ -69,38 +109,219 @@ function resolveOrchestratorDir(dir, serverInfo) {
   return null;
 }
 
-async function detectTailscalePublicUrl() {
-  const candidates =
-    process.platform === 'win32'
-      ? ['tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe']
-      : ['tailscale'];
+export function isFunnelActiveForPort(funnelOutput, port = 4877) {
+  const text = String(funnelOutput || '');
+  if (!text.trim() || /no serve config/i.test(text)) return false;
+  const p = Number(port) || 4877;
+  const portRe = new RegExp(`(?:\\bproxy\\b.*|127\\.0\\.0\\.1|localhost|\\[::1\\]):${p}(?:\\D|$)`, 'i');
+  let inFunnelBlock = false;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^(?:https?|tcp|tls-terminated-tcp):\/\//i.test(line)) {
+      inFunnelBlock = /\(funnel on\)/i.test(line);
+      continue;
+    }
+    if (inFunnelBlock && portRe.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getTailscaleCandidates() {
+  return process.platform === 'win32'
+    ? ['tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe']
+    : ['tailscale'];
+}
+
+export async function inspectTailscaleStatus(port = 4877, { force = false, execFn = null } = {}) {
+  const p = Number(port) || 4877;
+  if (!execFn && process.env.AGY_DISABLE_TAILSCALE_PROBE === '1') {
+    return { installed: false, bin: '', dnsName: '', funnelActive: false };
+  }
+  const now = Date.now();
+  if (!execFn && !force && cachedTailscale && cachedTailscalePort === p && now - cachedTailscaleAt < TAILSCALE_CACHE_MS) {
+    return cachedTailscale;
+  }
+
+  const runner = execFn || execFileAsync;
+  const candidates = execFn ? ['tailscale'] : getTailscaleCandidates();
+  let result = { installed: false, bin: '', dnsName: '', funnelActive: false };
+
   for (const bin of candidates) {
     try {
-      if (bin.includes('\\') && !fs.existsSync(bin)) continue;
-      const { stdout } = await execFileAsync(bin, ['status', '--json'], {
+      if (!execFn && bin.includes('\\') && !fs.existsSync(bin)) continue;
+      const { stdout } = await runner(bin, ['status', '--json'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 2500,
       });
       const parsed = JSON.parse(stdout);
       const dns = String(parsed?.Self?.DNSName || '').replace(/\.+$/, '').trim();
-      if (dns) return `https://${dns}`;
+      const dnsName = dns ? `https://${dns}` : '';
+      let funnelActive = false;
+      try {
+        const funnelRes = await runner(bin, ['funnel', 'status'], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 2500,
+        });
+        funnelActive = isFunnelActiveForPort(funnelRes?.stdout || '', p);
+      } catch {
+        funnelActive = false;
+      }
+      result = { installed: true, bin, dnsName, funnelActive };
+      break;
     } catch {
       // try next candidate
     }
   }
-  return '';
+
+  if (!execFn) {
+    cachedTailscale = result;
+    cachedTailscalePort = p;
+    cachedTailscaleAt = now;
+  }
+  return result;
 }
 
-async function resolvePublicUrl(dir, serverInfo) {
+export async function resolvePublicUrl(dir, serverInfo, { tailscaleStatus = null } = {}) {
   const cfg = readJsonSafe(path.join(dir, 'config.json'), {});
-  const explicit =
-    process.env.AGY_ORCHESTRATOR_PUBLIC_URL ||
-    cfg?.publicUrl ||
-    serverInfo?.publicUrl ||
-    '';
-  if (explicit) return String(explicit).replace(/\/+$/, '');
-  return detectTailscalePublicUrl();
+  const envUrl = process.env.AGY_ORCHESTRATOR_PUBLIC_URL;
+  const hasCfgPublicUrl = cfg && typeof cfg === 'object' && Object.hasOwn(cfg, 'publicUrl') && typeof cfg.publicUrl === 'string';
+  const explicit = envUrl ? envUrl : hasCfgPublicUrl ? cfg.publicUrl : serverInfo?.publicUrl || '';
+  if (explicit && String(explicit).trim()) return String(explicit).trim().replace(/\/+$/, '');
+  const ts = tailscaleStatus || (await inspectTailscaleStatus(serverInfo?.port || 4877));
+  return ts.funnelActive && ts.dnsName ? ts.dnsName : '';
+}
+
+export function loadCarbonLoopConfig(dir = getCarbonLoopDir()) {
+  const raw = readJsonSafe(path.join(dir, 'config.json'), {});
+  const maxIterNum = Number(raw?.maxIterations);
+  return {
+    publicUrl: typeof raw?.publicUrl === 'string' ? raw.publicUrl.trim().replace(/\/+$/, '') : '',
+    defaultExecutor:
+      typeof raw?.defaultExecutor === 'string' && raw.defaultExecutor.trim()
+        ? normalizeCarbonExecutor(raw.defaultExecutor, { strict: false })
+        : 'neon-high',
+    orchestratorDir: typeof raw?.orchestratorDir === 'string' ? raw.orchestratorDir.trim() : '',
+    maxIterations: Number.isInteger(maxIterNum) && maxIterNum >= 1 && maxIterNum <= 10 ? maxIterNum : 3,
+    autoStartServer: Boolean(raw?.autoStartServer),
+    autoAnalise: raw?.autoAnalise === undefined ? true : Boolean(raw.autoAnalise),
+  };
+}
+
+export function saveCarbonLoopConfig(patch = {}, dir = getCarbonLoopDir()) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new Error('Carbon Loop config patch must be an object.');
+  }
+  const cfgPath = path.join(dir, 'config.json');
+  const current = readJsonObjStrictForWrite(cfgPath);
+
+  if (Object.hasOwn(patch, 'publicUrl')) {
+    if (typeof patch.publicUrl !== 'string') {
+      throw new Error('publicUrl must be a string.');
+    }
+    const clean = patch.publicUrl.trim().replace(/\/+$/, '');
+    if (clean) {
+      let parsed;
+      try {
+        parsed = new URL(clean);
+      } catch {
+        throw new Error('Invalid publicUrl (expected valid http:// or https:// URL).');
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Invalid publicUrl protocol (expected http:// or https://).');
+      }
+    }
+    current.publicUrl = clean;
+  }
+
+  if (Object.hasOwn(patch, 'defaultExecutor')) {
+    current.defaultExecutor = normalizeCarbonExecutor(patch.defaultExecutor, { strict: true });
+  }
+
+  if (Object.hasOwn(patch, 'orchestratorDir')) {
+    if (typeof patch.orchestratorDir !== 'string') {
+      throw new Error('orchestratorDir must be a string.');
+    }
+    const clean = patch.orchestratorDir.trim();
+    if (clean) {
+      if (clean.includes('\0') || !path.isAbsolute(clean)) {
+        throw new Error('orchestratorDir must be an absolute path.');
+      }
+      current.orchestratorDir = path.resolve(clean);
+    } else {
+      current.orchestratorDir = '';
+    }
+  }
+
+  if (Object.hasOwn(patch, 'maxIterations')) {
+    const n = Number(patch.maxIterations);
+    if (!Number.isInteger(n) || n < 1 || n > 10) {
+      throw new Error('maxIterations must be an integer between 1 and 10.');
+    }
+    current.maxIterations = n;
+  }
+
+  if (Object.hasOwn(patch, 'autoStartServer')) {
+    if (typeof patch.autoStartServer !== 'boolean') {
+      throw new Error('autoStartServer must be a boolean.');
+    }
+    current.autoStartServer = patch.autoStartServer;
+  }
+
+  if (Object.hasOwn(patch, 'autoAnalise')) {
+    if (typeof patch.autoAnalise !== 'boolean') {
+      throw new Error('autoAnalise must be a boolean.');
+    }
+    current.autoAnalise = patch.autoAnalise;
+  }
+
+  writeJsonAtomic(cfgPath, current);
+  return loadCarbonLoopConfig(dir);
+}
+
+export async function enableTailscaleFunnel(dir, port = 4877, { execFn = null, restartIfOnline = true } = {}) {
+  const p = Number(port) || 4877;
+  const before = await inspectTailscaleStatus(p, { force: true, execFn });
+  if (!before.installed || !before.bin) {
+    throw new Error('Tailscale CLI not found. Install and sign in to Tailscale first.');
+  }
+  const runner = execFn || execFileAsync;
+  await runner(before.bin, ['funnel', '--bg', String(p)], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 6000,
+  });
+  cachedTailscale = null;
+  const after = await inspectTailscaleStatus(p, { force: true, execFn });
+  if (!after.funnelActive) {
+    throw new Error(
+      `Tailscale Funnel did not activate for port ${p}. Ensure Funnel is enabled in your tailnet ACLs and HTTPS is active.`,
+    );
+  }
+  const publicUrl = after.dnsName || before.dnsName || '';
+  if (publicUrl) {
+    saveCarbonLoopConfig({ publicUrl }, dir);
+  }
+  let restarted = false;
+  if (restartIfOnline) {
+    const snap = await getCarbonLoopSnapshot();
+    if (snap.server.online) {
+      await stopCarbonServer(dir);
+      await startCarbonServer(dir);
+      restarted = true;
+    }
+  }
+  return {
+    ok: true,
+    control: 'enable_funnel',
+    publicUrl,
+    funnelActive: true,
+    restarted,
+  };
 }
 
 async function probeOrchestratorHealth(host, port, timeoutMs = 450) {
@@ -147,6 +368,21 @@ async function startCarbonServerImpl(dir) {
   const args = [cliPath, 'serve'];
   if (publicUrl) args.push('--public-url', publicUrl);
 
+  let bridge = readLsBridge();
+  if (!bridge) {
+    publishLsBridgeFromEnv();
+    bridge = readLsBridge();
+  }
+  const childEnv = { ...process.env };
+  if (bridge?.lsAddress && bridge?.csrfToken) {
+    childEnv.ANTIGRAVITY_LS_ADDRESS = bridge.lsAddress;
+    childEnv.ANTIGRAVITY_CSRF_TOKEN = bridge.csrfToken;
+    if (bridge.projectId) {
+      childEnv.ANTIGRAVITY_PROJECT_ID = bridge.projectId;
+    }
+  }
+  childEnv.NODE_USE_SYSTEM_CA = process.env.NODE_USE_SYSTEM_CA || '1';
+
   fs.mkdirSync(dir, { recursive: true });
   const logPath = path.join(dir, 'server.log');
   const logFd = fs.openSync(logPath, 'w');
@@ -158,7 +394,7 @@ async function startCarbonServerImpl(dir) {
       detached: true,
       windowsHide: true,
       stdio: ['ignore', logFd, logFd],
-      env: { ...process.env },
+      env: childEnv,
     });
     child.on('error', (err) => {
       childExited = `spawn error: ${err?.message || err}`;
@@ -275,6 +511,19 @@ function sanitizeRound(r) {
     diffStat: redactSecrets(String(r?.diffStat || '')).slice(0, 800),
     diffPreview: redactSecrets(String(r?.diffPreview || '')).slice(0, 3200),
     error: r?.error ? redactSecrets(String(r.error)).slice(0, 400) : null,
+    analise:
+      r?.analise && typeof r.analise === 'object'
+        ? {
+            ran: Boolean(r.analise.ran),
+            status: String(r.analise.status || ''),
+            passed: Boolean(r.analise.passed),
+            verdict: String(r.analise.verdict || ''),
+            report: redactSecrets(String(r.analise.report || '')).slice(0, 2400),
+            fixApplied: Boolean(r.analise.fixApplied),
+            fixSummary: redactSecrets(String(r.analise.fixSummary || '')).slice(0, 1200),
+            durationMs: Number.isFinite(r.analise.durationMs) ? r.analise.durationMs : null,
+          }
+        : null,
     review: r?.review
       ? {
           verdict: String(r.review.verdict || ''),
@@ -336,21 +585,31 @@ export async function getCarbonLoopSnapshot() {
   const cycles = Array.isArray(state?.cycles) ? state.cycles.slice(0, 12).map(sanitizeCycle) : [];
   const activeCycle = cycles.find((c) => ACTIVE_STATUSES.has(c.status)) || cycles[0] || null;
   const canStart = Boolean(resolveOrchestratorDir(dir, serverInfo));
+  const config = loadCarbonLoopConfig(dir);
+  const port = serverInfo?.port || 4877;
+  const ts = await inspectTailscaleStatus(port);
+  const lsBridgeReady = Boolean(
+    readLsBridge() || (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN),
+  );
 
   return {
     dataDir: dir,
+    config,
     server: {
       online,
       canStart,
       execBackend: online ? String(serverInfo?.execBackend || '') : '',
       pid: online ? pidNum || null : null,
       host: serverInfo?.host || '127.0.0.1',
-      port: serverInfo?.port || 4877,
+      port,
       publicUrl: serverInfo?.publicUrl || '',
       mcpUrl,
       pairingCode: online ? String(serverInfo?.pairingCode || '') : '',
       allowedReposCount: Array.isArray(serverInfo?.allowedRepos) ? serverInfo.allowedRepos.length : 0,
       noAuth: Boolean(serverInfo?.noAuth),
+      lsBridgeReady,
+      tailscaleDns: ts.dnsName,
+      funnelActive: ts.funnelActive,
     },
     activeCycle,
     cycles,
@@ -367,6 +626,10 @@ export async function controlCarbonLoop(control, cycleId = '') {
   const dir = getCarbonLoopDir();
   if (action === 'start_server') return startCarbonServer(dir);
   if (action === 'stop_server') return stopCarbonServer(dir);
+  if (action === 'enable_funnel') {
+    const serverInfo = readJsonSafe(path.join(dir, 'server.json'), null);
+    return enableTailscaleFunnel(dir, serverInfo?.port || 4877);
+  }
 
   const targetId = String(cycleId || '').trim();
   if (action !== 'clear' && !targetId) {

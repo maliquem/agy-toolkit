@@ -28,7 +28,6 @@ export function resolveRipwireBin({ bypassCache = false } = {}) {
       path.join(localApp, 'Programs', 'ripwire', 'ripwire.exe'),
       path.join(os.homedir(), '.cargo', 'bin', 'ripwire.exe'),
       path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'ripwire.exe'),
-      'K:\\src\\ripwire-0.6.10-windows-x64\\ripwire.exe',
     );
   } else {
     candidates.push(

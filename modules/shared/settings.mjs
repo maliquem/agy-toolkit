@@ -1,6 +1,9 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+
+const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 export const DEFAULT_TOOLKIT_SETTINGS = Object.freeze({
   language: 'auto', // 'auto' | 'pt-BR' | 'en'
@@ -36,14 +39,40 @@ export function readJsonObjStrictForWrite(filePath) {
   return parsed;
 }
 
-export function writeJsonAtomic(filePath, obj) {
+export function writeJsonAtomic(filePath, obj, { mode } = {}) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(3).toString('hex')}.tmp`;
+  const writeOpts = mode !== undefined ? { encoding: 'utf8', mode } : 'utf8';
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', writeOpts);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      fs.renameSync(tmp, filePath);
+      if (mode !== undefined && process.platform !== 'win32') {
+        try {
+          fs.chmodSync(filePath, mode);
+        } catch {
+          // ignore chmod failures on unsupported filesystems
+        }
+      }
+      return;
+    } catch (err) {
+      if (attempt < 3 && (err?.code === 'EPERM' || err?.code === 'EBUSY' || err?.code === 'EACCES')) {
+        Atomics.wait(SLEEP_BUF, 0, 0, 15 * (attempt + 1));
+        continue;
+      }
+      break;
+    }
+  }
   try {
-    fs.renameSync(tmp, filePath);
-  } catch {
     fs.copyFileSync(tmp, filePath);
+    if (mode !== undefined && process.platform !== 'win32') {
+      try {
+        fs.chmodSync(filePath, mode);
+      } catch {
+        // ignore chmod failures on unsupported filesystems
+      }
+    }
+  } finally {
     fs.rmSync(tmp, { force: true });
   }
 }

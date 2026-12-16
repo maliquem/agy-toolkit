@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/tests-78%2F78%20passing-16a34a?style=flat-square" alt="Tests 78/78 passing" />
+  <img src="https://img.shields.io/badge/tests-83%2F83%20passing-16a34a?style=flat-square" alt="Tests 83/83 passing" />
 </p>
 
 <p align="center">
@@ -69,16 +69,17 @@ AGY Toolkit unifies **5 MCP servers**, **6 lifecycle hooks** (including `Session
 - **Live Environment (`modules/dashboard/lib/runtime.mjs`):** Reads local Antigravity state directly (`<5ms` cached) to display running/waiting build queue processes, active subagents (role, type, model, session), non-queued background tasks & timers, and the active Windows power plan / GPU lock status.
 - **Offline Session Metrics (`modules/dashboard/lib/transcript_metrics.mjs`):** Analyzes recent local `transcript.jsonl` files (`cache hit`, `turns / 10 ops`, `stalls >60s`, average tool return bytes) directly inside the Health pane and diagnostics output.
 - **Environment Health & Onboarding**: Verifies `ripgrep (rg)`, `fd`, `ripwire`, `ffmpeg`, `Python + Pillow`, `ai-memory hooks`, and `rtk config`. Displays an actionable banner + Health card button to launch the guided dependency installer whenever anything is missing.
-- **Quick Controls, Settings & Diagnostics**: Toggle `Model Router`, `Media Slim`, `Cache Guard`, and `Inbox ai-memory` live; tune KV cache warning threshold (`80K`–`200K`), Media Slim max image edge (`768px`–`1920px`), and Router max tier (`Hydrogen High`–`Carbon High`); open config/log folders in Explorer; or copy a secret-redacted diagnostics report in one click.
+- **Carbon Loop Integration (`modules/dashboard/lib/carbon_loop.mjs` + `ls-bridge.json`):** Zero-config pairing with `Agy-gemini-orchestrator` — automatic Antigravity LS bridge (`ls-bridge.json`), one-click **Copy MCP URL** & pairing code, verified Tailscale Funnel detection + one-click activation, inline **Quick Setup** (`publicUrl`, Pareto `defaultExecutor`, and `Auto post-session /analise` toggle), and dedicated post-session `/analise` review card inside each cycle.
+- **Quick Controls, Settings & Diagnostics**: Toggle `Model Router`, `Media Slim`, `Cache Guard`, and `Inbox ai-memory` live; tune KV cache warning threshold (`80K`–`200K`), Media Slim max image edge (`768px`–`1920px`), and Router max tier (`Hydrogen High` → `Neon High` → `Carbon High`); open config/log folders in Explorer; or copy a secret-redacted diagnostics report (including Carbon Loop status) in one click.
 
 ### 2. Windows Shortcuts (`modules/abrir-windows/` → `agy-toolkit_windows`)
 - `mostrar_atalhos`: Renders a compact inline chat card with **Open in Browser / Default App**, **Open in Explorer**, and **Copy** buttons. Accepts both English (`path`, `label`, `items`) and Portuguese (`caminho`, `rotulo`, `itens`) arguments.
 - `abrir_externo`: Opens a local file in its default Windows application (injection-safe via env vars) or reveals it with `explorer.exe /select`.
 
 ### 3. Dynamic Model Router (`modules/model-router/` → `agy-toolkit_router` + `PreToolUse`)
-- Automatically classifies task complexity in **English and Portuguese** across 7 calibrated tiers (`Hydrogen Low` → `Hydrogen Medium` → `Hydrogen High` → `Neon Medium` → `Neon High` → `Neon XHigh` → `Carbon High`).
-- Intercepts `invoke_subagent`, `swarm add`, `agy` CLI invocations, and `ConversationService/CreateConversation` HTTP commands via `PreToolUse` to pick the most cost-effective accurate tier.
-- Respects `[keep-model]` / `[no-route]`, A/B model benchmark sessions, `[use-carbon]`, browser subagent defaults (`flash`), and visual QA flash caps.
+- Automatically classifies task complexity in **English and Portuguese** across **3 Pareto-optimal automatic tiers** (`Hydrogen Medium` → `Hydrogen High` → `Neon High`), keeping `Carbon High` strictly opt-in (`[use-carbon]` or 3rd-attempt escalation after Neon failure) with automatic backward-compatible migration of legacy `0..6` configs.
+- Intercepts `invoke_subagent`, `swarm add`, `agy` CLI invocations, and `ConversationService/CreateConversation` HTTP commands via `PreToolUse` to pick the most cost-effective accurate tier (upgrading legacy `flash_lite` callers to `flash`/`pro` automatically).
+- Respects `[keep-model]` / `[no-route]`, A/B model benchmark sessions, `[use-carbon]`, browser subagent defaults (`flash` / `Hydrogen Medium`), and visual QA flash caps.
 - Exposes MCP tools: `route_prompt` (dry-run classifier), `open_session` (routed `CreateConversation`), and `routing_stats`.
 
 ### 4. Media Slim (`modules/media-slim/` → `PreInvocation` + `PreToolUse`)
@@ -118,7 +119,7 @@ AGY Toolkit unifies **5 MCP servers**, **6 lifecycle hooks** (including `Session
 | Skill | Workflow |
 | :--- | :--- |
 | `agent-desktop` | Inspect and control native Windows apps via UI Accessibility tree without screenshots or focus stealing. |
-| `analise` | Mandatory clean-context post-commit and pre-merge code review (`ponytail-review` + language guides + `ripwire` pre-check). |
+| `analise` | Mandatory clean-context post-session (pre-evaluation/worktree), post-commit, and pre-merge code review (`ponytail-review` + language guides + `ripwire` pre-check). |
 | `auditoria` | Whole-repository quality/security/bloat audit tracked in `docs/AUDITORIA.md`. |
 | `compactar` | Prepares a lean preservation anchor before running `/compact`. |
 | `desempenho` | Measurement-first CPU/GPU performance study and attack sheet before optimizing. |
@@ -149,7 +150,7 @@ On **first-time installation**, `scripts/install.ps1` inspects every dependency 
 | **ripgrep (`rg`)** | `dev-toolbox` (`fast_search`) | `winget install -e --id BurntSushi.ripgrep.MSVC` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) |
 | **fd (`fd-find`)** | `dev-toolbox` (`fast_find`) | `winget install -e --id sharkdp.fd` | [sharkdp/fd](https://github.com/sharkdp/fd) |
 | **FFmpeg** | `media-slim` (image/video/audio compression) | `winget install -e --id Gyan.FFmpeg` | [ffmpeg.org](https://ffmpeg.org/) |
-| **Pillow (`PIL`)** | `dev-toolbox` (`img_inspect`, `img_contact_sheet`) | `python -m pip install --upgrade pillow` | [python-pillow.org](https://python-pillow.org/) |
+| **Pillow (`PIL`)** | `dev-toolbox` (`img_inspect`, `img_contact_sheet`) | `python -m pip install --upgrade --use-feature=truststore pillow` (with fallback) | [python-pillow.org](https://python-pillow.org/) |
 | **ripwire** | `agy-toolkit_code` (C++/Rust symbol & impact MCP) | Latest GitHub Release + SHA-256 → `%LOCALAPPDATA%\Programs\ripwire` | [redhat-et/ripwire](https://github.com/redhat-et/ripwire) |
 | **ai-memory** | `inbox-and-cache-guard` + Live Monitor Inbox + `hooks.json` | Latest GitHub Release + SHA-256 + `ai-memory setup --agent antigravity-cli` | [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory) |
 | **RTK (Rust Token Killer)** | Shell output compaction hooks + `%APPDATA%\rtk\config.toml` | Latest GitHub Release + SHA-256 + `rtk init -g --agent antigravity` | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) |
@@ -187,6 +188,9 @@ pwsh -NoProfile -File .\scripts\install.ps1 -Lang en
 # Unattended full setup: install all missing deps + remove legacy split plugins + safe config merge
 pwsh -NoProfile -File .\scripts\install.ps1 -InstallDeps -RemoveLegacy -ApplyConfigs -Yes
 
+# Also clone & register Agy-gemini-orchestrator for Carbon Loop (or auto-registers if already on disk)
+pwsh -NoProfile -File .\scripts\install.ps1 -WithOrchestrator
+
 # Skip dependency prompt
 pwsh -NoProfile -File .\scripts\install.ps1 -SkipDeps
 
@@ -194,7 +198,7 @@ pwsh -NoProfile -File .\scripts\install.ps1 -SkipDeps
 pwsh -NoProfile -File .\scripts\install.ps1 -InstallDepsOnly
 ```
 
-> **Safe config merge (`-ApplyConfigs`):** Creates timestamped `.bak.*` backups before touching existing files and merges only the `ai-memory` block into `~/.gemini/config/hooks.json` without overwriting other plugins.
+> **Safe config merge (`-ApplyConfigs`) & Corporate TLS:** Creates timestamped `.bak.*` backups before touching existing files, merges only the `ai-memory` block into `~/.gemini/config/hooks.json`, uses Windows system certificates (`--use-feature=truststore` in `pip` + `NODE_USE_SYSTEM_CA=1`), and auto-registers `orchestratorDir` in `carbon-loop/config.json` without overwriting existing settings.
 
 ---
 
@@ -242,4 +246,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Runs every test suite (`78` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.
+Runs every test suite (`83` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.

@@ -5,6 +5,7 @@ import path from 'node:path';
 const MAX_LOG_BYTES = 512 * 1024;
 const KEEP_LINES_ON_ROTATE = 400;
 const ROTATE_LOCK_STALE_MS = 10_000;
+const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 export function getToolkitDataDir() {
   if (process.env.AGY_TOOLKIT_DATA_DIR) return process.env.AGY_TOOLKIT_DATA_DIR;
@@ -75,10 +76,7 @@ function renameWithBackoff(tmpPath, targetPath) {
       if (attempt === 4 || (err?.code !== 'EPERM' && err?.code !== 'EBUSY' && err?.code !== 'EACCES')) {
         break;
       }
-      const until = Date.now() + 15 * (attempt + 1);
-      while (Date.now() < until) {
-        // bounded Windows rename backoff
-      }
+      Atomics.wait(SLEEP_BUF, 0, 0, 15 * (attempt + 1));
     }
   }
   try {

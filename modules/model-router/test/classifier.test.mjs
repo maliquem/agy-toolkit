@@ -6,15 +6,16 @@ import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { loadRouterConfig, normalizeRouterTier, TIERS, VALID_MODEL_IDS } from '../lib/catalog.mjs';
 import { classifyTask } from '../lib/classifier.mjs';
 import { rewriteAgyCliCommand, rewriteCreateConversationCommand } from '../lib/rewriter.mjs';
 import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
-const cfgNoLog = { enabled: true, minTier: 0, maxTier: 5, allowCarbonOnExplicitRequest: true, logDecisions: false };
+const cfgNoLog = { enabled: true, minTier: 0, maxTier: 2, allowCarbonOnExplicitRequest: true, logDecisions: false };
 
-test('1. Trivial read-only & huge pasted log stay on Hydrogen Low (flash_lite)', () => {
+test('1. Trivial read-only & huge pasted log stay on Hydrogen Medium (flash)', () => {
   const bigLog = '```\n' + 'INFO step ok\n'.repeat(120) + '```';
   const res = classifyTask({
     prompt: `Resuma os erros encontrados nesse log e liste os arquivos citados:\n${bigLog}`,
@@ -22,8 +23,8 @@ test('1. Trivial read-only & huge pasted log stay on Hydrogen Low (flash_lite)',
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(res.modelId, 'gemini-4-hydrogen-low');
-  assert.equal(res.subagentModel, 'flash_lite');
+  assert.equal(res.modelId, 'gemini-4-hydrogen-medium');
+  assert.equal(res.subagentModel, 'flash');
 });
 
 test('2. UI visual screenshot verification maps to Hydrogen Medium (flash)', () => {
@@ -37,7 +38,7 @@ test('2. UI visual screenshot verification maps to Hydrogen Medium (flash)', () 
   assert.equal(res.subagentModel, 'flash');
 });
 
-test('3. Non-trivial parser/algorithm/ETE pipeline scales to Hydrogen High', () => {
+test('3. Non-trivial parser/algorithm/ETE pipeline scales to Hydrogen High (flash)', () => {
   const res = classifyTask({
     prompt: 'Implemente o parser de binário VWF com índice de busca binária e pipeline de validação de texturas ETE em 4 arquivos.',
     workspace: 'share',
@@ -45,15 +46,16 @@ test('3. Non-trivial parser/algorithm/ETE pipeline scales to Hydrogen High', () 
     config: cfgNoLog,
   });
   assert.equal(res.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(res.subagentModel, 'flash');
 });
 
-test('4. Localization Bible/Glossary & watcher land on Neon Medium (pro)', () => {
+test('4. Localization Bible/Glossary & watcher land on Neon High (pro)', () => {
   const resBible = classifyTask({
     prompt: 'Crie a Bíblia de Localização e Glossário garantindo tom narrativo e alto valor de prosa para os diálogos do capítulo 1.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.ok(resBible.tierIndex >= 3, `expected >= tier 3, got ${resBible.modelId}`);
+  assert.equal(resBible.modelId, 'gemini-4-neon-high');
   assert.equal(resBible.subagentModel, 'pro');
 
   const resWatcher = classifyTask({
@@ -62,6 +64,7 @@ test('4. Localization Bible/Glossary & watcher land on Neon Medium (pro)', () =>
     kind: 'subagent',
     config: cfgNoLog,
   });
+  assert.equal(resWatcher.modelId, 'gemini-4-neon-high');
   assert.equal(resWatcher.subagentModel, 'pro');
 });
 
@@ -71,7 +74,7 @@ test('5. Critical recomp/Vulkan/MVCC/WAL/security require Neon High (pro)', () =
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.ok(recomp.tierIndex >= 4, `expected >= Neon High, got ${recomp.modelId}`);
+  assert.equal(recomp.modelId, 'gemini-4-neon-high');
   assert.equal(recomp.subagentModel, 'pro');
 
   const mvcc = classifyTask({
@@ -82,13 +85,14 @@ test('5. Critical recomp/Vulkan/MVCC/WAL/security require Neon High (pro)', () =
   assert.equal(mvcc.modelId, 'gemini-4-neon-high');
 });
 
-test('6. Full repository audit scales to Neon XHigh', () => {
+test('6. Full repository audit scales to Neon High (Pareto cap, no Neon XHigh)', () => {
   const res = classifyTask({
     prompt: 'Execute auditoria completa com ponytail-audit em todo o repositório buscando race condition e falhas de segurança.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(res.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(res.modelId, 'gemini-4-neon-high');
+  assert.equal(res.subagentModel, 'pro');
 });
 
 test('7. Carbon is gated unless explicitly requested or third-retry escalated', () => {
@@ -122,14 +126,15 @@ test('8. Respects opt-out tags, A/B benchmark prompts, image-generator and brows
   const browserRes = classifyTask({
     prompt: 'Analise a pagina de configuracao oauth complexa no site',
     typeName: 'browser',
-    requestedModel: 'flash',
+    requestedModel: 'flash_lite',
     kind: 'subagent',
     config: cfgNoLog,
   });
+  assert.equal(browserRes.modelId, 'gemini-4-hydrogen-medium');
   assert.equal(browserRes.subagentModel, 'flash');
 });
 
-test('9. PreToolUse overwrites mismatched invoke_subagent Model and leaves matched alone', () => {
+test('9. PreToolUse overwrites mismatched invoke_subagent Model (including legacy flash_lite -> flash/pro)', () => {
   const downgrade = processPreToolUse(
     {
       toolCall: {
@@ -146,7 +151,25 @@ test('9. PreToolUse overwrites mismatched invoke_subagent Model and leaves match
     cfgNoLog,
   );
   assert.equal(downgrade.decision, 'allow');
-  assert.equal(downgrade.overwrite?.Model, 'flash_lite');
+  assert.equal(downgrade.overwrite?.Model, 'flash');
+
+  const upgradeFromLite = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'research',
+          Role: 'Repo Lister',
+          Prompt: 'Listar arquivos da pasta src e contar linhas.',
+          Model: 'flash_lite',
+        },
+      },
+      modelName: 'gemini-4-neon-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(upgradeFromLite.decision, 'allow');
+  assert.equal(upgradeFromLite.overwrite?.Model, 'flash');
 
   const upgrade = processPreToolUse(
     {
@@ -171,7 +194,7 @@ test('10. Rewrites agy CLI and CreateConversation HTTP commands cleanly', () => 
     config: cfgNoLog,
   });
   assert.equal(cli.changed, true);
-  assert.match(cli.commandLine, /--model gemini-4-hydrogen-low/);
+  assert.match(cli.commandLine, /--model gemini-4-hydrogen-medium/);
   assert.doesNotMatch(cli.commandLine, /carbon/);
 
   const nonSession = rewriteAgyCliCommand('agy plugin list', { config: cfgNoLog });
@@ -225,7 +248,7 @@ test('12. Live stdin hook execution and MCP server stdio handshake pass', () => 
   });
   const hookOut = JSON.parse(hookOutRaw);
   assert.equal(hookOut.decision, 'allow');
-  assert.equal(hookOut.overwrite?.Model, 'flash_lite');
+  assert.equal(hookOut.overwrite?.Model, 'flash');
 
   const mcpOutRaw = execFileSync('node', ['bin/server.mjs'], {
     cwd: PLUGIN_ROOT,
@@ -337,7 +360,7 @@ test('14. Regression: Portuguese write verbs, bare "analise" in research, and sa
 });
 
 test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark opt-out, and Carbon escalation', () => {
-  // Read-only English log summary -> Hydrogen Low (flash_lite)
+  // Read-only English log summary -> Hydrogen Medium (flash)
   const enRead = classifyTask({
     prompt: 'Summarize the build log warnings and list all files in src.',
     typeName: 'research',
@@ -345,8 +368,8 @@ test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark 
     lang: 'en',
     config: cfgNoLog,
   });
-  assert.equal(enRead.modelId, 'gemini-4-hydrogen-low');
-  assert.equal(enRead.subagentModel, 'flash_lite');
+  assert.equal(enRead.modelId, 'gemini-4-hydrogen-medium');
+  assert.equal(enRead.subagentModel, 'flash');
 
   // Visual screenshot QA in English -> capped at flash (Hydrogen Medium/High)
   const enVisual = classifyTask({
@@ -358,14 +381,14 @@ test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark 
   });
   assert.equal(enVisual.subagentModel, 'flash');
 
-  // Localization bible & narrative prose in English -> Neon Medium+ (pro)
+  // Localization bible & narrative prose in English -> Neon High (pro)
   const enProse = classifyTask({
     prompt: 'Create a localization bible and glossary with high prose quality to translate dialogues for chapter 1.',
     kind: 'session',
     lang: 'en',
     config: cfgNoLog,
   });
-  assert.ok(enProse.tierIndex >= 3, `expected >= tier 3, got ${enProse.modelId}`);
+  assert.equal(enProse.modelId, 'gemini-4-neon-high');
   assert.equal(enProse.subagentModel, 'pro');
 
   // Deep pre-merge code review in English -> Neon High+ (pro)
@@ -415,7 +438,7 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
     config: cfgNoLog,
   });
   assert.equal(analiseBrief.subagentModel, 'pro');
-  assert.ok(analiseBrief.tierIndex >= 4, `expected Neon High+, got ${analiseBrief.modelId}`);
+  assert.equal(analiseBrief.modelId, 'gemini-4-neon-high');
 
   const auditBrief = classifyTask({
     role: 'Repo Auditor core',
@@ -426,7 +449,7 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
     config: cfgNoLog,
   });
   assert.equal(auditBrief.subagentModel, 'pro');
-  assert.equal(auditBrief.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(auditBrief.modelId, 'gemini-4-neon-high');
 
   const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
   for (const rel of [
@@ -467,7 +490,7 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
     config: cfgNoLog,
   });
   assert.equal(watcherFull.subagentModel, 'pro');
-  assert.ok(watcherFull.tierIndex >= 3, `expected Neon Medium+, got ${watcherFull.modelId}`);
+  assert.equal(watcherFull.modelId, 'gemini-4-neon-high');
 
   const watcherHookOut = processPreToolUse(
     {
@@ -486,7 +509,7 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
   );
   assert.equal(watcherHookOut.overwrite, undefined, 'watcher inheriting from pro parent must not be downgraded to flash');
 
-  // Full /analise brief mentioning visual QA check clause stays on Neon High+ (pro)
+  // Full /analise brief mentioning visual QA check clause stays on Neon High (pro)
   const analiseFull = classifyTask({
     role: 'Clean Code Reviewer',
     typeName: 'research',
@@ -496,7 +519,7 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
     config: cfgNoLog,
   });
   assert.equal(analiseFull.subagentModel, 'pro');
-  assert.ok(analiseFull.tierIndex >= 4);
+  assert.equal(analiseFull.modelId, 'gemini-4-neon-high');
 
   // /desempenho study research subagent stays on Neon High (pro)
   const perfStudy = classifyTask({
@@ -508,7 +531,7 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
     config: cfgNoLog,
   });
   assert.equal(perfStudy.subagentModel, 'pro');
-  assert.ok(perfStudy.tierIndex >= 4);
+  assert.equal(perfStudy.modelId, 'gemini-4-neon-high');
 
   // Deep systems research without explicit flash cap stays on pro, while explicit Model="flash" lookup respects flash
   const deepSys = classifyTask({
@@ -531,4 +554,44 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
     config: cfgNoLog,
   });
   assert.equal(explicitFlashSys.subagentModel, 'flash');
+});
+
+test('18. Pareto TIERS (4 entries), legacy model-router.json migration, and VALID_MODEL_IDS manual overrides', () => {
+  assert.equal(TIERS.length, 4);
+  assert.deepEqual(
+    TIERS.map((t) => t.modelId),
+    ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-neon-high', 'gemini-4-carbon-high'],
+  );
+
+  // Legacy model IDs remain valid for lockModel=true manual overrides
+  for (const id of ['gemini-4-hydrogen-low', 'gemini-4-neon-medium', 'gemini-4-neon-xhigh']) {
+    assert.ok(VALID_MODEL_IDS.has(id), `expected VALID_MODEL_IDS to retain ${id}`);
+  }
+
+  // Legacy 0..6 tier normalization
+  assert.equal(normalizeRouterTier(4, 2, { role: 'max' }), 2);
+  assert.equal(normalizeRouterTier(5, 2, { role: 'max' }), 2);
+  assert.equal(normalizeRouterTier(6, 2, { role: 'max' }), 3);
+  assert.equal(normalizeRouterTier(4, 0, { role: 'min' }), 2);
+  assert.equal(normalizeRouterTier(6, 0, { role: 'min' }), 2);
+
+  // loadRouterConfig migrates legacy model-router.json cleanly
+  const tmpCfg = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mr-legacy-'));
+  const prevCfgDir = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  process.env.AGY_TOOLKIT_CONFIG_DIR = tmpCfg;
+  try {
+    fs.writeFileSync(path.join(tmpCfg, 'model-router.json'), JSON.stringify({ enabled: true, minTier: 4, maxTier: 5 }), 'utf8');
+    const c1 = loadRouterConfig();
+    assert.equal(c1.minTier, 2);
+    assert.equal(c1.maxTier, 2);
+
+    fs.writeFileSync(path.join(tmpCfg, 'model-router.json'), JSON.stringify({ enabled: true, minTier: 0, maxTier: 6 }), 'utf8');
+    const c2 = loadRouterConfig();
+    assert.equal(c2.minTier, 0);
+    assert.equal(c2.maxTier, 3);
+  } finally {
+    if (prevCfgDir === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfgDir;
+    fs.rmSync(tmpCfg, { recursive: true, force: true });
+  }
 });

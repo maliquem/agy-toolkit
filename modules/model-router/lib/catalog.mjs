@@ -4,85 +4,58 @@ import path from 'node:path';
 
 /**
  * Ordered capability tiers calibrated against Antigravity `agy models`
- * and local A/B cost/quality benchmarks.
+ * and local A/B cost/quality Pareto benchmarks (3 core combinations + opt-in Carbon).
  */
 export const TIERS = [
   {
     index: 0,
-    modelId: 'gemini-4-hydrogen-low',
-    family: 'hydrogen',
-    effort: 'low',
-    subagentModel: 'flash_lite',
-    label: 'Hydrogen Low',
-    purpose: 'Consultas mecânicas, listagens, status, resumo de logs e checagens triviais',
-    purposeEn: 'Mechanical lookups, listings, status checks, log summaries, and trivial edits',
-  },
-  {
-    index: 1,
     modelId: 'gemini-4-hydrogen-medium',
     family: 'hydrogen',
     effort: 'medium',
     subagentModel: 'flash',
     label: 'Hydrogen Medium',
-    purpose: 'Tarefas focadas (1-3 arquivos), testes unitários, verificação visual de UI, browser e batch scripts',
-    purposeEn: 'Focused tasks (1-3 files), unit tests, visual UI checks, browser automation, and batch scripts',
+    purpose: 'Leituras, buscas, listagens, resumos de log, ajustes triviais, QA visual de screenshots, browser e tarefas focadas (1-2 arquivos)',
+    purposeEn: 'Lookups, listings, log summaries, trivial edits, visual UI screenshot QA, browser automation, and focused tasks (1-2 files)',
   },
   {
-    index: 2,
+    index: 1,
     modelId: 'gemini-4-hydrogen-high',
     family: 'hydrogen',
     effort: 'high',
     subagentModel: 'flash',
     label: 'Hydrogen High',
-    purpose: 'Features multi-arquivo (3-8 arquivos), algoritmos/estruturas não triviais, refactors médios e pipeline VWF/ETE',
-    purposeEn: 'Multi-file features (3-8 files), non-trivial algorithms/parsers, medium refactors, and VWF/ETE pipelines',
+    purpose: 'Features multi-arquivo (3-8 arquivos), algoritmos/parsers, testes unitários/integração, pipelines VWF/ETE, ferramentas CLI/MCP e refactors médios',
+    purposeEn: 'Multi-file features (3-8 files), non-trivial algorithms/parsers, unit/integration tests, VWF/ETE pipelines, CLI/MCP tools, and medium refactors',
   },
   {
-    index: 3,
-    modelId: 'gemini-4-neon-medium',
-    family: 'neon',
-    effort: 'medium',
-    subagentModel: 'pro',
-    label: 'Neon Medium',
-    purpose: 'Design entre módulos, revisão watcher em diffs médios, Bíblia/Glossário e coordenação assíncrona',
-    purposeEn: 'Cross-module design, watcher verification on medium diffs, localization bible/glossary, and async coordination',
-  },
-  {
-    index: 4,
+    index: 2,
     modelId: 'gemini-4-neon-high',
     family: 'neon',
     effort: 'high',
     subagentModel: 'pro',
     label: 'Neon High',
-    purpose: 'Arquitetura crítica, concorrência/WAL/MVCC/recovery, recomp/Vulkan/GS/SPU2/ISO-ECC, análise e segurança',
-    purposeEn: 'Critical architecture, concurrency/WAL/MVCC/recovery, recomp/Vulkan/GS/SPU2/ISO-ECC, deep review, and security',
+    purpose: 'Sistemas críticos (recomp/Vulkan/GS/SPU2/concorrência/WAL/MVCC/ISO), segurança/arquitetura, causa raiz difícil, Bíblia/Glossário e revisões/estudos profundos (/analise, /watcher, /auditoria, /desempenho)',
+    purposeEn: 'Critical systems (recomp/Vulkan/GS/SPU2/concurrency/WAL/MVCC/ISO), security/architecture, hard root-cause debugging, localization bible/glossary, and deep reviews/studies (/analise, /watcher, /auditoria, /desempenho)',
   },
   {
-    index: 5,
-    modelId: 'gemini-4-neon-xhigh',
-    family: 'neon',
-    effort: 'xhigh',
-    subagentModel: 'pro',
-    label: 'Neon XHigh',
-    purpose: 'Bugs extremos multi-restrição (dynarec/JIT UB, deadlock sutil, auditoria completa de repositório)',
-    purposeEn: 'Extreme multi-constraint bugs (dynarec/JIT UB, subtle deadlocks, full repository audits)',
-  },
-  {
-    index: 6,
+    index: 3,
     modelId: 'gemini-4-carbon-high',
     family: 'carbon',
     effort: 'high',
     subagentModel: 'pro',
     label: 'Carbon High',
-    purpose: 'Escalonamento raro após falha em Neon XHigh ou pedido explícito de prosa literária máxima / arbitragem',
-    purposeEn: 'Rare escalation after Neon XHigh failure or explicit request for maximum literary prose / arbitration',
+    purpose: 'Opt-in estrito via [use-carbon] / pedido literal ou 3ª tentativa após falha explícita em Neon',
+    purposeEn: 'Strict opt-in via [use-carbon] / explicit literal request or 3rd attempt after explicit Neon failure',
   },
 ];
 
 export const VALID_MODEL_IDS = new Set([
   ...TIERS.map((t) => t.modelId),
+  'gemini-4-hydrogen-low',
   'gemini-4-hydrogen-xhigh',
   'gemini-4-neon-low',
+  'gemini-4-neon-medium',
+  'gemini-4-neon-xhigh',
   'gemini-4-carbon-low',
   'gemini-4-carbon-medium',
   'claude-opus-5-5-low',
@@ -91,6 +64,9 @@ export const VALID_MODEL_IDS = new Set([
   'claude-sonnet-5-5-low',
   'claude-sonnet-5-5-medium',
   'claude-sonnet-5-5-high',
+  'gemini-pro-orchestrator-neon',
+  'gemini-pro-orchestrator-argon',
+  'gemini-pro-orchestrator',
   'flash_lite',
   'flash',
   'pro',
@@ -99,10 +75,26 @@ export const VALID_MODEL_IDS = new Set([
 export const DEFAULT_USER_CONFIG = {
   enabled: true,
   minTier: 0,
-  maxTier: 5, // Keep Carbon opt-in unless explicitly escalated/requested
+  maxTier: 2, // Pareto cap at Neon High; Carbon High (index 3) remains strictly opt-in
   allowCarbonOnExplicitRequest: true,
   logDecisions: true,
 };
+
+/**
+ * Normalizes a persisted tier index, migrating legacy 0..6 configs into the 0..3 Pareto scale:
+ * - maxTier: 4 or 5 -> 2 (Neon High), 6 -> 3 (Carbon High)
+ * - minTier: > 3 -> 2 (Neon High)
+ */
+export function normalizeRouterTier(value, fallback, { role = 'max' } = {}) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 6) return fallback;
+  if (role === 'min') {
+    return n > 3 ? 2 : n;
+  }
+  if (n === 4 || n === 5) return 2;
+  if (n === 6) return 3;
+  return n;
+}
 
 export function getUserConfigPath() {
   const cfgDir = process.env.AGY_TOOLKIT_CONFIG_DIR || path.join(os.homedir(), '.gemini', 'config');
@@ -116,12 +108,8 @@ export function loadRouterConfig() {
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     if (!raw || typeof raw !== 'object') return { ...DEFAULT_USER_CONFIG };
     const merged = { ...DEFAULT_USER_CONFIG, ...raw };
-    if (!Number.isInteger(merged.minTier) || merged.minTier < 0 || merged.minTier > 6) {
-      merged.minTier = DEFAULT_USER_CONFIG.minTier;
-    }
-    if (!Number.isInteger(merged.maxTier) || merged.maxTier < 0 || merged.maxTier > 6) {
-      merged.maxTier = DEFAULT_USER_CONFIG.maxTier;
-    }
+    merged.minTier = normalizeRouterTier(merged.minTier, DEFAULT_USER_CONFIG.minTier, { role: 'min' });
+    merged.maxTier = normalizeRouterTier(merged.maxTier, DEFAULT_USER_CONFIG.maxTier, { role: 'max' });
     return merged;
   } catch {
     return { ...DEFAULT_USER_CONFIG };
