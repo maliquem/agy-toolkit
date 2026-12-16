@@ -75,7 +75,7 @@ export function parseTranscriptText(text, sessionId = '', updatedAt = '') {
     const type = obj.type;
     const tsMs = Date.parse(obj.created_at || '');
 
-    if (type === 'USER_INPUT' || type === 'CHECKPOINT') {
+    if (type === 'USER_INPUT' || type === 'CHECKPOINT' || type === 'SYSTEM_MESSAGE') {
       turnInUserReq = 0;
       prevStepMs = Number.isFinite(tsMs) ? tsMs : 0;
       continue;
@@ -119,6 +119,8 @@ export function parseTranscriptText(text, sessionId = '', updatedAt = '') {
         }
       }
       if (Number.isFinite(tsMs)) prevStepMs = tsMs;
+      // End of assistant turn (no tool calls -> awaiting next user input or wakeup)
+      if (calls.length === 0) turnInUserReq = 0;
     }
   }
 
@@ -141,15 +143,22 @@ export function parseTranscriptText(text, sessionId = '', updatedAt = '') {
 }
 
 function parseTranscriptFileCached(filePath, sessionId, st) {
-  const key = `${filePath}|${Math.trunc(st.mtimeMs)}|${st.size}`;
-  if (parsedCache.has(key)) return parsedCache.get(key);
+  const sig = `${Math.trunc(st.mtimeMs)}|${st.size}`;
+  const hit = parsedCache.get(filePath);
+  if (hit && hit.sig === sig) {
+    // Refresh LRU order on hit without creating duplicate keys per active-session edit
+    parsedCache.delete(filePath);
+    parsedCache.set(filePath, hit);
+    return hit.data;
+  }
   const text = readTranscriptSlice(filePath, st);
   const parsed = parseTranscriptText(text, sessionId, new Date(st.mtimeMs).toISOString());
+  parsedCache.delete(filePath);
   if (parsedCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = parsedCache.keys().next().value;
     parsedCache.delete(oldest);
   }
-  parsedCache.set(key, parsed);
+  parsedCache.set(filePath, { sig, data: parsed });
   return parsed;
 }
 

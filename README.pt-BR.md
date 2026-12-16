@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/idiomas-PT--BR%20%7C%20EN-22c55e?style=flat-square" alt="Idiomas PT-BR | EN" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/testes-70%2F70%20passando-16a34a?style=flat-square" alt="Testes 70/70 passando" />
+  <img src="https://img.shields.io/badge/testes-78%2F78%20passando-16a34a?style=flat-square" alt="Testes 78/78 passando" />
 </p>
 
 <p align="center">
@@ -61,12 +61,13 @@ Feed em tempo real de hooks e servidores MCP, KPIs de economia de mídia, fila d
 
 ## Todos os Recursos do Plugin
 
-O AGY Toolkit reúne **5 servidores MCP**, **5 hooks de ciclo de vida**, **2 MCP Apps interativos**, **11 skills de workflow** e um **instalador automatizado para Windows** em um único pacote.
+O AGY Toolkit reúne **5 servidores MCP**, **6 hooks de ciclo de vida** (incluindo snapshot de workspace no `SessionStart`), **2 MCP Apps interativos**, **11 skills de workflow** e um **instalador automatizado para Windows** em um único pacote.
 
 ### 1. Monitor ao Vivo (`modules/dashboard/` → `agy-toolkit_router/abrir_monitor`)
 - **Bilíngue (`PT-BR` / `EN`):** botão **PT | EN** no cabeçalho + modo `Automático` salvo em `~/.gemini/config/agy-toolkit.json` e compartilhado com o card `abrir-windows`.
 - **Feed Unificado (`modules/shared/activity.mjs`):** atualização ao vivo a cada 2,5s com filtros por módulo, busca instantânea, redação automática de tokens/segredos e rotação segura de logs.
 - **Ambiente ao Vivo (`modules/dashboard/lib/runtime.mjs`):** lê o estado local do Antigravity (`<5ms` em cache) exibindo processos da fila de build, subagentes ativos (papel, tipo, modelo, sessão), background tasks/timers fora da fila e o plano de energia / trava de GPU do Windows.
+- **Métricas Offline de Sessão (`modules/dashboard/lib/transcript_metrics.mjs`):** analisa os `transcript.jsonl` locais recentes (`cache hit`, `turnos / 10 ops`, `stalls >60s`, retorno médio de tools) direto no card de Saúde e no diagnóstico.
 - **Saúde do Ambiente e 1ª Configuração:** monitora `ripgrep (rg)`, `fd`, `ripwire`, `ffmpeg`, `Python + Pillow`, `ai-memory hooks` e `rtk config`, exibindo botão para instalar automaticamente tudo que faltar.
 - **Controles, Configurações Rápidas e Diagnóstico:** liga/pausa `Model Router`, `Media Slim`, `Cache Guard` e `Inbox ai-memory`; ajusta limite de alerta do KV cache (`80K`–`200K`), borda máxima do Media Slim (`768px`–`1920px`) e teto do Router (`Hydrogen High`–`Carbon High`); abre pastas de config/logs no Explorer; e copia relatório de diagnóstico sem segredos em 1 clique.
 
@@ -92,9 +93,10 @@ O AGY Toolkit reúne **5 servidores MCP**, **5 hooks de ciclo de vida**, **2 MCP
 ### 6. Dev Toolbox (`modules/dev-toolbox/` → `agy-toolkit_tools`)
 | Tool | Função |
 | :--- | :--- |
-| `fast_search` | Busca texto/regex com `ripgrep` (`rg`) nativo com teto `<8KB` sem truncamento. |
-| `fast_find` | Listagem rápida de arquivos/pastas com `fd` nativo (substitui `Get-ChildItem`/`ls`). |
-| `data_query` | Lê JSON, JSONL, CSV e TSV sem Python avulso, em um arquivo ou num glob: estrutura, filtros, campos escolhidos, contagem por grupo com soma/média/mín/máx e ordenação. A resposta fica abaixo de `12KB`. |
+| `fast_search` | Busca texto/regex com `ripgrep` (`rg`) nativo (`eager: true`), modo simples ou lote `queries[]` (até 15 consultas mistas `regex`, `text`, `glob` e `git` somente leitura), teto `<8KB` e *spill-on-overflow* (`spillPath`). |
+| `fast_find` | Listagem rápida de arquivos/pastas com `fd` nativo (`eager: true`, substitui `Get-ChildItem`/`ls`) com *spill-on-overflow*. |
+| `quick_outline` | Outliner multi-linguagem sem dependências (`outline` / `skeleton`) para 1–25 arquivos (JS/TS, Python, C/C++/Rust/Go/Java/C#, PowerShell, Shell, HTML/Vue/Svelte, CSS, MD, JSON/YAML/TOML) abaixo de `8.6KB` com *spill-on-overflow*. |
+| `data_query` | Lê JSON, JSONL, CSV e TSV sem Python avulso (`eager: true`), em um arquivo ou num glob: estrutura, filtros, campos escolhidos, contagem por grupo com soma/média/mín/máx e ordenação. A resposta fica abaixo de `12KB`. |
 | `img_inspect` | Inspeciona até 24 imagens em 1 chamada: transparência RGBA, bbox não-transparente, cores mais frequentes e diff numérico contra referência dourada, na imagem inteira ou numa região. `saveTo` recorta, reduz e converte. |
 | `img_contact_sheet` | Gera grade rotulada (`<=1280px` com fundo xadrez) de 1 a 16 imagens para QA visual em 1 leitura. |
 | `bin_inspect` | Detecta cabeçalhos (`ELF`/`TIM`/`TIM2`/`ISO9660`/`BIN2352`/`PNG`/`RIFF`), hexdump, unpack `struct` (um registro ou uma tabela), busca de vários padrões hex ou texto de uma vez e strings ASCII/UTF-8/Shift-JIS. |
@@ -220,7 +222,7 @@ As preferências ficam em `~/.gemini/config/` e podem ser editadas ao vivo na ab
 
 | Arquivo | Chaves Principais |
 | :--- | :--- |
-| `agy-toolkit.json` | `language` (`"auto"` \| `"pt-BR"` \| `"en"`), `dismissedOnboarding` |
+| `agy-toolkit.json` | `language` (`"auto"` \| `"pt-BR"` \| `"en"`), `dismissedOnboarding`, `sessionSnapshot` (`true` padrão) |
 | `model-router.json` | `enabled`, `minTier`, `maxTier`, `allowCarbonOnExplicitRequest`, `logDecisions` |
 | `media-slim.json` | `enabled`, `optimizeUploads`, `optimizeReadFileImages`, `maxImageEdge` (`1280`) |
 | `inbox-and-cache-guard.json` | `enabled`, `checkInbox`, `cacheWarnTokens` (`120000`), `longCmdMinTokens` (`120000`) |
@@ -240,4 +242,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Executa todas as suítes (`70` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.
+Executa todas as suítes (`78` testes unitários e de integração MCP stdio), com stubs isolados para `recomp-lab` em máquinas limpas.

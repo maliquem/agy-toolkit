@@ -48,6 +48,34 @@ function stripCodeStringsAndComments(line, state) {
       i += 2;
       continue;
     }
+    // Skip simple JS/TS regex literals so `/^file:\/\//` or `/['"`]/` don't break comment/string scanning
+    if (ch === '/' && next && next !== '/' && next !== '*') {
+      const prevNonSpace = out.trimEnd().slice(-1);
+      const canStartRegex = !prevNonSpace || '=(:,[!&|?{};'.includes(prevNonSpace) || /(?:^|\b)(?:return|case|throw|in|of)$/.test(out.trimEnd());
+      if (canStartRegex) {
+        let j = i + 1;
+        let inClass = false;
+        let closed = false;
+        while (j < n) {
+          if (line[j] === '\\') {
+            j += 2;
+            continue;
+          }
+          if (line[j] === '[') inClass = true;
+          else if (line[j] === ']') inClass = false;
+          else if (line[j] === '/' && !inClass) {
+            closed = true;
+            j += 1;
+            break;
+          }
+          j += 1;
+        }
+        if (closed) {
+          i = j;
+          continue;
+        }
+      }
+    }
     if (ch === '"' || ch === "'" || ch === '`') {
       const quote = ch;
       i += 1;
@@ -90,8 +118,10 @@ function findMatchingBraceEnd(lines, startIdx, maxScan = 1500) {
         if (sawOpen && depth <= 0) return i + 1;
       }
     }
-    // Single-line statement without braces (e.g. type alias, prototype, arrow expression)
-    if (!sawOpen && i > startIdx + 2) return startIdx + 1;
+    // Single-line statement without braces (allow up to 10 lines for multi-line signatures)
+    if (!sawOpen) {
+      if (clean.includes(';') || i >= startIdx + 10) return startIdx + 1;
+    }
   }
   return sawOpen ? Math.min(lines.length, limit) : startIdx + 1;
 }
@@ -143,8 +173,10 @@ function outlineJsTs(lines, lineOffset = 0) {
         kind = 'route';
       } else if (
         depthBefore === 1 &&
-        /^(?:(?:public|private|protected|static|async|get|set)\s+)*[A-Za-z_$][\w$]*\s*\([^)]*\)\s*(?::\s*[^={]+)?\{/.test(trimmed) &&
-        !/^(?:if|for|while|switch|catch|return|else)\b/.test(trimmed)
+        !/^(?:if|for|while|switch|catch|return|else)\b/.test(trimmed) &&
+        (/^(?:(?:public|private|protected|static|async|get|set)\s+)*[A-Za-z_$][\w$]*\s*\([^)]*\)\s*(?::\s*[^={]+)?\{/.test(trimmed) ||
+          (/^(?:(?:public|private|protected|static|async|get|set)\s+)*[A-Za-z_$][\w$]*\s*\([^;]*$/.test(trimmed) &&
+            findMatchingBraceEnd(lines, i) > i + 1))
       ) {
         kind = 'method';
       }
@@ -230,13 +262,82 @@ function outlineCLike(lines, ext) {
   return symbols;
 }
 
+function stripPsStringsAndComments(line, state) {
+  let out = '';
+  let i = 0;
+  const n = line.length;
+  while (i < n) {
+    if (state.inBlockComment) {
+      const end = line.indexOf('#>', i);
+      if (end === -1) return out;
+      state.inBlockComment = false;
+      i = end + 2;
+      continue;
+    }
+    const ch = line[i];
+    const next = line[i + 1];
+    if (ch === '<' && next === '#') {
+      state.inBlockComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === '#') break;
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < n) {
+        if (quote === '"' && line[i] === '`') {
+          i += 2;
+          continue;
+        }
+        if (quote === "'" && line[i] === "'" && line[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        if (line[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function findMatchingPsBraceEnd(lines, startIdx, maxScan = 1500) {
+  let depth = 0;
+  let sawOpen = false;
+  const state = { inBlockComment: false };
+  const limit = Math.min(lines.length, startIdx + maxScan);
+  for (let i = startIdx; i < limit; i++) {
+    const clean = stripPsStringsAndComments(lines[i], state);
+    for (const ch of clean) {
+      if (ch === '{') {
+        depth += 1;
+        sawOpen = true;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (sawOpen && depth <= 0) return i + 1;
+      }
+    }
+    if (!sawOpen && i >= startIdx + 10) return startIdx + 1;
+  }
+  return sawOpen ? Math.min(lines.length, limit) : startIdx + 1;
+}
+
 function outlinePowerShell(lines) {
   const symbols = [];
+  const state = { inBlockComment: false };
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
-    const m = raw.match(/^\s*(function|filter|class|enum)\s+([A-Za-z_][\w-]*)/i);
+    const clean = stripPsStringsAndComments(raw, state);
+    const m = clean.match(/^\s*(function|filter|class|enum)\s+([A-Za-z_][\w-]*)/i);
     if (!m) continue;
-    const end = findMatchingBraceEnd(lines, i);
+    const end = findMatchingPsBraceEnd(lines, i);
     symbols.push({ start: i + 1, end, kind: m[1].toLowerCase(), sig: cleanSignature(raw) });
   }
   return symbols;
@@ -392,7 +493,7 @@ function outlineYamlToml(lines, ext) {
 
 export function extractFileOutline(filePath, content) {
   const ext = path.extname(filePath).toLowerCase();
-  const lines = String(content || '').split(/\r?\n/);
+  const lines = String(content || '').replace(/^\uFEFF/, '').split(/\r?\n/);
   let symbols = [];
 
   if (JS_TS_EXTS.has(ext)) symbols = outlineJsTs(lines);

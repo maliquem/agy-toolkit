@@ -269,9 +269,15 @@ test('7. fast_search batch mode runs regex/text/glob/git queries, blocks mutatin
   process.env.AGY_TOOLKIT_CACHE_DIR = spillDir;
 
   try {
-    // Read-only git validation
+    // Read-only git validation (including pager block + legitimate rev-parse/branch/tag filters)
     assert.deepEqual(validateReadOnlyGitArgs('status --short'), ['status', '--short']);
     assert.deepEqual(validateReadOnlyGitArgs('log -n 5 --oneline'), ['log', '-n', '5', '--oneline']);
+    assert.deepEqual(validateReadOnlyGitArgs('rev-parse --git-dir'), ['rev-parse', '--git-dir']);
+    assert.deepEqual(validateReadOnlyGitArgs('branch --no-merged main'), ['branch', '--no-merged', 'main']);
+    assert.deepEqual(validateReadOnlyGitArgs('branch --contains=HEAD main'), ['branch', '--contains=HEAD', 'main']);
+    assert.deepEqual(validateReadOnlyGitArgs('tag --no-merged v1'), ['tag', '--no-merged', 'v1']);
+    assert.throws(() => validateReadOnlyGitArgs('grep -O calc foo'), /bloqueada/);
+    assert.throws(() => validateReadOnlyGitArgs('grep --open-files-in-pager=calc foo'), /bloqueada/);
     assert.throws(() => validateReadOnlyGitArgs('commit -m hack'), /somente leitura/);
     assert.throws(() => validateReadOnlyGitArgs('branch -D main'), /Flag não permitida/);
     assert.throws(() => validateReadOnlyGitArgs('branch new-branch'), /Criação de branch/);
@@ -280,8 +286,15 @@ test('7. fast_search batch mode runs regex/text/glob/git queries, blocks mutatin
     assert.throws(() => validateReadOnlyGitArgs('-c core.pager=calc status'), /Flags globais/);
     assert.throws(() => validateReadOnlyGitArgs('diff --output=out.txt'), /bloqueada/);
 
-    // Batch search combining regex, text, glob, and read-only git in 1 call
+    // Batch search combining regex, text, glob, relative path+cwd, and read-only git in 1 call
     const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
+    const relBatch = fastSearch({
+      cwd: repoRoot,
+      path: 'modules/dev-toolbox',
+      queries: [{ type: 'text', pattern: 'unpackStruct', path: 'lib' }],
+    });
+    assert.ok(relBatch.results[0].matches.some((m) => m.includes('binary.mjs')));
+
     const batch = fastSearch({
       cwd: repoRoot,
       queries: [
@@ -327,10 +340,15 @@ test('8. quick_outline extracts symbol ranges across languages, supports skeleto
     fs.writeFileSync(
       path.join(tmp, 'app.ts'),
       [
-        'export interface Config { port: number; }',
+        '\uFEFFexport interface Config { port: number; }',
         'export class Server {',
-        '  async start(port: number) {',
-        '    return port;',
+        '  async start(',
+        '    port: number,',
+        '    host: string,',
+        '    tls: boolean,',
+        '  ) {',
+        '    const re = /^file:\\/\\//i;',
+        '    return re.test(host) ? port : 0;',
         '  }',
         '}',
         'export function helper(a: string) {',
@@ -363,7 +381,7 @@ test('8. quick_outline extracts symbol ranges across languages, supports skeleto
     );
     fs.writeFileSync(
       path.join(tmp, 'script.ps1'),
-      'function Invoke-Demo {\n  Write-Output "hi"\n}\n',
+      '# function Fake-Commented {\n<#\nfunction Fake-Block {\n}\n#>\nfunction Invoke-Demo {\n  $x = "a `"quoted`" {brace}"\n  Write-Output $x\n}\n',
       'utf8',
     );
 
@@ -373,18 +391,20 @@ test('8. quick_outline extracts symbol ranges across languages, supports skeleto
     });
     assert.equal(out.filesCount, 5);
     assert.equal(out.truncated, false);
-    assert.ok(out.files[0].symbols.some((s) => s.includes('L2-6 [class] export class Server')));
-    assert.ok(out.files[0].symbols.some((s) => s.includes('L3-5 [method] async start')));
-    assert.ok(out.files[0].symbols.some((s) => s.includes('L7-9 [fn] export function helper')));
+    assert.ok(out.files[0].symbols.some((s) => s.includes('L1 [type] export interface Config')));
+    assert.ok(out.files[0].symbols.some((s) => s.includes('L2-11 [class] export class Server')));
+    assert.ok(out.files[0].symbols.some((s) => s.includes('L3-10 [method] async start(')));
+    assert.ok(out.files[0].symbols.some((s) => s.includes('L12-14 [fn] export function helper')));
     assert.ok(out.files[1].symbols.some((s) => s.includes('L1-3 [class] class Parser')));
     assert.ok(out.files[1].symbols.some((s) => s.includes('L5-6 [def] async def run')));
     assert.ok(out.files[2].symbols.some((s) => s.includes('L3-4 [h2] ## Setup')));
     assert.ok(out.files[3].symbols.some((s) => s.includes('L2-4 [key] "alpha"')));
-    assert.ok(out.files[4].symbols.some((s) => s.includes('L1-3 [function] function Invoke-Demo')));
+    assert.ok(out.files[4].symbols.some((s) => s.includes('L6-9 [function] function Invoke-Demo')));
+    assert.ok(!out.files[4].symbols.some((s) => s.includes('Fake-')));
 
     const skel = quickOutline({ cwd: tmp, path: 'app.ts', mode: 'skeleton' });
     assert.equal(skel.mode, 'skeleton');
-    assert.ok(skel.files[0].symbols.some((s) => s.startsWith('L7-9: export function helper')));
+    assert.ok(skel.files[0].symbols.some((s) => s.startsWith('L12-14: export function helper')));
 
     // MCP stdio tools/list & tools/call verification
     const serverPath = path.join(PLUGIN_ROOT, 'bin', 'server.mjs');

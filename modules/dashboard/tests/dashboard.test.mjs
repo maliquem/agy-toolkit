@@ -845,12 +845,15 @@ test('13. transcript_metrics computes cache hit, turns/10ops, stalls >60s, tool 
       // New user prompt 5 minutes later -> MUST NOT count as a stall!
       { type: 'USER_INPUT', created_at: '2026-12-16T10:06:37Z', content: 'next task' },
       { type: 'PLANNER_RESPONSE', created_at: '2026-12-16T10:06:42Z', input_tokens: 2000, cache_read_tokens: 18000, tool_calls: [] },
+      // Async SYSTEM_MESSAGE wakeup 3 minutes after assistant replied -> MUST NOT count as a stall!
+      { type: 'SYSTEM_MESSAGE', created_at: '2026-12-16T10:09:42Z', content: 'subagent done' },
+      { type: 'PLANNER_RESPONSE', created_at: '2026-12-16T10:09:46Z', input_tokens: 2000, cache_read_tokens: 18000, tool_calls: [] },
     ];
     const text = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
     fs.writeFileSync(path.join(logDir, 'transcript.jsonl'), text, 'utf8');
 
-    const single = parseTranscriptText(text, sid, '2026-12-16T10:06:42Z');
-    assert.equal(single.turns, 4);
+    const single = parseTranscriptText(text, sid, '2026-12-16T10:09:46Z');
+    assert.equal(single.turns, 5);
     assert.equal(single.actions, 5); // update_focus excluded
     assert.equal(single.cacheHitPct, 90);
     assert.equal(single.continuousTurns, 2);
@@ -861,7 +864,7 @@ test('13. transcript_metrics computes cache hit, turns/10ops, stalls >60s, tool 
     assert.equal(agg.available, true);
     assert.equal(agg.sessionsAnalyzed, 1);
     assert.equal(agg.cacheHitPct, 90);
-    assert.equal(agg.turnsPer10Actions, 8);
+    assert.equal(agg.turnsPer10Actions, 10);
     assert.equal(agg.stallsOver60s, 1);
     assert.equal(agg.stallPct, 50);
     assert.equal(agg.avgToolReturnBytes, 3000);

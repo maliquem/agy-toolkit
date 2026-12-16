@@ -114,15 +114,24 @@ function hasGitRoot(startDir) {
 
 function readGitSummary(workspaceDir, timeoutMs = 800) {
   if (!hasGitRoot(workspaceDir)) return '';
+  const gitOpts = {
+    cwd: workspaceDir,
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    maxBuffer: 256 * 1024,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  };
   try {
-    const statusOut = execFileSync('git', ['status', '--porcelain=v1', '-b'], {
-      cwd: workspaceDir,
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 256 * 1024,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    let statusOut = '';
+    let untrackedOmitted = false;
+    try {
+      statusOut = execFileSync('git', ['status', '--porcelain=v1', '-b'], gitOpts);
+    } catch {
+      // Fallback to tracked-only status if massive untracked trees overflow maxBuffer
+      statusOut = execFileSync('git', ['status', '--porcelain=v1', '-b', '-uno'], gitOpts);
+      untrackedOmitted = true;
+    }
     const lines = statusOut.split(/\r?\n/).filter(Boolean);
     if (!lines.length) return '';
     const branchLine = lines[0].replace(/^##\s*/, '').trim();
@@ -130,12 +139,9 @@ function readGitSummary(workspaceDir, timeoutMs = 800) {
     let headCommit = '';
     try {
       headCommit = execFileSync('git', ['log', '-1', '--format=%h %s'], {
-        cwd: workspaceDir,
-        encoding: 'utf8',
+        ...gitOpts,
         timeout: Math.min(timeoutMs, 500),
         maxBuffer: 16 * 1024,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore'],
       })
         .trim()
         .slice(0, 64);
@@ -146,7 +152,7 @@ function readGitSummary(workspaceDir, timeoutMs = 800) {
     const parts = [`branch=${branchLine}`];
     if (headCommit) parts.push(`head="${headCommit}"`);
     if (dirty.length === 0) {
-      parts.push('clean');
+      parts.push(untrackedOmitted ? 'tracked-clean' : 'clean');
     } else {
       const sample = dirty
         .slice(0, 5)

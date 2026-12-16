@@ -35,9 +35,8 @@ const BLOCKED_GIT_FLAGS = [
   '--receive-pack',
   '--exec',
   '--exec-path',
-  '--git-dir',
-  '--work-tree',
   '--config-env',
+  '--open-files-in-pager',
 ];
 
 export function resolveNativeBin(name, { bypassCache = false } = {}) {
@@ -158,7 +157,13 @@ export function validateReadOnlyGitArgs(rawCommand) {
   const rest = argv.slice(1);
   for (const tok of rest) {
     const low = tok.toLowerCase();
-    if (low === '-c' || BLOCKED_GIT_FLAGS.some((f) => low === f || low.startsWith(`${f}=`))) {
+    if (
+      low === '-c' ||
+      low === '-o' ||
+      (sub === 'grep' && tok.startsWith('-O')) ||
+      BLOCKED_GIT_FLAGS.some((f) => low === f || low.startsWith(`${f}=`)) ||
+      (sub !== 'rev-parse' && (low === '--git-dir' || low.startsWith('--git-dir=') || low === '--work-tree' || low.startsWith('--work-tree=')))
+    ) {
       throw new Error(`Flag git bloqueada em modo somente leitura: "${tok}".`);
     }
   }
@@ -169,18 +174,25 @@ export function validateReadOnlyGitArgs(rawCommand) {
       '--list', '-l', '--show-current', '--merged', '--no-merged', '--contains', '--no-contains',
       '--sort', '--format', '--abbrev',
     ]);
+    const hasBranchFilterFlag = rest.some((t) => {
+      const k = t.split('=')[0];
+      return ['--list', '-l', '--contains', '--no-contains', '--merged', '--no-merged'].includes(k);
+    });
     for (const tok of rest) {
       if (tok.startsWith('-')) {
         const key = tok.split('=')[0];
         if (!allowedBranchFlags.has(key)) {
           throw new Error(`Flag não permitida em \`git branch\`: "${tok}".`);
         }
-      } else if (!rest.includes('--list') && !rest.includes('-l') && !rest.includes('--contains') && !rest.includes('--merged')) {
+      } else if (!hasBranchFilterFlag) {
         throw new Error(`Criação de branch não permitida em modo somente leitura ("${tok}").`);
       }
     }
   } else if (sub === 'tag') {
-    const hasListFlag = rest.some((t) => t === '-l' || t === '--list' || t.startsWith('--contains') || t.startsWith('--points-at'));
+    const hasListFlag = rest.some((t) => {
+      const k = t.split('=')[0];
+      return ['-l', '--list', '--contains', '--no-contains', '--points-at', '--merged', '--no-merged'].includes(k);
+    });
     for (const tok of rest) {
       if (tok.startsWith('-')) {
         const key = tok.split('=')[0];
@@ -207,7 +219,12 @@ function runReadOnlyGit(pattern, targetPath, { maxMatches = 60, byteLimit = INLI
 
   let stdout = '';
   try {
-    stdout = execFileSync('git', argv, {
+    // Always disable external pager/diff/textconv drivers even if configured in repo .git/config
+    const safeGitArgs = ['--no-pager', '-c', 'diff.external=', '-c', 'core.fsmonitor=false', ...argv];
+    if (argv[0] === 'diff' || argv[0] === 'show' || argv[0] === 'log') {
+      safeGitArgs.splice(6, 0, '--no-ext-diff', '--no-textconv');
+    }
+    stdout = execFileSync('git', safeGitArgs, {
       cwd,
       encoding: 'utf8',
       maxBuffer: 4 * 1024 * 1024,
@@ -246,7 +263,7 @@ function runReadOnlyGit(pattern, targetPath, { maxMatches = 60, byteLimit = INLI
   };
 }
 
-function runSingleRgSearch(args, { byteLimit = INLINE_BUDGET_BYTES, fallbackBase = '' } = {}) {
+function runSingleRgSearch(args, { byteLimit = INLINE_BUDGET_BYTES, fallbackBase = '', includeRootBudget = true } = {}) {
   const rg = resolveNativeBin('rg');
   if (!rg) throw new Error('Binário `rg` (ripgrep) não encontrado no PATH nem no WinGet.');
 
@@ -309,7 +326,7 @@ function runSingleRgSearch(args, { byteLimit = INLINE_BUDGET_BYTES, fallbackBase
   const isDir = fs.statSync(targetPath).isDirectory();
   const normRoot = isDir ? targetPath.replace(/[\\/]+$/, '') : '';
   const out = [];
-  let byteBudget = 250 + Buffer.byteLength(JSON.stringify(targetPath), 'utf8');
+  let byteBudget = includeRootBudget ? 250 + Buffer.byteLength(JSON.stringify(targetPath), 'utf8') : 120;
   let truncated = false;
 
   for (const rawLine of lines) {
@@ -343,7 +360,7 @@ function runBatchSearch(args) {
     throw new Error(`Máximo de ${MAX_BATCH_QUERIES} consultas por chamada em lote.`);
   }
 
-  const basePath = args.path || args.cwd ? assertDirOrFile(args.path || args.cwd) : '';
+  const basePath = args.path || args.cwd ? assertDirOrFile(args.path, args.cwd) : '';
   const perQueryBudget = Math.max(480, Math.floor((INLINE_BUDGET_BYTES - 400) / queries.length));
 
   const results = [];
@@ -354,12 +371,14 @@ function runBatchSearch(args) {
   for (let i = 0; i < queries.length; i++) {
     const q = queries[i] && typeof queries[i] === 'object' ? queries[i] : {};
     const qType = String(q.type || 'regex').toLowerCase();
-    const label = q.name || `${qType}:${String(q.pattern || '').slice(0, 40)}`;
+    const shortPat = String(q.pattern || '').slice(0, 140);
+    const label = q.name || `${qType}:${shortPat.slice(0, 40)}`;
     try {
       if (qType === 'glob' || qType === 'find') {
         const target = assertDirOrFile(q.path, basePath);
         const pat = String(q.pattern || '.');
-        const useGlob = q.glob !== undefined ? Boolean(q.glob) : /[*?[\]{}]/.test(pat);
+        const useGlob = typeof q.useGlob === 'boolean' ? q.useGlob : /[*?[\]{}]/.test(pat);
+        const maxInline = Math.min(Number(q.maxMatches || q.maxResults) || 30, 80);
         const res = fastFind({
           path: target,
           pattern: pat,
@@ -367,8 +386,9 @@ function runBatchSearch(args) {
           type: q.entryType,
           maxDepth: q.maxDepth,
           glob: useGlob,
-          maxResults: Math.min(Number(q.maxMatches || q.maxResults) || 30, 80),
+          maxResults: maxInline,
           _skipSpill: true,
+          _returnRaw: true,
         });
         const items = [];
         let used = 120;
@@ -384,8 +404,8 @@ function runBatchSearch(args) {
         }
         if (trunc) anyTruncated = true;
         totalReturned += items.length;
-        results.push({ index: i, type: 'glob', pattern: pat, totalReturned: items.length, truncated: trunc, files: items });
-        spillSections.push(`=== [${i}] ${label} ===\n${res.files.join('\n')}`);
+        results.push({ index: i, type: 'glob', pattern: shortPat, totalReturned: items.length, truncated: trunc, files: items });
+        spillSections.push(`=== [${i}] ${label} ===\n${(res.rawFiles || res.files).join('\n')}`);
       } else if (qType === 'git') {
         const target = assertDirOrFile(q.path, basePath);
         const res = runReadOnlyGit(q.pattern, target, {
@@ -397,7 +417,7 @@ function runBatchSearch(args) {
         results.push({
           index: i,
           type: 'git',
-          pattern: q.pattern,
+          pattern: shortPat,
           totalFound: res.totalFound,
           totalReturned: res.totalReturned,
           truncated: res.truncated,
@@ -407,14 +427,14 @@ function runBatchSearch(args) {
       } else {
         const res = runSingleRgSearch(
           { ...q, fixedStrings: q.fixedStrings || qType === 'text' },
-          { byteLimit: perQueryBudget, fallbackBase: basePath },
+          { byteLimit: perQueryBudget, fallbackBase: basePath, includeRootBudget: false },
         );
         if (res.truncated) anyTruncated = true;
         totalReturned += res.totalReturned;
         results.push({
           index: i,
           type: qType === 'text' ? 'text' : 'regex',
-          pattern: q.pattern,
+          pattern: shortPat,
           totalFound: res.totalFound,
           totalReturned: res.totalReturned,
           truncated: res.truncated,
@@ -426,8 +446,8 @@ function runBatchSearch(args) {
       results.push({
         index: i,
         type: qType,
-        pattern: String(q.pattern || ''),
-        error: String(err?.message || err),
+        pattern: shortPat,
+        error: String(err?.message || err).slice(0, 220),
       });
     }
   }
@@ -439,6 +459,26 @@ function runBatchSearch(args) {
     truncated: anyTruncated,
     results,
   };
+
+  // Final safety cap on serialized payload bytes (handles long patterns/errors across many queries)
+  while (Buffer.byteLength(JSON.stringify(payload), 'utf8') > INLINE_BUDGET_BYTES + 400) {
+    let trimmedOne = false;
+    for (let i = payload.results.length - 1; i >= 0; i--) {
+      const r = payload.results[i];
+      const list = Array.isArray(r.matches) ? r.matches : Array.isArray(r.files) ? r.files : null;
+      if (list && list.length > 0) {
+        list.pop();
+        r.totalReturned = list.length;
+        r.truncated = true;
+        payload.totalReturned = Math.max(0, payload.totalReturned - 1);
+        payload.truncated = true;
+        anyTruncated = true;
+        trimmedOne = true;
+        break;
+      }
+    }
+    if (!trimmedOne) break;
+  }
 
   if (anyTruncated) {
     const spill = writeSpill('batch-search', spillSections.join('\n\n'));
@@ -466,10 +506,11 @@ export function fastFind(args = {}) {
 
   const targetPath = assertDirOrFile(args.path);
   const maxResults = Math.max(1, Math.min(200, Number(args.maxResults) || 80));
+  const scanCap = args._returnRaw ? Math.max(maxResults + 1, 500) : maxResults + 1;
 
   const fdArgs = [
     '--color=never',
-    `--max-results=${maxResults + 1}`,
+    `--max-results=${scanCap}`,
     '--exclude',
     '.git',
     '--exclude',
@@ -518,7 +559,8 @@ export function fastFind(args = {}) {
   const rawFiles = stdout.split(/\r?\n/).filter(Boolean);
   const truncated = rawFiles.length > maxResults;
   const normRoot = targetPath.replace(/[\\/]+$/, '');
-  const files = rawFiles.slice(0, maxResults).map((f) => stripRoot(f, normRoot));
+  const relRaw = rawFiles.map((f) => stripRoot(f, normRoot));
+  const files = relRaw.slice(0, maxResults);
 
   const out = {
     root: targetPath,
@@ -526,8 +568,9 @@ export function fastFind(args = {}) {
     truncated,
     files,
   };
+  if (args._returnRaw) out.rawFiles = relRaw;
   if (truncated && !args._skipSpill) {
-    const spill = writeSpill('find', rawFiles.map((f) => stripRoot(f, normRoot)).join('\n'));
+    const spill = writeSpill('find', relRaw.join('\n'));
     if (spill) out.spillPath = spill.spillPath;
   }
   return out;

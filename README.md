@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/tests-70%2F70%20passing-16a34a?style=flat-square" alt="Tests 70/70 passing" />
+  <img src="https://img.shields.io/badge/tests-78%2F78%20passing-16a34a?style=flat-square" alt="Tests 78/78 passing" />
 </p>
 
 <p align="center">
@@ -61,12 +61,13 @@ Switch seamlessly between **PT** and **EN** from the header toggle. When any dep
 
 ## Complete Feature Set
 
-AGY Toolkit unifies **5 MCP servers**, **5 lifecycle hooks**, **2 interactive MCP Apps**, **11 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
+AGY Toolkit unifies **5 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **11 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
 
 ### 1. Live Monitor MCP App (`modules/dashboard/` → `agy-toolkit_router/abrir_monitor`)
 - **Bilingual (`EN` / `PT-BR`)**: Header **PT | EN** switch + `Auto` mode persisted in `~/.gemini/config/agy-toolkit.json` and shared with `abrir-windows`.
 - **Unified Activity Feed (`modules/shared/activity.mjs`)**: Live 2.5s stream of hook and MCP actions with module filter chips, instant search, automatic secret redaction, and safe log rotation.
-- **Live Environment (`modules/dashboard/lib/runtime.mjs`)**: Reads local Antigravity state directly (`<5ms` cached) to display running/waiting build queue processes, active subagents (role, type, model, session), non-queued background tasks & timers, and the active Windows power plan / GPU lock status.
+- **Live Environment (`modules/dashboard/lib/runtime.mjs`):** Reads local Antigravity state directly (`<5ms` cached) to display running/waiting build queue processes, active subagents (role, type, model, session), non-queued background tasks & timers, and the active Windows power plan / GPU lock status.
+- **Offline Session Metrics (`modules/dashboard/lib/transcript_metrics.mjs`):** Analyzes recent local `transcript.jsonl` files (`cache hit`, `turns / 10 ops`, `stalls >60s`, average tool return bytes) directly inside the Health pane and diagnostics output.
 - **Environment Health & Onboarding**: Verifies `ripgrep (rg)`, `fd`, `ripwire`, `ffmpeg`, `Python + Pillow`, `ai-memory hooks`, and `rtk config`. Displays an actionable banner + Health card button to launch the guided dependency installer whenever anything is missing.
 - **Quick Controls, Settings & Diagnostics**: Toggle `Model Router`, `Media Slim`, `Cache Guard`, and `Inbox ai-memory` live; tune KV cache warning threshold (`80K`–`200K`), Media Slim max image edge (`768px`–`1920px`), and Router max tier (`Hydrogen High`–`Carbon High`); open config/log folders in Explorer; or copy a secret-redacted diagnostics report in one click.
 
@@ -92,9 +93,10 @@ AGY Toolkit unifies **5 MCP servers**, **5 lifecycle hooks**, **2 interactive MC
 ### 6. Dev Toolbox (`modules/dev-toolbox/` → `agy-toolkit_tools`)
 | Tool | Purpose |
 | :--- | :--- |
-| `fast_search` | Native `ripgrep` (`rg`) search capped under `<8KB` so outputs never truncate. |
-| `fast_find` | Native `fd` file/directory listing (replaces slow shell `Get-ChildItem`/`ls`). |
-| `data_query` | Reads JSON, JSONL, CSV and TSV without inline Python, over one file or a glob: structure, filters, chosen fields, counts per group with sum/avg/min/max, sorting. Answers stay under `12KB`. |
+| `fast_search` | Native `ripgrep` (`rg`) search (`eager: true`) with single or batch `queries[]` (up to 15 mixed `regex`, `text`, `glob`, and read-only `git` queries), `<8KB` cap, and spill-on-overflow (`spillPath`). |
+| `fast_find` | Native `fd` file/directory listing (`eager: true`, replaces slow shell `Get-ChildItem`/`ls`) with spill-on-overflow. |
+| `quick_outline` | Zero-dep multi-language symbol/section outline (`outline` / `skeleton`) for 1–25 files (JS/TS, Python, C/C++/Rust/Go/Java/C#, PowerShell, Shell, HTML/Vue/Svelte, CSS, MD, JSON/YAML/TOML) under `<8.6KB` with spill-on-overflow. |
+| `data_query` | Reads JSON, JSONL, CSV and TSV without inline Python (`eager: true`), over one file or a glob: structure, filters, chosen fields, counts per group with sum/avg/min/max, sorting. Answers stay under `12KB`. |
 | `img_inspect` | Batch-inspects up to 24 images: RGBA alpha stats, non-transparent bbox, most frequent colors, and numeric diff vs. golden reference, whole or inside a region. `saveTo` crops, shrinks and converts. |
 | `img_contact_sheet` | Builds labeled `<=1280px` checkerboard contact sheets (1–16 images) for single-read visual QA. |
 | `bin_inspect` | Header magic detection (`ELF`/`TIM`/`TIM2`/`ISO9660`/`BIN2352`/`PNG`/`RIFF`), hexdump, `struct` unpack (single or a table of records), search for several hex or text patterns at once, and ASCII/UTF-8/Shift-JIS string extraction. |
@@ -220,7 +222,7 @@ All user settings live in `~/.gemini/config/` and can be adjusted live from the 
 
 | File | Key Settings |
 | :--- | :--- |
-| `agy-toolkit.json` | `language` (`"auto"` \| `"en"` \| `"pt-BR"`), `dismissedOnboarding` |
+| `agy-toolkit.json` | `language` (`"auto"` \| `"en"` \| `"pt-BR"`), `dismissedOnboarding`, `sessionSnapshot` (`true` default) |
 | `model-router.json` | `enabled`, `minTier`, `maxTier`, `allowCarbonOnExplicitRequest`, `logDecisions` |
 | `media-slim.json` | `enabled`, `optimizeUploads`, `optimizeReadFileImages`, `maxImageEdge` (`1280`) |
 | `inbox-and-cache-guard.json` | `enabled`, `checkInbox`, `cacheWarnTokens` (`120000`), `longCmdMinTokens` (`120000`) |
@@ -240,4 +242,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Runs every test suite (`70` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.
+Runs every test suite (`78` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.

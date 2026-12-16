@@ -61,7 +61,10 @@ export function writeSpill(prefix, content, options = {}) {
     let buf = Buffer.from(text, 'utf8');
     if (buf.length > MAX_SPILL_BYTES) {
       const notice = Buffer.from('\n... [spill capped at 2 MiB]\n', 'utf8');
-      buf = Buffer.concat([buf.subarray(0, MAX_SPILL_BYTES - notice.length), notice]);
+      let cut = MAX_SPILL_BYTES - notice.length;
+      // Back up past any UTF-8 continuation bytes so we never split a multi-byte char
+      while (cut > 0 && (buf[cut] & 0xc0) === 0x80) cut -= 1;
+      buf = Buffer.concat([buf.subarray(0, cut), notice]);
     }
 
     const safePrefix = String(prefix || 'output').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'output';
