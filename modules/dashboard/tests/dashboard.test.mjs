@@ -29,6 +29,7 @@ import {
 import { loadToolkitSettings, resolveLanguage, saveToolkitSettings } from '../../shared/settings.mjs';
 import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
 import { extractOpenBackgroundTasks, getRuntimeActivity } from '../lib/runtime.mjs';
+import { getTranscriptMetrics, parseTranscriptText } from '../lib/transcript_metrics.mjs';
 import { readLatestContextMetrics } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -255,6 +256,7 @@ test('5. agy-toolkit_router MCP server exposes MCP App resource, entrypoints and
       { jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'ui://agy-toolkit/monitor.html' } },
       { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'abrir_monitor', arguments: { moduleFilter: 'media-slim' } } },
       { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'monitor_toggle', arguments: { target: 'media-slim', enabled: false } } },
+      { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'monitor_action', arguments: { action: 'carbon_loop_control', control: 'clear' } } },
     ];
     const input = requests.map((r) => JSON.stringify(r)).join('\n') + '\n';
     const proc = spawnSync(process.execPath, [ROUTER_SERVER], {
@@ -264,6 +266,7 @@ test('5. agy-toolkit_router MCP server exposes MCP App resource, entrypoints and
       env: {
         ...process.env,
         AGY_TOOLKIT_CONFIG_DIR: tmp,
+        AGY_TOOLKIT_DATA_DIR: tmp,
         AGY_TOOLKIT_ACTIVITY_LOG: path.join(tmp, 'activity.jsonl'),
       },
     });
@@ -307,6 +310,10 @@ test('5. agy-toolkit_router MCP server exposes MCP App resource, entrypoints and
 
     const toggleRes = byId.get(7)?.result;
     assert.equal(toggleRes?.structuredContent?.toggles?.['media-slim']?.enabled, false);
+
+    const clActionRes = byId.get(8)?.result;
+    assert.equal(clActionRes?.structuredContent?.ok, true);
+    assert.equal(clActionRes?.structuredContent?.control, 'clear');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -697,7 +704,7 @@ test('11. install.ps1 Resolve-PythonExe skips WindowsApps stub, falls back to py
   }
 });
 
-test('12. carbon_loop snapshot and pause/resume/stop/clear actions integrate cleanly into dashboard', async () => {
+test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/stop/clear, dead PID, and corrupt JSON guard', async () => {
   const tmp = makeTempDir('agy-cl-');
   const prevData = process.env.AGY_TOOLKIT_DATA_DIR;
   const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
@@ -707,8 +714,12 @@ test('12. carbon_loop snapshot and pause/resume/stop/clear actions integrate cle
   try {
     const clDir = path.join(tmp, 'carbon-loop');
     fs.mkdirSync(clDir, { recursive: true });
+    const serverPath = path.join(clDir, 'server.json');
+    const statePath = path.join(clDir, 'state.json');
+
+    // 1. Online server (live PID + fresh heartbeat)
     fs.writeFileSync(
-      path.join(clDir, 'server.json'),
+      serverPath,
       JSON.stringify({
         pid: process.pid,
         host: '127.0.0.1',
@@ -721,52 +732,149 @@ test('12. carbon_loop snapshot and pause/resume/stop/clear actions integrate cle
       'utf8',
     );
     fs.writeFileSync(
-      path.join(clDir, 'state.json'),
-      JSON.stringify({
-        version: 1,
-        updatedAt: new Date().toISOString(),
-        cycles: [
-          {
-            id: 'cyc_test_1',
-            title: 'Fix parser',
-            repo: 'C:\\src\\demo',
-            repoName: 'demo',
-            executorModel: 'gemini-4-neon-high',
-            status: 'awaiting_review',
-            iteration: 1,
-            maxIterations: 3,
-            plan: 'Update parser with token sk-secret1234567890abcdef redacted',
-            acceptanceCriteria: ['tests pass'],
-            rounds: [],
-          },
-        ],
-      }),
+      statePath,
+      '\uFEFF' +
+        JSON.stringify({
+          version: 1,
+          updatedAt: new Date().toISOString(),
+          cycles: [
+            {
+              id: 'cyc_active',
+              title: 'Fix parser',
+              repo: 'C:\\src\\demo',
+              repoName: 'demo',
+              executorModel: 'gemini-4-neon-high',
+              status: 'changes_requested',
+              iteration: 1,
+              maxIterations: 3,
+              plan: 'Update parser with token sk-secret1234567890abcdef redacted',
+              acceptanceCriteria: ['tests pass'],
+              rounds: [{ iteration: 1, status: 'completed', review: { verdict: 'changes_requested', summary: 'Fix edge case' } }],
+            },
+            {
+              id: 'cyc_done',
+              title: 'Old approved',
+              repo: 'C:\\src\\demo',
+              repoName: 'demo',
+              executorModel: 'gemini-4-hydrogen-high',
+              status: 'approved',
+              iteration: 1,
+              maxIterations: 3,
+              plan: 'Done',
+              rounds: [],
+            },
+          ],
+        }),
       'utf8',
     );
 
     const snap = await getDashboardSnapshot({ limit: 10 });
     assert.equal(snap.carbonLoop.server.online, true);
     assert.equal(snap.carbonLoop.server.pairingCode, 'TEST-1234');
-    assert.equal(snap.carbonLoop.activeCycle.id, 'cyc_test_1');
+    assert.equal(snap.carbonLoop.activeCycle.id, 'cyc_active');
+    assert.equal(snap.carbonLoop.activeCount, 1);
     assert.ok(!snap.carbonLoop.activeCycle.plan.includes('sk-secret1234567890abcdef'));
 
-    // Queue pause command via dashboard action
-    const paused = await runDashboardAction('carbon_loop_control', {
-      control: 'pause',
-      cycleId: 'cyc_test_1',
-    });
+    // Online pause & clear write atomic per-command files in controls/ without racing state.json
+    const paused = await runDashboardAction('carbon_loop_control', { control: 'pause', cycleId: 'cyc_active' });
     assert.equal(paused.ok, true);
-    const ctrl = JSON.parse(fs.readFileSync(path.join(clDir, 'control.json'), 'utf8'));
-    assert.equal(ctrl.commands[0].action, 'pause');
-    assert.equal(ctrl.commands[0].cycleId, 'cyc_test_1');
+    assert.equal(paused.queued, true);
+    const clearedOnline = await runDashboardAction('carbon_loop_control', { control: 'clear' });
+    assert.equal(clearedOnline.queued, true);
+    const ctrlFiles = fs.readdirSync(path.join(clDir, 'controls')).filter((f) => f.endsWith('.json'));
+    assert.equal(ctrlFiles.length, 2);
 
-    // Clear non-executing cycles
-    const cleared = await runDashboardAction('carbon_loop_control', { control: 'clear' });
-    assert.equal(cleared.ok, true);
-    assert.equal(cleared.snapshot.carbonLoop.cycles.length, 0);
+    // Validation: missing cycleId rejected
+    await assert.rejects(() => runDashboardAction('carbon_loop_control', { control: 'pause' }), /cycleId is required/);
+
+    // 2. Dead PID with fresh heartbeat MUST report online=false
+    fs.writeFileSync(
+      serverPath,
+      JSON.stringify({ pid: 9999999, host: '127.0.0.1', port: 4877, updatedAt: new Date().toISOString() }),
+      'utf8',
+    );
+    const snapDead = await getDashboardSnapshot({ limit: 10 });
+    assert.equal(snapDead.carbonLoop.server.online, false);
+
+    // 3. Offline pause -> resume preserves changes_requested; clear removes ONLY terminal cycles
+    const offPause = await runDashboardAction('carbon_loop_control', { control: 'pause', cycleId: 'cyc_active' });
+    assert.equal(offPause.status, 'paused');
+    const offResume = await runDashboardAction('carbon_loop_control', { control: 'resume', cycleId: 'cyc_active' });
+    assert.equal(offResume.status, 'changes_requested');
+    const offClear = await runDashboardAction('carbon_loop_control', { control: 'clear' });
+    assert.equal(offClear.snapshot.carbonLoop.cycles.length, 1);
+    assert.equal(offClear.snapshot.carbonLoop.cycles[0].id, 'cyc_active');
+    const offStop = await runDashboardAction('carbon_loop_control', { control: 'stop', cycleId: 'cyc_active' });
+    assert.equal(offStop.status, 'stopped');
+
+    // 4. Corrupted state.json throws and is NOT overwritten
+    fs.writeFileSync(statePath, '{ broken json', 'utf8');
+    await assert.rejects(() => runDashboardAction('carbon_loop_control', { control: 'clear' }));
+    assert.equal(fs.readFileSync(statePath, 'utf8'), '{ broken json');
   } finally {
     if (prevData === undefined) delete process.env.AGY_TOOLKIT_DATA_DIR;
     else process.env.AGY_TOOLKIT_DATA_DIR = prevData;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('13. transcript_metrics computes cache hit, turns/10ops, stalls >60s, tool bytes, and integrates into dashboard snapshot & diagnostics', async () => {
+  const tmp = makeTempDir('agy-metrics-');
+  const prevBrain = process.env.AGY_BRAIN_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  process.env.AGY_BRAIN_DIR = tmp;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+
+  try {
+    const sid = '11111111-2222-3333-4444-555555555555';
+    const logDir = path.join(tmp, sid, '.system_generated', 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    const lines = [
+      // Turn 1 (cold start, 2 actions)
+      { type: 'USER_INPUT', created_at: '2026-12-16T10:00:00Z', content: 'do work' },
+      { type: 'PLANNER_RESPONSE', created_at: '2026-12-16T10:00:05Z', input_tokens: 20000, cache_read_tokens: 0, tool_calls: [{ name: 'read_file' }, { name: 'fast_search' }, { name: 'update_focus' }] },
+      { type: 'GENERIC', created_at: '2026-12-16T10:00:06Z', content: 'A'.repeat(2000) },
+      { type: 'GENERIC', created_at: '2026-12-16T10:00:07Z', content: 'B'.repeat(4000) },
+      // Turn 2 (fast, 90% cache hit, 2 actions)
+      { type: 'PLANNER_RESPONSE', created_at: '2026-12-16T10:00:20Z', input_tokens: 2000, cache_read_tokens: 18000, tool_calls: [{ name: 'edit_file' }, { name: 'run_command' }] },
+      { type: 'GENERIC', created_at: '2026-12-16T10:00:22Z', content: 'C'.repeat(3000) },
+      // Turn 3 (stall >60s: 75s after previous step, 1 action)
+      { type: 'PLANNER_RESPONSE', created_at: '2026-12-16T10:01:37Z', input_tokens: 2000, cache_read_tokens: 18000, tool_calls: [{ name: 'read_file' }] },
+      // New user prompt 5 minutes later -> MUST NOT count as a stall!
+      { type: 'USER_INPUT', created_at: '2026-12-16T10:06:37Z', content: 'next task' },
+      { type: 'PLANNER_RESPONSE', created_at: '2026-12-16T10:06:42Z', input_tokens: 2000, cache_read_tokens: 18000, tool_calls: [] },
+    ];
+    const text = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
+    fs.writeFileSync(path.join(logDir, 'transcript.jsonl'), text, 'utf8');
+
+    const single = parseTranscriptText(text, sid, '2026-12-16T10:06:42Z');
+    assert.equal(single.turns, 4);
+    assert.equal(single.actions, 5); // update_focus excluded
+    assert.equal(single.cacheHitPct, 90);
+    assert.equal(single.continuousTurns, 2);
+    assert.equal(single.stallsOver60s, 1);
+    assert.equal(single.toolReturnBytes, 9000);
+
+    const agg = getTranscriptMetrics({ brainDir: tmp, force: true });
+    assert.equal(agg.available, true);
+    assert.equal(agg.sessionsAnalyzed, 1);
+    assert.equal(agg.cacheHitPct, 90);
+    assert.equal(agg.turnsPer10Actions, 8);
+    assert.equal(agg.stallsOver60s, 1);
+    assert.equal(agg.stallPct, 50);
+    assert.equal(agg.avgToolReturnBytes, 3000);
+    assert.equal(agg.recentSessions.length, 1);
+
+    const snap = await getDashboardSnapshot({ limit: 10, forceHealth: true });
+    assert.equal(snap.metrics.sessionsAnalyzed, 1);
+    assert.equal(snap.metrics.cacheHitPct, 90);
+    const diag = buildDiagnosticsText(snap);
+    assert.ok(diag.includes('Session Metrics (1 recent): cacheHit=90%'));
+  } finally {
+    if (prevBrain === undefined) delete process.env.AGY_BRAIN_DIR;
+    else process.env.AGY_BRAIN_DIR = prevBrain;
     if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
     else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
     fs.rmSync(tmp, { recursive: true, force: true });

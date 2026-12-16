@@ -809,6 +809,7 @@
     .cl-step.done .cl-step-num { background: var(--ok-soft); color: var(--ok); }
     .cl-step.active { border-color: var(--purple); background: var(--purple-soft); color: var(--tx-1); }
     .cl-step.active .cl-step-num { background: var(--purple); color: #0f1117; }
+    html[data-theme='light'] .cl-step.active .cl-step-num { color: #ffffff; }
     .cl-cycle-bar {
       display: flex;
       align-items: flex-start;
@@ -901,6 +902,45 @@
       gap: 8px;
       flex-wrap: wrap;
       padding-top: 2px;
+    }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .metric-box {
+      background: var(--bg-3);
+      border: 1px solid var(--bd-1);
+      border-radius: 8px;
+      padding: 7px 8px;
+      min-width: 0;
+    }
+    .metric-label {
+      font-size: 10.5px;
+      color: var(--tx-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .metric-val {
+      margin-top: 2px;
+      font-size: 14px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .metric-val.ok { color: var(--ok); }
+    .metric-val.warn { color: var(--warn); }
+    .metric-val.err { color: var(--err); }
+    .metric-sub {
+      margin-top: 1px;
+      font-size: 10px;
+      color: var(--tx-3);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
   </style>
 </head>
@@ -1017,6 +1057,14 @@
 
           <div class="card">
             <div class="card-head">
+              <span id="cardMetricsTitle" class="card-title">Session metrics</span>
+              <span id="metricsMeta" class="card-meta">0 sessions</span>
+            </div>
+            <div id="metricsBody" class="status-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
               <span id="cardInboxTitle" class="card-title">ai-memory Inbox</span>
               <span id="inboxCount" class="card-meta">0 pending</span>
             </div>
@@ -1108,8 +1156,13 @@
         clStepDone: 'Aprovado/Fix',
         clCarbonPlan: 'Plano do Carbon',
         clCarbonReview: 'Revisão do Carbon',
+        clCarbonNotes: 'Notas do Carbon',
+        clCriteria: 'Critérios',
         clExecOutput: 'Execução & Diff',
         clLiveSteps: 'Passos ao vivo',
+        clPrevRounds: 'Rodadas anteriores',
+        clVerdicts: { approved: 'aprovado', changes_requested: 'correção pedida', rejected: 'rejeitado' },
+        clRoundStatuses: { running: 'executando', completed: 'concluído', failed: 'falhou', stopped: 'parado' },
         clEmptyOffline: 'Nenhum ciclo do Carbon ainda. Rode `node src/cli.mjs serve` em Agy-gemini-orchestrator para conectar o Carbon.',
         clEmptyOnline: 'Servidor pronto e aguardando o primeiro plano do Carbon no Gemini Web.',
         clRoundOf: (i, m) => `Rodada ${i}/${m}`,
@@ -1125,6 +1178,17 @@
           failed: 'Falhou',
         },
         cardEnv: 'Ambiente ao vivo',
+        cardMetrics: 'Métricas de sessão',
+        metricsSessions: (n) => `${n} ${n === 1 ? 'sessão' : 'sessões'}`,
+        metricsEmpty: 'Nenhum transcript local analisado ainda.',
+        metricsCacheHit: 'Cache hit',
+        metricsTurnsPer10: 'Turnos / 10 ops',
+        metricsStalls: 'Stalls >60s',
+        metricsToolOut: 'Média retorno tool',
+        metricsTurnsSub: (t, a) => `${t} turnos · ${a} ops`,
+        metricsStallsSub: (p) => `${p}% dos turnos`,
+        metricsOpsTurnSub: (r) => `${r} ops/turno`,
+        metricsSessionRow: (s) => `${s.turns}t · ${s.actions} ops · ${s.maxContextK}K`,
         cardInbox: 'Inbox ai-memory',
         cardHealth: 'Binários & Hooks',
         cardControls: 'Controles rápidos',
@@ -1270,8 +1334,13 @@
         clStepDone: 'Approved/Fix',
         clCarbonPlan: 'Carbon Plan',
         clCarbonReview: 'Carbon Review',
+        clCarbonNotes: 'Carbon Notes',
+        clCriteria: 'Criteria',
         clExecOutput: 'Execution & Diff',
         clLiveSteps: 'Live steps',
+        clPrevRounds: 'Previous rounds',
+        clVerdicts: { approved: 'approved', changes_requested: 'changes requested', rejected: 'rejected' },
+        clRoundStatuses: { running: 'running', completed: 'completed', failed: 'failed', stopped: 'stopped' },
         clEmptyOffline: 'No Carbon cycles yet. Run `node src/cli.mjs serve` in Agy-gemini-orchestrator to connect Carbon.',
         clEmptyOnline: 'Server ready and waiting for Carbon’s first plan from Gemini Web.',
         clRoundOf: (i, m) => `Round ${i}/${m}`,
@@ -1287,6 +1356,17 @@
           failed: 'Failed',
         },
         cardEnv: 'Live environment',
+        cardMetrics: 'Session metrics',
+        metricsSessions: (n) => `${n} ${n === 1 ? 'session' : 'sessions'}`,
+        metricsEmpty: 'No local session transcripts analyzed yet.',
+        metricsCacheHit: 'Cache hit',
+        metricsTurnsPer10: 'Turns / 10 ops',
+        metricsStalls: 'Stalls >60s',
+        metricsToolOut: 'Avg tool return',
+        metricsTurnsSub: (t, a) => `${t} turns · ${a} ops`,
+        metricsStallsSub: (p) => `${p}% of turns`,
+        metricsOpsTurnSub: (r) => `${r} ops/turn`,
+        metricsSessionRow: (s) => `${s.turns}t · ${s.actions} ops · ${s.maxContextK}K`,
         cardInbox: 'ai-memory Inbox',
         cardHealth: 'Binaries & Hooks',
         cardControls: 'Quick controls',
@@ -1409,6 +1489,7 @@
       snapshot: null,
       activeTab: 'feed',
       selectedCycleId: '',
+      clOpenDetails: {},
       moduleFilter: 'all',
       query: '',
       paused: false,
@@ -1491,6 +1572,7 @@
       $('cardCarbonTitle').textContent = t.cardCarbon;
       $('cardFeedTitle').textContent = t.cardFeed;
       $('cardEnvTitle').textContent = t.cardEnv;
+      $('cardMetricsTitle').textContent = t.cardMetrics;
       $('cardInboxTitle').textContent = t.cardInbox;
       $('cardHealthTitle').textContent = t.cardHealth;
       $('cardControlsTitle').textContent = t.cardControls;
@@ -1644,6 +1726,7 @@
           backgroundTasks: { available: true, count: 0, items: [] },
           power: { activePlan: 'Balanced', perfActive: false, perfState: null },
           inbox: { available: true, count: 0, items: [] },
+          metrics: { available: true, sessionsAnalyzed: 0, totalTurns: 0, totalActions: 0, cacheHitPct: null, turnsPer10Actions: null, actionsPerTurn: null, continuousTurns: 0, stallsOver60s: 0, stallPct: 0, avgToolReturnBytes: 0, avgToolReturnLabel: '0 B', recentSessions: [] },
           carbonLoop: {
             server: { online: false, port: 4877, pairingCode: '', allowedReposCount: 0, mcpUrl: '' },
             activeCycle: null,
@@ -1844,6 +1927,43 @@
           activeCycle: clDemoCycles[0],
           cycles: clDemoCycles,
         },
+        metrics: mode === 'long'
+          ? {
+              available: true,
+              sessionsAnalyzed: 15,
+              totalTurns: 412,
+              totalActions: 1298,
+              cacheHitPct: 86.4,
+              turnsPer10Actions: 3.2,
+              actionsPerTurn: 3.2,
+              continuousTurns: 360,
+              stallsOver60s: 29,
+              stallPct: 8.1,
+              avgToolReturnBytes: 4920,
+              avgToolReturnLabel: '4.8 KB',
+              recentSessions: [
+                { id: '4a052f03-long', shortId: '4a052f03', updatedAt: new Date(now - 35000).toISOString(), turns: 48, actions: 162, cacheHitPct: 91.2, stallsOver60s: 3, maxContextK: 174 },
+                { id: '9c21ab10-long', shortId: '9c21ab10', updatedAt: new Date(now - 900000).toISOString(), turns: 31, actions: 88, cacheHitPct: 84.5, stallsOver60s: 4, maxContextK: 142 },
+              ],
+            }
+          : {
+              available: true,
+              sessionsAnalyzed: 8,
+              totalTurns: 146,
+              totalActions: 438,
+              cacheHitPct: 94.6,
+              turnsPer10Actions: 3.3,
+              actionsPerTurn: 3.0,
+              continuousTurns: 120,
+              stallsOver60s: 4,
+              stallPct: 3.3,
+              avgToolReturnBytes: 2860,
+              avgToolReturnLabel: '2.8 KB',
+              recentSessions: [
+                { id: '4a052f03-full', shortId: '4a052f03', updatedAt: new Date(now - 25000).toISOString(), turns: 19, actions: 64, cacheHitPct: 96.1, stallsOver60s: 0, maxContextK: 88 },
+                { id: '7e10cd42-full', shortId: '7e10cd42', updatedAt: new Date(now - 420000).toISOString(), turns: 24, actions: 71, cacheHitPct: 93.4, stallsOver60s: 1, maxContextK: 112 },
+              ],
+            },
         health: baseHealth,
       };
     }
@@ -1906,7 +2026,7 @@
         const pairBtn = srv.online && srv.pairingCode
           ? `<button id="btnCopyPairing" class="cl-code" type="button" title="${esc(srv.mcpUrl || '')}">${esc(t.clPairing)}: ${esc(srv.pairingCode)}</button>`
           : '';
-        const clearBtn = (clData.cycles || []).some((c) => c.status !== 'executing')
+        const clearBtn = (clData.cycles || []).some((c) => ['approved', 'stopped', 'failed'].includes(c.status))
           ? `<button id="btnClearCarbon" class="btn btn-sm" type="button">${esc(t.clClearDone)}</button>`
           : '';
         $('carbonHeaderRight').innerHTML = `${srvPill}${pairBtn}${clearBtn}`;
@@ -1935,7 +2055,7 @@
             return '';
           };
           const statusPillCls = st === 'approved' ? 'pill-ok' : (st === 'executing' ? 'pill-purple' : (st === 'failed' || st === 'stopped' ? 'pill-err' : 'pill-warn'));
-          const statusLabel = t.clStatuses?.[st] || st;
+          const statusLabel = Object.hasOwn(t.clStatuses || {}, st) ? t.clStatuses[st] : st;
           const canPause = ['executing', 'awaiting_review', 'changes_requested', 'planned'].includes(st);
           const canResume = st === 'paused';
           const canStop = ['executing', 'awaiting_review', 'changes_requested', 'paused', 'planned'].includes(st);
@@ -1943,20 +2063,30 @@
           const rounds = Array.isArray(selected.rounds) ? selected.rounds : [];
           const latestRound = rounds[rounds.length - 1] || null;
           const latestReviewed = [...rounds].reverse().find((r) => r.review) || null;
+          const openMap = state.clOpenDetails[selected.id] || {};
+          const isOpen = (key, defOpen) => (Object.hasOwn(openMap, key) ? openMap[key] : defOpen);
 
+          const chipCycles = cycles.slice(0, 6);
+          if (selected && !chipCycles.some((c) => c.id === selected.id)) chipCycles.push(selected);
           const historyHtml = cycles.length > 1
-            ? `<div class="cl-history">${cycles.slice(0, 6).map((c) => `<button class="chip ${c.id === selected.id ? 'active' : ''}" type="button" data-cycle="${esc(c.id)}">${esc(c.title.slice(0, 28))}${c.title.length > 28 ? '…' : ''} <span class="chip-count">${c.iteration}/${c.maxIterations}</span></button>`).join('')}</div>`
+            ? `<div class="cl-history">${chipCycles.map((c) => `<button class="chip ${c.id === selected.id ? 'active' : ''}" type="button" data-cycle="${esc(c.id)}">${esc(c.title.slice(0, 28))}${c.title.length > 28 ? '…' : ''} <span class="chip-count">${c.iteration}/${c.maxIterations}</span></button>`).join('')}</div>`
             : '';
 
           const criteriaText = (selected.acceptanceCriteria || []).length
-            ? `\n\nCriteria:\n${selected.acceptanceCriteria.map((x) => `- ${x}`).join('\n')}`
+            ? `\n\n${t.clCriteria}:\n${selected.acceptanceCriteria.map((x) => `- ${x}`).join('\n')}`
+            : '';
+          const notesText = selected.carbonNotes && selected.carbonNotes !== latestReviewed?.review?.summary
+            ? `\n\n${t.clCarbonNotes}:\n${selected.carbonNotes}`
             : '';
 
+          const verdictLabel = (v) => (Object.hasOwn(t.clVerdicts || {}, v) ? t.clVerdicts[v] : v);
+          const roundStatusLabel = (s) => (Object.hasOwn(t.clRoundStatuses || {}, s) ? t.clRoundStatuses[s] : s);
+
           const reviewHtml = latestReviewed?.review
-            ? `<details class="cl-box" open>
+            ? `<details class="cl-box" data-cl-detail="review" ${isOpen('review', true) ? 'open' : ''}>
                 <summary>
                   <span>${esc(t.clCarbonReview)} (#${latestReviewed.iteration})</span>
-                  <span class="pill ${latestReviewed.review.verdict === 'approved' ? 'pill-ok' : 'pill-warn'}">${esc(latestReviewed.review.verdict)}</span>
+                  <span class="pill ${latestReviewed.review.verdict === 'approved' ? 'pill-ok' : 'pill-warn'}">${esc(verdictLabel(latestReviewed.review.verdict))}</span>
                 </summary>
                 <pre class="cl-pre">${esc([latestReviewed.review.summary, latestReviewed.review.feedback].filter(Boolean).join('\n\n'))}</pre>
               </details>`
@@ -1968,11 +2098,15 @@
           if (latestRound?.diffStat) execBits.push(latestRound.diffStat);
           if (latestRound?.diffPreview) execBits.push(latestRound.diffPreview);
           if (latestRound?.error) execBits.push(`ERROR: ${latestRound.error}`);
+          if (rounds.length > 1) {
+            const prevLines = rounds.slice(0, -1).map((r) => `#${r.iteration} (${r.kind} · ${roundStatusLabel(r.status)})${r.review ? ` — ${verdictLabel(r.review.verdict)}: ${r.review.summary}` : ''}`);
+            execBits.push(`${t.clPrevRounds}:\n${prevLines.join('\n')}`);
+          }
           const execHtml = latestRound
-            ? `<details class="cl-box" ${st === 'executing' ? 'open' : ''}>
+            ? `<details class="cl-box" data-cl-detail="exec" ${isOpen('exec', st === 'executing') ? 'open' : ''}>
                 <summary>
                   <span>${esc(t.clExecOutput)} · ${esc(latestRound.model || selected.executorModel)} (#${latestRound.iteration})</span>
-                  <span class="pill pill-cyan">${esc(latestRound.status)}</span>
+                  <span class="pill pill-cyan">${esc(roundStatusLabel(latestRound.status))}</span>
                 </summary>
                 <pre class="cl-pre">${esc(execBits.join('\n\n') || '…')}</pre>
               </details>`
@@ -2004,12 +2138,19 @@
                 ${canStop ? `<button class="btn btn-danger btn-sm" type="button" data-cl-ctrl="stop" data-cl-id="${esc(selected.id)}">${esc(t.clStop)}</button>` : ''}
               </div>
             </div>
-            <details class="cl-box" ${!latestReviewed ? 'open' : ''}>
+            <details class="cl-box" data-cl-detail="plan" ${isOpen('plan', !latestReviewed) ? 'open' : ''}>
               <summary><span>${esc(t.clCarbonPlan)}</span><span class="card-meta">${esc(fmtRelTime(selected.updatedAt))}</span></summary>
-              <pre class="cl-pre">${esc((selected.plan || '') + criteriaText)}</pre>
+              <pre class="cl-pre">${esc((selected.plan || '') + criteriaText + notesText)}</pre>
             </details>
             ${reviewHtml}
             ${execHtml}`;
+
+          $('carbonBody').querySelectorAll('details[data-cl-detail]').forEach((det) => {
+            det.ontoggle = () => {
+              state.clOpenDetails[selected.id] = state.clOpenDetails[selected.id] || {};
+              state.clOpenDetails[selected.id][det.dataset.clDetail] = det.open;
+            };
+          });
 
           $('carbonBody').querySelectorAll('[data-cycle]').forEach((b) => {
             b.onclick = () => {
@@ -2382,6 +2523,57 @@
           </div>`;
       }
 
+      // Session Metrics (offline transcript.jsonl analysis)
+      const met = snap.metrics || { available: false, sessionsAnalyzed: 0, recentSessions: [] };
+      const metSig = JSON.stringify({ lang: state.lang, met });
+      if (state.domSig.metrics !== metSig) {
+        state.domSig.metrics = metSig;
+        $('metricsMeta').textContent = t.metricsSessions(met.sessionsAnalyzed || 0);
+        if (!met.available || !met.sessionsAnalyzed) {
+          $('metricsBody').innerHTML = `<div class="status-sub">${esc(t.metricsEmpty)}</div>`;
+        } else {
+          const cacheCls = met.cacheHitPct == null ? '' : (met.cacheHitPct >= 90 ? 'ok' : (met.cacheHitPct >= 75 ? 'warn' : 'err'));
+          const stallCls = (met.stallPct || 0) <= 5 ? 'ok' : ((met.stallPct || 0) <= 15 ? 'warn' : 'err');
+          const cacheStr = met.cacheHitPct == null ? '—' : `${met.cacheHitPct}%`;
+          const turns10Str = met.turnsPer10Actions == null ? '—' : String(met.turnsPer10Actions);
+          const recentHtml = (met.recentSessions || []).slice(0, 3).map((s) => {
+            const cPillCls = s.cacheHitPct == null ? 'pill-muted' : (s.cacheHitPct >= 90 ? 'pill-ok' : (s.cacheHitPct >= 75 ? 'pill-warn' : 'pill-err'));
+            return `
+              <div class="status-row">
+                <div class="status-left">
+                  <div class="status-label">${esc(s.shortId || s.id)}</div>
+                  <div class="status-sub">${esc(t.metricsSessionRow(s))}</div>
+                </div>
+                <span class="pill ${cPillCls}">${esc(s.cacheHitPct == null ? '—' : `${s.cacheHitPct}%`)}</span>
+              </div>`;
+          }).join('');
+          $('metricsBody').innerHTML = `
+            <div class="metrics-grid">
+              <div class="metric-box">
+                <div class="metric-label">${esc(t.metricsCacheHit)}</div>
+                <div class="metric-val ${cacheCls}">${esc(cacheStr)}</div>
+                <div class="metric-sub">${esc(t.metricsTurnsSub(met.totalTurns || 0, met.totalActions || 0))}</div>
+              </div>
+              <div class="metric-box">
+                <div class="metric-label">${esc(t.metricsTurnsPer10)}</div>
+                <div class="metric-val">${esc(turns10Str)}</div>
+                <div class="metric-sub">${esc(met.actionsPerTurn != null ? t.metricsOpsTurnSub(met.actionsPerTurn) : '—')}</div>
+              </div>
+              <div class="metric-box">
+                <div class="metric-label">${esc(t.metricsStalls)}</div>
+                <div class="metric-val ${stallCls}">${esc(String(met.stallsOver60s || 0))}</div>
+                <div class="metric-sub">${esc(t.metricsStallsSub(met.stallPct || 0))}</div>
+              </div>
+              <div class="metric-box">
+                <div class="metric-label">${esc(t.metricsToolOut)}</div>
+                <div class="metric-val">${esc(met.avgToolReturnLabel || '0 B')}</div>
+                <div class="metric-sub">${esc(t.metricsSessions(met.sessionsAnalyzed || 0))}</div>
+              </div>
+            </div>
+            ${recentHtml}`;
+        }
+      }
+
       // Inbox
       const inbox = snap.inbox || { available: false, count: 0, items: [] };
       const inboxSig = JSON.stringify({ lang: state.lang, inbox });
@@ -2577,7 +2769,7 @@
         } else if (action === 'carbon_loop_control') {
           const cl = state.snapshot?.carbonLoop;
           if (cl && extra.control === 'clear') {
-            cl.cycles = (cl.cycles || []).filter((c) => c.status === 'executing');
+            cl.cycles = (cl.cycles || []).filter((c) => !['approved', 'stopped', 'failed'].includes(c.status));
             cl.activeCycle = cl.cycles[0] || null;
             cl.activeCount = cl.cycles.length;
           } else if (cl && extra.cycleId) {

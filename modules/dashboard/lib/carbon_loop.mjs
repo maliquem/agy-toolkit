@@ -1,9 +1,12 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getToolkitDataDir, redactSecrets } from '../../shared/activity.mjs';
-import { writeJsonAtomic } from '../../shared/settings.mjs';
+import { stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
 
 const VALID_CONTROLS = new Set(['pause', 'resume', 'stop', 'clear']);
+const ACTIVE_STATUSES = new Set(['executing', 'awaiting_review', 'changes_requested', 'paused', 'planned']);
+const TERMINAL_STATUSES = new Set(['approved', 'stopped', 'failed']);
 
 export function getCarbonLoopDir() {
   if (process.env.AGY_ORCHESTRATOR_DATA_DIR) {
@@ -15,10 +18,21 @@ export function getCarbonLoopDir() {
 function readJsonSafe(filePath, fallback) {
   try {
     if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return JSON.parse(stripBom(fs.readFileSync(filePath, 'utf8')));
   } catch {
     return fallback;
   }
+}
+
+function readStateStrictForWrite(statePath) {
+  if (!fs.existsSync(statePath)) {
+    return { version: 1, updatedAt: new Date().toISOString(), cycles: [] };
+  }
+  const parsed = JSON.parse(stripBom(fs.readFileSync(statePath, 'utf8')));
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.cycles)) {
+    throw new Error('Corrupted Carbon Loop state.json (expected object with cycles array).');
+  }
+  return parsed;
 }
 
 function isProcessAlive(pid) {
@@ -90,7 +104,9 @@ export function getCarbonLoopSnapshot() {
   const staleThresholdMs = 45_000;
   const updatedMs = Date.parse(serverInfo?.updatedAt || '');
   const freshHeartbeat = Number.isFinite(updatedMs) && Date.now() - updatedMs < staleThresholdMs;
-  const online = Boolean(serverInfo && (isProcessAlive(serverInfo.pid) || freshHeartbeat));
+  const pidNum = Number(serverInfo?.pid);
+  const pidOk = Number.isInteger(pidNum) && pidNum > 0 ? isProcessAlive(pidNum) : true;
+  const online = Boolean(serverInfo && freshHeartbeat && pidOk);
 
   const localUrl = serverInfo?.port
     ? `http://${serverInfo.host || '127.0.0.1'}:${serverInfo.port}`
@@ -102,16 +118,13 @@ export function getCarbonLoopSnapshot() {
       : '';
 
   const cycles = Array.isArray(state?.cycles) ? state.cycles.slice(0, 12).map(sanitizeCycle) : [];
-  const activeCycle =
-    cycles.find((c) => ['executing', 'awaiting_review', 'changes_requested', 'paused', 'planned'].includes(c.status)) ||
-    cycles[0] ||
-    null;
+  const activeCycle = cycles.find((c) => ACTIVE_STATUSES.has(c.status)) || cycles[0] || null;
 
   return {
     dataDir: dir,
     server: {
       online,
-      pid: online ? serverInfo?.pid || null : null,
+      pid: online ? pidNum || null : null,
       host: serverInfo?.host || '127.0.0.1',
       port: serverInfo?.port || 4877,
       publicUrl: serverInfo?.publicUrl || '',
@@ -122,7 +135,7 @@ export function getCarbonLoopSnapshot() {
     },
     activeCycle,
     cycles,
-    activeCount: cycles.filter((c) => ['executing', 'awaiting_review', 'changes_requested', 'paused'].includes(c.status)).length,
+    activeCount: cycles.filter((c) => ACTIVE_STATUSES.has(c.status)).length,
   };
 }
 
@@ -132,52 +145,64 @@ export function controlCarbonLoop(control, cycleId = '') {
     throw new Error(`Invalid Carbon Loop control: ${control}`);
   }
 
-  const dir = getCarbonLoopDir();
-  fs.mkdirSync(dir, { recursive: true });
-  const statePath = path.join(dir, 'state.json');
-  const controlPath = path.join(dir, 'control.json');
-
-  if (action === 'clear') {
-    const state = readJsonSafe(statePath, { version: 1, updatedAt: new Date().toISOString(), cycles: [] });
-    const kept = Array.isArray(state.cycles)
-      ? state.cycles.filter((c) => c.status === 'executing')
-      : [];
-    writeJsonAtomic(statePath, {
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      cycles: kept,
-    });
-    return { ok: true, control: 'clear', remaining: kept.length };
-  }
-
   const targetId = String(cycleId || '').trim();
-  if (!targetId) {
+  if (action !== 'clear' && !targetId) {
     throw new Error('cycleId is required for pause/resume/stop.');
   }
 
-  const existingCtrl = readJsonSafe(controlPath, { updatedAt: '', commands: [] });
-  const commands = Array.isArray(existingCtrl.commands) ? existingCtrl.commands.slice(-20) : [];
-  commands.push({ cycleId: targetId, action, ts: new Date().toISOString() });
-  writeJsonAtomic(controlPath, { updatedAt: new Date().toISOString(), commands });
-
-  // If orchestrator server is offline, reflect pause/resume/stop directly in state.json
+  const dir = getCarbonLoopDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const statePath = path.join(dir, 'state.json');
+  const controlsDir = path.join(dir, 'controls');
   const snap = getCarbonLoopSnapshot();
-  if (!snap.server.online) {
-    const state = readJsonSafe(statePath, null);
-    if (state && Array.isArray(state.cycles)) {
-      const c = state.cycles.find((x) => x.id === targetId);
-      if (c) {
-        if (action === 'pause') c.status = 'paused';
-        else if (action === 'stop') c.status = 'stopped';
-        else if (action === 'resume' && c.status === 'paused') {
-          c.status = c.rounds?.length ? 'awaiting_review' : 'planned';
-        }
-        c.updatedAt = new Date().toISOString();
-        state.updatedAt = c.updatedAt;
-        writeJsonAtomic(statePath, state);
-      }
-    }
+
+  // When server is online, enqueue an atomic per-command file so the server applies it without TOCTOU races
+  if (snap.server.online) {
+    fs.mkdirSync(controlsDir, { recursive: true });
+    const fname = `${Date.now()}-${process.pid}-${crypto.randomBytes(4).toString('hex')}.json`;
+    writeJsonAtomic(path.join(controlsDir, fname), {
+      cycleId: action === 'clear' ? '' : targetId,
+      action,
+      ts: new Date().toISOString(),
+    });
+    return { ok: true, control: action, cycleId: targetId || undefined, serverOnline: true, queued: true };
   }
 
-  return { ok: true, control: action, cycleId: targetId, serverOnline: snap.server.online };
+  // Offline fallback: strict parse + atomic update of state.json without leaving stale queue commands
+  const state = readStateStrictForWrite(statePath);
+  if (action === 'clear') {
+    const kept = state.cycles.filter((c) => !TERMINAL_STATUSES.has(c.status));
+    writeJsonAtomic(statePath, {
+      ...state,
+      updatedAt: new Date().toISOString(),
+      cycles: kept,
+    });
+    return { ok: true, control: 'clear', serverOnline: false, remaining: kept.length };
+  }
+
+  const c = state.cycles.find((x) => x.id === targetId);
+  if (!c) {
+    throw new Error(`Cycle not found: ${targetId}`);
+  }
+  if (action === 'pause') {
+    if (!TERMINAL_STATUSES.has(c.status)) c.status = 'paused';
+  } else if (action === 'stop') {
+    c.status = 'stopped';
+  } else if (action === 'resume' && c.status === 'paused') {
+    const latest = Array.isArray(c.rounds) && c.rounds.length ? c.rounds[c.rounds.length - 1] : null;
+    if (latest?.review?.verdict === 'changes_requested') {
+      if ((Number(c.iteration) || 0) >= (Number(c.maxIterations) || 3)) {
+        throw new Error(`Reached maxIterations (${c.maxIterations || 3}); start a new cycle to continue.`);
+      }
+      c.status = 'changes_requested';
+    } else if (latest?.status === 'failed') {
+      c.status = 'failed';
+    } else {
+      c.status = latest ? 'awaiting_review' : 'planned';
+    }
+  }
+  c.updatedAt = new Date().toISOString();
+  state.updatedAt = c.updatedAt;
+  writeJsonAtomic(statePath, state);
+  return { ok: true, control: action, cycleId: targetId, serverOnline: false, status: c.status };
 }
