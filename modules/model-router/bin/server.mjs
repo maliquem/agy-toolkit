@@ -160,7 +160,7 @@ const TOOLS = [
         moduleFilter: { type: 'string' },
         language: { type: 'string' },
         cycleId: { type: 'string' },
-        control: { type: 'string', enum: ['pause', 'resume', 'stop', 'clear'] },
+        control: { type: 'string', enum: ['pause', 'resume', 'stop', 'clear', 'start_server', 'stop_server'] },
         key: { type: 'string' },
         value: {},
         dismissed: { type: 'boolean' },

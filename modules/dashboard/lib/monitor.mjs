@@ -618,9 +618,10 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     queue = { usedPoints: 0, capacity: 4, paused: false, running: [], waiting: [] };
   }
 
-  const [power, health] = await Promise.all([
+  const [power, health, carbonLoop] = await Promise.all([
     getPowerAndPerfStatus(forceHealth),
     getSystemHealth(forceHealth),
+    getCarbonLoopSnapshot(),
   ]);
 
   const sanitizeProc = (p) => ({
@@ -665,7 +666,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     power,
     inbox: getAllPendingInbox(),
     metrics: getTranscriptMetrics({ force: forceHealth }),
-    carbonLoop: getCarbonLoopSnapshot(),
+    carbonLoop,
     health,
   };
 }
@@ -744,7 +745,7 @@ export async function runDashboardAction(action, opts = {}) {
     return { ok: true, action, text: buildDiagnosticsText(snap), snapshot: snap };
   }
   if (action === 'carbon_loop_control') {
-    const res = controlCarbonLoop(opts.control, opts.cycleId);
+    const res = await controlCarbonLoop(opts.control, opts.cycleId);
     return {
       ...res,
       action,

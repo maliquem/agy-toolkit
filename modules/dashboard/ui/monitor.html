@@ -1144,6 +1144,12 @@
         cardFeed: 'Agindo agora',
         clOnline: 'Servidor online',
         clOffline: 'Servidor offline',
+        clStartServer: 'Ligar servidor',
+        clStopServer: 'Desligar',
+        clStarting: 'Ligando…',
+        clStopping: 'Desligando…',
+        clServerStarted: 'Servidor do Carbon ligado.',
+        clServerStopped: 'Servidor do Carbon desligado.',
         clPairing: 'Pairing',
         clPairingCopied: 'Pairing code copiado.',
         clClearDone: 'Limpar concluídos',
@@ -1322,6 +1328,12 @@
         cardFeed: 'Live activity',
         clOnline: 'Server online',
         clOffline: 'Server offline',
+        clStartServer: 'Start server',
+        clStopServer: 'Stop server',
+        clStarting: 'Starting…',
+        clStopping: 'Stopping…',
+        clServerStarted: 'Carbon server started.',
+        clServerStopped: 'Carbon server stopped.',
         clPairing: 'Pairing',
         clPairingCopied: 'Pairing code copied.',
         clClearDone: 'Clear done',
@@ -1490,6 +1502,7 @@
       activeTab: 'feed',
       selectedCycleId: '',
       clOpenDetails: {},
+      clServerBusy: '',
       moduleFilter: 'all',
       query: '',
       paused: false,
@@ -1728,7 +1741,7 @@
           inbox: { available: true, count: 0, items: [] },
           metrics: { available: true, sessionsAnalyzed: 0, totalTurns: 0, totalActions: 0, cacheHitPct: null, turnsPer10Actions: null, actionsPerTurn: null, continuousTurns: 0, stallsOver60s: 0, stallPct: 0, avgToolReturnBytes: 0, avgToolReturnLabel: '0 B', recentSessions: [] },
           carbonLoop: {
-            server: { online: false, port: 4877, pairingCode: '', allowedReposCount: 0, mcpUrl: '' },
+            server: { online: false, canStart: true, port: 4877, pairingCode: '', allowedReposCount: 0, mcpUrl: '' },
             activeCycle: null,
             cycles: [],
             activeCount: 0,
@@ -1921,8 +1934,8 @@
         },
         carbonLoop: {
           server: mode === 'long'
-            ? { online: true, pid: 14200, port: 4877, publicUrl: 'https://raissa-pc.tailnet.ts.net', mcpUrl: 'https://raissa-pc.tailnet.ts.net/mcp', pairingCode: 'K8M4-QX9P', allowedReposCount: 5 }
-            : { online: true, pid: 14200, port: 4877, publicUrl: '', mcpUrl: 'http://127.0.0.1:4877/mcp', pairingCode: 'AB4C-9X2K', allowedReposCount: 4 },
+            ? { online: true, canStart: true, execBackend: 'conversation', pid: 14200, port: 4877, publicUrl: 'https://raissa-pc.tailnet.ts.net', mcpUrl: 'https://raissa-pc.tailnet.ts.net/mcp', pairingCode: 'K8M4-QX9P', allowedReposCount: 5 }
+            : { online: true, canStart: true, execBackend: 'conversation', pid: 14200, port: 4877, publicUrl: '', mcpUrl: 'http://127.0.0.1:4877/mcp', pairingCode: 'AB4C-9X2K', allowedReposCount: 4 },
           activeCount: 1,
           activeCycle: clDemoCycles[0],
           cycles: clDemoCycles,
@@ -2018,22 +2031,43 @@
       }
 
       // Carbon Loop Panel
-      const clSig = JSON.stringify({ lang: state.lang, selectedCycleId: state.selectedCycleId, clData });
+      const clSig = JSON.stringify({ lang: state.lang, selectedCycleId: state.selectedCycleId, busy: state.clServerBusy, clData });
       if (state.domSig.carbon !== clSig) {
         state.domSig.carbon = clSig;
         const srv = clData.server || {};
-        const srvPill = `<span class="pill ${srv.online ? 'pill-ok' : 'pill-muted'}">${esc(srv.online ? t.clOnline : t.clOffline)}</span>`;
+        const srvLabel = srv.online
+          ? `${t.clOnline}${srv.execBackend === 'conversation' ? ' · UI' : (srv.execBackend === 'cli' ? ' · CLI' : '')}`
+          : t.clOffline;
+        const srvPill = `<span class="pill ${srv.online ? 'pill-ok' : 'pill-muted'}">${esc(srvLabel)}</span>`;
         const pairBtn = srv.online && srv.pairingCode
           ? `<button id="btnCopyPairing" class="cl-code" type="button" title="${esc(srv.mcpUrl || '')}">${esc(t.clPairing)}: ${esc(srv.pairingCode)}</button>`
           : '';
+        const srvToggleBtn = srv.online
+          ? `<button id="btnCarbonServer" class="btn btn-danger btn-sm" type="button" ${state.clServerBusy ? 'disabled' : ''}>${esc(state.clServerBusy === 'stop_server' ? t.clStopping : t.clStopServer)}</button>`
+          : (srv.canStart !== false
+              ? `<button id="btnCarbonServer" class="btn btn-primary btn-sm" type="button" ${state.clServerBusy ? 'disabled' : ''}>${esc(state.clServerBusy === 'start_server' ? t.clStarting : t.clStartServer)}</button>`
+              : '');
         const clearBtn = (clData.cycles || []).some((c) => ['approved', 'stopped', 'failed'].includes(c.status))
           ? `<button id="btnClearCarbon" class="btn btn-sm" type="button">${esc(t.clClearDone)}</button>`
           : '';
-        $('carbonHeaderRight').innerHTML = `${srvPill}${pairBtn}${clearBtn}`;
+        $('carbonHeaderRight').innerHTML = `${srvPill}${pairBtn}${srvToggleBtn}${clearBtn}`;
         if ($('btnCopyPairing')) {
           $('btnCopyPairing').onclick = async () => {
             const ok = await copyToClipboard(srv.pairingCode);
             showBanner(ok ? t.clPairingCopied : t.toastDiagFail, ok ? 'ok' : 'warn');
+          };
+        }
+        if ($('btnCarbonServer')) {
+          $('btnCarbonServer').onclick = async () => {
+            const ctrl = srv.online ? 'stop_server' : 'start_server';
+            state.clServerBusy = ctrl;
+            renderSnapshot(state.snapshot);
+            try {
+              await handleAction('carbon_loop_control', { control: ctrl });
+            } finally {
+              state.clServerBusy = '';
+              renderSnapshot(state.snapshot);
+            }
           };
         }
         if ($('btnClearCarbon')) {
@@ -2768,6 +2802,18 @@
           showBanner(L().toastDiagCopied, 'ok');
         } else if (action === 'carbon_loop_control') {
           const cl = state.snapshot?.carbonLoop;
+          if (cl && extra.control === 'start_server') {
+            cl.server = { ...cl.server, online: true, execBackend: 'conversation', pairingCode: 'DEMO-4877' };
+            renderSnapshot(state.snapshot);
+            showBanner(L().clServerStarted, 'ok');
+            return;
+          }
+          if (cl && extra.control === 'stop_server') {
+            cl.server = { ...cl.server, online: false, pairingCode: '', execBackend: '' };
+            renderSnapshot(state.snapshot);
+            showBanner(L().clServerStopped, 'warn');
+            return;
+          }
           if (cl && extra.control === 'clear') {
             cl.cycles = (cl.cycles || []).filter((c) => !['approved', 'stopped', 'failed'].includes(c.status));
             cl.activeCycle = cl.cycles[0] || null;
@@ -2807,7 +2853,9 @@
           const copied = await copyToClipboard(sc.text);
           showBanner(copied ? L().toastDiagCopied : L().toastDiagFail, copied ? 'ok' : 'warn');
         } else if (action === 'carbon_loop_control') {
-          showBanner(L().clToastCtrl(extra.control || ''), 'ok');
+          if (extra.control === 'start_server') showBanner(L().clServerStarted, 'ok');
+          else if (extra.control === 'stop_server') showBanner(L().clServerStopped, 'warn');
+          else showBanner(L().clToastCtrl(extra.control || ''), 'ok');
         } else if (sc?.path) {
           showBanner(L().toastOpened(sc.path), 'ok');
         }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -717,13 +718,20 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
     const serverPath = path.join(clDir, 'server.json');
     const statePath = path.join(clDir, 'state.json');
 
-    // 1. Online server (live PID + fresh heartbeat)
+    // 1. Online server (live PID + fresh heartbeat + real /healthz response)
+    const mockHealthSrv = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'agy-gemini-orchestrator' }));
+    });
+    await new Promise((r) => mockHealthSrv.listen(0, '127.0.0.1', r));
+    const mockPort = mockHealthSrv.address().port;
+
     fs.writeFileSync(
       serverPath,
       JSON.stringify({
         pid: process.pid,
         host: '127.0.0.1',
-        port: 4877,
+        port: mockPort,
         publicUrl: 'https://pc.ts.net',
         pairingCode: 'TEST-1234',
         allowedRepos: ['C:\\src\\demo'],
@@ -787,10 +795,15 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
     // Validation: missing cycleId rejected
     await assert.rejects(() => runDashboardAction('carbon_loop_control', { control: 'pause' }), /cycleId is required/);
 
-    // 2. Dead PID with fresh heartbeat MUST report online=false
+    // 2. Dead port (even with live PID + fresh heartbeat) MUST report online=false via /healthz probe
+    await new Promise((r) => mockHealthSrv.close(r));
+    const snapClosedPort = await getDashboardSnapshot({ limit: 10 });
+    assert.equal(snapClosedPort.carbonLoop.server.online, false);
+
+    // 2b. Dead PID with fresh heartbeat MUST also report online=false
     fs.writeFileSync(
       serverPath,
-      JSON.stringify({ pid: 9999999, host: '127.0.0.1', port: 4877, updatedAt: new Date().toISOString() }),
+      JSON.stringify({ pid: 9999999, host: '127.0.0.1', port: mockPort, updatedAt: new Date().toISOString() }),
       'utf8',
     );
     const snapDead = await getDashboardSnapshot({ limit: 10 });
@@ -811,6 +824,49 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
     fs.writeFileSync(statePath, '{ broken json', 'utf8');
     await assert.rejects(() => runDashboardAction('carbon_loop_control', { control: 'clear' }));
     assert.equal(fs.readFileSync(statePath, 'utf8'), '{ broken json');
+
+    // 5. start_server and stop_server spawn and cleanly stop verified orchestrator process
+    const fakeOrchDir = path.join(tmp, 'fake-orch');
+    fs.mkdirSync(path.join(fakeOrchDir, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(fakeOrchDir, 'src', 'cli.mjs'),
+      `import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+const dir = path.join(process.env.AGY_TOOLKIT_DATA_DIR, 'carbon-loop');
+const srv = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, service: 'agy-gemini-orchestrator' }));
+});
+srv.listen(0, '127.0.0.1', () => {
+  fs.writeFileSync(path.join(dir, 'server.json'), JSON.stringify({
+    pid: process.pid, host: '127.0.0.1', port: srv.address().port,
+    pairingCode: 'BTN1-2345', execBackend: 'conversation', updatedAt: new Date().toISOString()
+  }));
+});
+process.on('SIGTERM', () => srv.close(() => process.exit(0)));
+`,
+      'utf8',
+    );
+    fs.rmSync(serverPath, { force: true });
+    fs.writeFileSync(path.join(clDir, 'config.json'), JSON.stringify({ orchestratorDir: fakeOrchDir, publicUrl: 'https://demo.ts.net' }), 'utf8');
+    const prevOrchDir = process.env.AGY_ORCHESTRATOR_DIR;
+    process.env.AGY_ORCHESTRATOR_DIR = fakeOrchDir;
+    try {
+      const started = await runDashboardAction('carbon_loop_control', { control: 'start_server' });
+      assert.equal(started.ok, true);
+      assert.equal(started.serverOnline, true);
+      assert.equal(started.pairingCode, 'BTN1-2345');
+      assert.equal(started.snapshot.carbonLoop.server.online, true);
+
+      const stopped = await runDashboardAction('carbon_loop_control', { control: 'stop_server' });
+      assert.equal(stopped.ok, true);
+      assert.equal(stopped.serverOnline, false);
+      assert.equal(stopped.snapshot.carbonLoop.server.online, false);
+    } finally {
+      if (prevOrchDir === undefined) delete process.env.AGY_ORCHESTRATOR_DIR;
+      else process.env.AGY_ORCHESTRATOR_DIR = prevOrchDir;
+    }
   } finally {
     if (prevData === undefined) delete process.env.AGY_TOOLKIT_DATA_DIR;
     else process.env.AGY_TOOLKIT_DATA_DIR = prevData;

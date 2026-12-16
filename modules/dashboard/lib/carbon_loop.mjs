@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
 import { getToolkitDataDir, redactSecrets } from '../../shared/activity.mjs';
 import { stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
 
-const VALID_CONTROLS = new Set(['pause', 'resume', 'stop', 'clear']);
+const VALID_CONTROLS = new Set(['pause', 'resume', 'stop', 'clear', 'start_server', 'stop_server']);
 const ACTIVE_STATUSES = new Set(['executing', 'awaiting_review', 'changes_requested', 'paused', 'planned']);
 const TERMINAL_STATUSES = new Set(['approved', 'stopped', 'failed']);
 
@@ -44,6 +45,191 @@ function isProcessAlive(pid) {
   } catch (err) {
     return err?.code === 'EPERM';
   }
+}
+
+function resolveOrchestratorDir(dir, serverInfo) {
+  const cfg = readJsonSafe(path.join(dir, 'config.json'), {});
+  const candidates = [
+    process.env.AGY_ORCHESTRATOR_DIR,
+    cfg?.orchestratorDir,
+    serverInfo?.orchestratorDir,
+    'C:\\src\\Agy-gemini-orchestrator',
+  ].filter(Boolean);
+  for (const c of candidates) {
+    const resolved = path.resolve(String(c));
+    if (fs.existsSync(path.join(resolved, 'src', 'cli.mjs'))) {
+      return resolved;
+    }
+  }
+  return null;
+}
+
+function detectTailscalePublicUrl() {
+  const candidates =
+    process.platform === 'win32'
+      ? ['tailscale', 'C:\\Program Files\\Tailscale\\tailscale.exe']
+      : ['tailscale'];
+  for (const bin of candidates) {
+    try {
+      if (bin.includes('\\') && !fs.existsSync(bin)) continue;
+      const out = execFileSync(bin, ['status', '--json'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 3000,
+      });
+      const parsed = JSON.parse(out);
+      const dns = String(parsed?.Self?.DNSName || '').replace(/\.+$/, '').trim();
+      if (dns) return `https://${dns}`;
+    } catch {
+      // try next candidate
+    }
+  }
+  return '';
+}
+
+function resolvePublicUrl(dir, serverInfo) {
+  const cfg = readJsonSafe(path.join(dir, 'config.json'), {});
+  const explicit =
+    process.env.AGY_ORCHESTRATOR_PUBLIC_URL ||
+    cfg?.publicUrl ||
+    serverInfo?.publicUrl ||
+    '';
+  if (explicit) return String(explicit).replace(/\/+$/, '');
+  return detectTailscalePublicUrl();
+}
+
+async function probeOrchestratorHealth(host, port, timeoutMs = 450) {
+  const p = Number(port);
+  if (!Number.isInteger(p) || p <= 0 || p > 65535) return false;
+  const h = host === 'localhost' || host === '127.0.0.1' ? host : '127.0.0.1';
+  try {
+    const res = await fetch(`http://${h}:${p}/healthz`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data?.ok && data?.service === 'agy-gemini-orchestrator');
+  } catch {
+    return false;
+  }
+}
+
+async function waitForServerOnline(timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const snap = await getCarbonLoopSnapshot();
+    if (snap.server.online) return snap;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return getCarbonLoopSnapshot();
+}
+
+async function startCarbonServer(dir) {
+  const before = await getCarbonLoopSnapshot();
+  if (before.server.online) {
+    return { ok: true, control: 'start_server', alreadyOnline: true, serverOnline: true };
+  }
+  const serverInfo = readJsonSafe(path.join(dir, 'server.json'), null);
+  const orchDir = resolveOrchestratorDir(dir, serverInfo);
+  if (!orchDir) {
+    throw new Error('Agy-gemini-orchestrator not found (configure orchestratorDir in carbon-loop/config.json).');
+  }
+
+  const cliPath = path.join(orchDir, 'src', 'cli.mjs');
+  const publicUrl = resolvePublicUrl(dir, serverInfo);
+  const args = [cliPath, 'serve'];
+  if (publicUrl) args.push('--public-url', publicUrl);
+
+  fs.mkdirSync(dir, { recursive: true });
+  const logPath = path.join(dir, 'server.log');
+  const logFd = fs.openSync(logPath, 'w');
+  try {
+    const child = spawn(process.execPath, args, {
+      cwd: orchDir,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', logFd, logFd],
+      env: { ...process.env },
+    });
+    child.unref();
+  } finally {
+    fs.closeSync(logFd);
+  }
+
+  const after = await waitForServerOnline(3200);
+  if (!after.server.online) {
+    let tail = '';
+    try {
+      tail = fs.readFileSync(logPath, 'utf8').trim().slice(-300);
+    } catch {
+      // ignore
+    }
+    throw new Error(`Carbon server failed to start${tail ? `: ${tail}` : '.'}`);
+  }
+  return {
+    ok: true,
+    control: 'start_server',
+    serverOnline: true,
+    pid: after.server.pid,
+    pairingCode: after.server.pairingCode,
+    execBackend: after.server.execBackend,
+  };
+}
+
+async function stopCarbonServer(dir) {
+  const snap = await getCarbonLoopSnapshot();
+  const serverPath = path.join(dir, 'server.json');
+  const serverInfo = readJsonSafe(serverPath, null);
+  if (!snap.server.online || !snap.server.pid) {
+    try {
+      fs.rmSync(serverPath, { force: true });
+    } catch {
+      // ignore
+    }
+    return { ok: true, control: 'stop_server', alreadyOffline: true, serverOnline: false };
+  }
+
+  const pid = snap.server.pid;
+  // Verify the target is actually our orchestrator via /healthz before signaling
+  let verified = false;
+  try {
+    const res = await fetch(`http://${serverInfo?.host || '127.0.0.1'}:${serverInfo?.port || 4877}/healthz`, {
+      signal: AbortSignal.timeout(1500),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      verified = data?.service === 'agy-gemini-orchestrator';
+    }
+  } catch {
+    verified = false;
+  }
+  if (!verified) {
+    throw new Error(`Refusing to stop PID ${pid}: /healthz did not confirm agy-gemini-orchestrator.`);
+  }
+
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch (err) {
+    if (err?.code !== 'ESRCH') throw err;
+  }
+
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline && isProcessAlive(pid)) {
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  if (isProcessAlive(pid)) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // ignore
+    }
+  }
+  try {
+    fs.rmSync(serverPath, { force: true });
+  } catch {
+    // ignore
+  }
+  return { ok: true, control: 'stop_server', stoppedPid: pid, serverOnline: false };
 }
 
 function sanitizeRound(r) {
@@ -96,7 +282,7 @@ function sanitizeCycle(c) {
   };
 }
 
-export function getCarbonLoopSnapshot() {
+export async function getCarbonLoopSnapshot() {
   const dir = getCarbonLoopDir();
   const serverInfo = readJsonSafe(path.join(dir, 'server.json'), null);
   const state = readJsonSafe(path.join(dir, 'state.json'), null);
@@ -105,8 +291,11 @@ export function getCarbonLoopSnapshot() {
   const updatedMs = Date.parse(serverInfo?.updatedAt || '');
   const freshHeartbeat = Number.isFinite(updatedMs) && Date.now() - updatedMs < staleThresholdMs;
   const pidNum = Number(serverInfo?.pid);
-  const pidOk = Number.isInteger(pidNum) && pidNum > 0 ? isProcessAlive(pidNum) : true;
-  const online = Boolean(serverInfo && freshHeartbeat && pidOk);
+  const pidOk = Number.isInteger(pidNum) && pidNum > 0 ? isProcessAlive(pidNum) : false;
+  const healthOk =
+    Boolean(serverInfo && freshHeartbeat && pidOk) &&
+    (await probeOrchestratorHealth(serverInfo?.host || '127.0.0.1', serverInfo?.port || 4877));
+  const online = Boolean(serverInfo && freshHeartbeat && pidOk && healthOk);
 
   const localUrl = serverInfo?.port
     ? `http://${serverInfo.host || '127.0.0.1'}:${serverInfo.port}`
@@ -119,11 +308,14 @@ export function getCarbonLoopSnapshot() {
 
   const cycles = Array.isArray(state?.cycles) ? state.cycles.slice(0, 12).map(sanitizeCycle) : [];
   const activeCycle = cycles.find((c) => ACTIVE_STATUSES.has(c.status)) || cycles[0] || null;
+  const canStart = Boolean(resolveOrchestratorDir(dir, serverInfo));
 
   return {
     dataDir: dir,
     server: {
       online,
+      canStart,
+      execBackend: online ? String(serverInfo?.execBackend || '') : '',
       pid: online ? pidNum || null : null,
       host: serverInfo?.host || '127.0.0.1',
       port: serverInfo?.port || 4877,
@@ -139,22 +331,25 @@ export function getCarbonLoopSnapshot() {
   };
 }
 
-export function controlCarbonLoop(control, cycleId = '') {
+export async function controlCarbonLoop(control, cycleId = '') {
   const action = String(control || '').trim().toLowerCase();
   if (!VALID_CONTROLS.has(action)) {
     throw new Error(`Invalid Carbon Loop control: ${control}`);
   }
+
+  const dir = getCarbonLoopDir();
+  if (action === 'start_server') return startCarbonServer(dir);
+  if (action === 'stop_server') return stopCarbonServer(dir);
 
   const targetId = String(cycleId || '').trim();
   if (action !== 'clear' && !targetId) {
     throw new Error('cycleId is required for pause/resume/stop.');
   }
 
-  const dir = getCarbonLoopDir();
   fs.mkdirSync(dir, { recursive: true });
   const statePath = path.join(dir, 'state.json');
   const controlsDir = path.join(dir, 'controls');
-  const snap = getCarbonLoopSnapshot();
+  const snap = await getCarbonLoopSnapshot();
 
   // When server is online, enqueue an atomic per-command file so the server applies it without TOCTOU races
   if (snap.server.online) {
