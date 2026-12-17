@@ -24,6 +24,15 @@
     "perfhelper": {
       "command": "perfhelper",
       "args": ["mcp"]
+    },
+    "vision": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/modules/shared/agy-vision-launcher.mjs",
+        "mcp",
+        "--profile",
+        "full"
+      ]
     }
   }
 }

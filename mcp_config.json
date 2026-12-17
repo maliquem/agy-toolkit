@@ -31,6 +31,15 @@
         "--mcp",
         "--mcp-tools=for,find_symbol,find_referencing_symbols,fetch_body,impact,affected,slice,edit_check,quality_delta,doc_drift,batch"
       ]
+    },
+    "vision": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/modules/shared/agy-vision-launcher.mjs",
+        "mcp",
+        "--profile",
+        "full"
+      ]
     }
   }
 }

@@ -41,3 +41,13 @@ Use estas diretrizes sempre que estiver trabalhando em um projeto de recompilaç
   - A compilação em segundo plano fica desacoplada fora do núcleo do jogo.
   - O botão **Update** do launcher baixa apenas ferramentas/executáveis do projeto e **nunca toca nos saves** do jogador.
 - **Modelo de referência:** `K:\src\BreathOfFire4Recomp\docs\PLANO_RELEASE_SETUP.md` (e seção 13 do guia de recomp).
+
+## 5. QA Determinístico de Vídeo e Áudio (`--qa-dump` + MCP `vision`)
+
+- **Contrato `--qa-dump` (`include/rqa_dump.h`):** instrumente o executável do jogo/recomp para aceitar `--qa-dump <dir>` (com `--state`, `--qa-warmup`, `--qa-frames`, `--qa-audio-ms`, `--qa-headless`) e gravar `manifest.json` + buffers `.rqabuf` intermediários da GPU (`scene_raw`, `depth`, `fog_trans`, `ao_raw`, `scene_postfx`, `ui_plane`, `final`, `native_1x`) + `.wav` IEEE Float32 pré-clamp.
+- **Auditoria via MCP `vision` (`agy-vision`):** use como complemento determinístico às tools leves de PNG (`img_inspect`/`img_contact_sheet`):
+  - `av_check_dump`: auditoria *stateless* de um único `manifest.json` (regras de vídeo por tiles `64x64` + regras DSP de áudio).
+  - `av_run_scene` / `av_run_batch` / `av_suite_status`: registra e consulta execuções no ledger persistente `qa_ledger.redb`.
+  - `av_promote_golden` / `av_diff_golden`: promove e compara o buffer `final` contra a referência golden.
+  - `av_build_gallery`: gera `gallery.html` e pranchas diagnósticas 2×2 (`diag_<RULE_ID>.png`, `diag_GOLDEN_DIFF_<scene>.png`).
+- **Gate anti-atalho (`qa_ledger.redb`):** `av_suite_status` e `av_build_gallery` recalculam o BLAKE3 do binário no disco e invalidam registros antigos para `Stale` se o executável mudou; `waive-scene` só é aceito em `Failed` (proibido em `Stale`/`Pending`), e `av_build_gallery` bloqueia a saída enquanto houver cena obrigatória `Pending`, `Stale` ou `Failed` sem waiver.

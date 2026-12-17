@@ -343,6 +343,10 @@ function Get-DependencyStatus {
                  (Test-Path (Join-Path $HOME '.cargo\bin\ripwire.exe')) -or
                  (Test-CommandExists 'ripwire')
 
+    $agyVisionOk = (Test-Path (Join-Path $localApp 'Programs\agy-vision\agy-vision.exe')) -or
+                   (Test-Path (Join-Path $HOME '.cargo\bin\agy-vision.exe')) -or
+                   (Test-CommandExists 'agy-vision')
+
     $aiMemHooksOk = $false
     $hooksPath = Join-Path $ConfigDir 'hooks.json'
     if (Test-Path -LiteralPath $hooksPath) {
@@ -373,7 +377,8 @@ function Get-DependencyStatus {
         [pscustomobject]@{ Id = 'fd';        Label = 'fd-find (fd)';         Ok = $fdOk }
         [pscustomobject]@{ Id = 'ffmpeg';    Label = 'ffmpeg';               Ok = $ffmpegOk }
         [pscustomobject]@{ Id = 'pillow';    Label = 'Python + Pillow';      Ok = $pillowOk }
-        [pscustomobject]@{ Id = 'ripwire';   Label = 'ripwire';              Ok = $ripwireOk }
+        [pscustomobject]@{ Id = 'ripwire';    Label = 'ripwire';             Ok = $ripwireOk }
+        [pscustomobject]@{ Id = 'agy-vision'; Label = 'agy-vision (QA MCP)'; Ok = $agyVisionOk }
         [pscustomobject]@{ Id = 'ai-memory'; Label = 'ai-memory hooks';      Ok = $aiMemHooksOk }
         [pscustomobject]@{ Id = 'rtk';       Label = 'rtk + config';         Ok = ($rtkBinOk -and $rtkCfgOk) }
         [pscustomobject]@{ Id = 'ponytail';  Label = 'Ponytail (Full mode)'; Ok = $ponytailOk }
@@ -510,6 +515,41 @@ function Install-MissingDependencies($Deps) {
 
     if ($missingIds -contains 'ripwire') {
         $null = Install-GitHubZipBinary 'redhat-et/ripwire' 'windows.*(x86_64|x64).*\.zip$' 'ripwire.exe' (Join-Path $env:LOCALAPPDATA 'Programs\ripwire') 'ripwire'
+    }
+
+    if ($missingIds -contains 'agy-vision') {
+        $siblingCli = Join-Path (Split-Path -Parent $RepoRoot) 'agy-vision\crates\av-cli'
+        $siblingToml = Join-Path $siblingCli 'Cargo.toml'
+        $cargoCmd = (Get-Command cargo -ErrorAction SilentlyContinue)?.Source
+        if (-not $cargoCmd) {
+            $cargoHome = Join-Path $HOME '.cargo\bin\cargo.exe'
+            if (Test-Path -LiteralPath $cargoHome) { $cargoCmd = $cargoHome }
+        }
+        $installedAv = $false
+        if ($cargoCmd) {
+            Write-Host "[install] $(T 'InstallingDep' @('agy-vision (QA MCP)'))" -ForegroundColor Cyan
+            try {
+                if (Test-Path -LiteralPath $siblingToml) {
+                    & $cargoCmd install --path $siblingCli -j 2 --locked
+                    if ($LASTEXITCODE -ne 0) {
+                        & $cargoCmd install --path $siblingCli -j 2 --locked --offline
+                    }
+                } else {
+                    & $cargoCmd install --git https://github.com/maliquem/agy-vision.git av-cli -j 2 --locked
+                }
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "[install] $(T 'DepInstalled' @('agy-vision (QA MCP)'))" -ForegroundColor Green
+                    $installedAv = $true
+                } else {
+                    Write-Warning "[install] $(T 'DepFailed' @('agy-vision (QA MCP)', "cargo exit $LASTEXITCODE"))"
+                }
+            } catch {
+                Write-Warning "[install] $(T 'DepFailed' @('agy-vision (QA MCP)', $_.Exception.Message))"
+            }
+        }
+        if (-not $installedAv) {
+            $null = Install-GitHubZipBinary 'maliquem/agy-vision' 'windows.*(x86_64|amd64|x64).*\.zip$' 'agy-vision.exe' (Join-Path $env:LOCALAPPDATA 'Programs\agy-vision') 'agy-vision (QA MCP)'
+        }
     }
 
     if ($missingIds -contains 'ai-memory') {

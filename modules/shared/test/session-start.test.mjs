@@ -19,6 +19,7 @@ import {
   publishLsBridgeFromEnv,
   readLsBridge,
 } from '../ls_bridge.mjs';
+import { resolveAgyVisionBin } from '../agy-vision-launcher.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -120,6 +121,14 @@ test('4. hooks.json registers SessionStart and mcp_config.json enables selective
   // Keep less frequent servers lazy to avoid fixed prompt bloat
   assert.equal(mcp.mcpServers.windows.tools, undefined);
   assert.equal(mcp.mcpServers.code.tools, undefined);
+  assert.equal(mcp.mcpServers.vision.command, 'node');
+  assert.deepEqual(mcp.mcpServers.vision.args, [
+    '${PLUGIN_ROOT}/modules/shared/agy-vision-launcher.mjs',
+    'mcp',
+    '--profile',
+    'full',
+  ]);
+  assert.equal(mcp.mcpServers.vision.tools, undefined);
 });
 
 test('5. ls_bridge.mjs publishes atomically, skips fresh duplicates, and integrates with processSessionStart before early returns', () => {
@@ -197,6 +206,32 @@ test('5. ls_bridge.mjs publishes atomically, skips fresh duplicates, and integra
   } finally {
     if (prevDir === undefined) delete process.env.AGY_ORCHESTRATOR_DATA_DIR;
     else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevDir;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('6. agy-vision-launcher resolves AGY_VISION_BIN override and installed agy-vision binary', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-vis-'));
+  const prevEnv = process.env.AGY_VISION_BIN;
+  try {
+    const fakeBin = path.join(tmp, 'agy-vision-override.exe');
+    fs.writeFileSync(fakeBin, '', 'utf8');
+    process.env.AGY_VISION_BIN = fakeBin;
+    assert.equal(resolveAgyVisionBin({ bypassCache: true }), fakeBin);
+
+    delete process.env.AGY_VISION_BIN;
+    const resolved = resolveAgyVisionBin({ bypassCache: true });
+    assert.equal(typeof resolved, 'string');
+    if (resolved) {
+      const launcher = path.join(REPO_ROOT, 'modules', 'shared', 'agy-vision-launcher.mjs');
+      const ver = spawnSync(process.execPath, [launcher, '--version'], { encoding: 'utf8', timeout: 8000 });
+      assert.equal(ver.status, 0, ver.stderr);
+      assert.match(ver.stdout, /agy-vision/i);
+    }
+  } finally {
+    if (prevEnv === undefined) delete process.env.AGY_VISION_BIN;
+    else process.env.AGY_VISION_BIN = prevEnv;
+    resolveAgyVisionBin({ bypassCache: true });
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

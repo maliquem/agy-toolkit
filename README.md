@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Unified Antigravity Mega-Plugin Suite for Windows (EN / PT-BR)</strong><br/>
-  Live MCP App monitor · Windows file shortcuts · Dynamic model router · Media compression · KV cache &amp; inbox guards · Native dev tools · Recomp lab · Portable <code>ripwire</code> MCP · 11 workflow skills
+  Live MCP App monitor · Windows file shortcuts · Dynamic model router · Media compression · KV cache &amp; inbox guards · Native dev tools · Recomp lab · Portable <code>ripwire</code> &amp; <code>agy-vision</code> MCPs · 11 workflow skills
 </p>
 
 <p align="center">
@@ -67,7 +67,7 @@ Switch seamlessly between **PT** and **EN** from the header toggle. When any dep
 
 ## Complete Feature Set
 
-AGY Toolkit unifies **5 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **11 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
+AGY Toolkit unifies **6 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **11 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
 
 ### 1. Live Monitor MCP App (`modules/dashboard/` → `agy-toolkit_router/abrir_monitor`)
 - **Bilingual (`EN` / `PT-BR`)**: Header **PT | EN** switch + `Auto` mode persisted in `~/.gemini/config/agy-toolkit.json` and shared with `abrir-windows`.
@@ -121,7 +121,11 @@ AGY Toolkit unifies **5 MCP servers**, **6 lifecycle hooks** (including `Session
 - Lean 11-tool C++/Rust MCP server (`for`, `find_symbol`, `find_referencing_symbols`, `fetch_body`, `impact`, `affected`, `slice`, `edit_check`, `quality_delta`, `doc_drift`, `batch`).
 - Automatically locates `ripwire.exe` via `RIPWIRE_BIN`, `%LOCALAPPDATA%\Programs\ripwire`, Cargo, WinGet, or `PATH` — zero hardcoded paths or usernames.
 
-### 9. 11 Built-In Workflow Skills (`skills/`)
+### 9. Portable `agy-vision` Deterministic QA (`modules/shared/agy-vision-launcher.mjs` → `agy-toolkit_vision`)
+- Deterministic video/audio QA MCP server (`av_check_dump`, `av_run_scene`, `av_run_batch`, `av_suite_status`, `av_diff_golden`, `av_promote_golden`, `av_build_gallery`) auditing `--qa-dump` captures (`.rqabuf` intermediate GPU buffers, IEEE Float32 pre-clamp `.wav`, and `manifest.json`) with 2×2 diagnostic boards (`diag_<RULE_ID>.png`) and a `qa_ledger.redb` anti-shortcut gate — complementing lightweight `img_inspect`/`img_contact_sheet` PNG checks.
+- Automatically locates `agy-vision.exe` via `AGY_VISION_BIN`, `%LOCALAPPDATA%\Programs\agy-vision`, Cargo, WinGet, sibling `agy-vision` build output, or `PATH`.
+
+### 10. 11 Built-In Workflow Skills (`skills/`)
 | Skill | Workflow |
 | :--- | :--- |
 | `agent-desktop` | Inspect and control native Windows apps via UI Accessibility tree without screenshots or focus stealing. |
@@ -150,7 +154,7 @@ On **first-time installation**, `scripts/install.ps1` inspects every dependency 
 | **Python** | `3.10+` | Runs `img_helper.py` (`Pillow`) and optional Recomp Lab scripts | [python.org](https://www.python.org/) |
 | **WinGet** | Built into Windows 10/11 | Auto-installs native CLI packages (`rg`, `fd`, `ffmpeg`, `Python`) | [microsoft/winget-cli](https://github.com/microsoft/winget-cli) |
 
-### Auto-Installed Dependencies (8 Checked by `install.ps1` · 7 Monitored Live)
+### Auto-Installed Dependencies (9 Checked by `install.ps1` · 7 Monitored Live)
 | Dependency | Used By | Auto-Install Method (`install.ps1`) | Official Reference |
 | :--- | :--- | :--- | :--- |
 | **ripgrep (`rg`)** | `dev-toolbox` (`fast_search`) | `winget install -e --id BurntSushi.ripgrep.MSVC` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) |
@@ -158,6 +162,7 @@ On **first-time installation**, `scripts/install.ps1` inspects every dependency 
 | **FFmpeg** | `media-slim` (image/video/audio compression) | `winget install -e --id Gyan.FFmpeg` | [ffmpeg.org](https://ffmpeg.org/) |
 | **Pillow (`PIL`)** | `dev-toolbox` (`img_inspect`, `img_contact_sheet`) | `python -m pip install --upgrade --use-feature=truststore pillow` (with fallback) | [python-pillow.org](https://python-pillow.org/) |
 | **ripwire** | `agy-toolkit_code` (C++/Rust symbol & impact MCP) | Latest GitHub Release + SHA-256 → `%LOCALAPPDATA%\Programs\ripwire` | [redhat-et/ripwire](https://github.com/redhat-et/ripwire) |
+| **agy-vision (QA MCP)** | `agy-toolkit_vision` (deterministic `.rqabuf` + Float32 DSP QA MCP) | `cargo install` from sibling `agy-vision` checkout or GitHub (`-j 2 --locked`, with release fallback) | [maliquem/agy-vision](https://github.com/maliquem/agy-vision) |
 | **ai-memory** | `inbox-and-cache-guard` + Live Monitor Inbox + `hooks.json` | Latest GitHub Release + SHA-256 + `ai-memory setup --agent antigravity-cli` | [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory) |
 | **RTK (Rust Token Killer)** | Shell output compaction hooks + `%APPDATA%\rtk\config.toml` | Latest GitHub Release + SHA-256 + `rtk init -g --agent antigravity` | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) |
 | **Ponytail (Full mode)** | `analise` (`ponytail-review`) & `auditoria` (`ponytail-audit`) skills | `agy plugin install https://github.com/DietrichGebert/ponytail` + Full mode rules | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) |
@@ -181,7 +186,7 @@ cd agy-toolkit
 pwsh -NoProfile -File .\scripts\install.ps1
 ```
 
-On **first-time install**, the script detects your language automatically, shows a checklist of all 8 dependencies, and prompts:
+On **first-time install**, the script detects your language automatically, shows a checklist of all 9 dependencies, and prompts:
 
 > `First-time install detected! Would you like to automatically install all N missing dependency(ies) now? [Y/n]`
 
@@ -218,7 +223,7 @@ claude plugin install agy-toolkit@agy-toolkit
 ```
 
 - **Build queue hook:** heavy builds and tests run by Claude (Bash or PowerShell) use the same queue as Antigravity. Outside the queue, the hook blocks the command and gives Claude the `node …/fila-exec.mjs … --` prefix to put before the heavy part; nothing is rewritten, and the new command goes through normal permissions. Put `[no-queue]` in a comment inside the command to skip it.
-- **MCP servers:** `windows`, `tools` (`data_query`, `img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`), and `perfhelper` (needs `perfhelper` in `PATH`).
+- **MCP servers:** `windows`, `tools` (`data_query`, `img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`), `perfhelper` (needs `perfhelper` in `PATH`), and `vision` (`agy-vision`).
 - **9 skills:** all except `analise` and `auditoria`, which have their own Claude plugins. Generated from `skills/` by `node scripts/build-claude-skills.mjs`; run it after editing a source skill.
 - **Scripts:** `jogo.py`, `medir.py`, `imagem.py` and `preparo-medicao.ps1` come with the plugin; `game_smoke` and `perf_run` need nothing else in `~/.claude/scripts/`.
 - **Updates:** Claude reads the version from the root `plugin.json`. Bump it on every release, or installs from GitHub stay on the old copy.

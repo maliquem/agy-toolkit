@@ -603,6 +603,7 @@ const SKIP_INSPECT_CMDS = new Set([
   'winget',
   'perfhelper',
   'ripwire',
+  'agy-vision',
   'rtk',
   'ai-memory',
   'ffmpeg',

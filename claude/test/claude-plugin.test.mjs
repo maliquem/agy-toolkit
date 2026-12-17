@@ -87,3 +87,17 @@ test('tools server lists only AGY_TOOLKIT_TOOLS when set', () => {
   assert.deepEqual(list({ AGY_TOOLKIT_TOOLS: only }), only.split(','));
   assert.ok(list({ AGY_TOOLKIT_TOOLS: '' }).includes('fast_search'));
 });
+
+test('claude/mcp.json registers vision server via portable agy-vision-launcher', () => {
+  const vision = json('claude/mcp.json').mcpServers?.vision;
+  assert.ok(vision, 'expected mcpServers.vision in claude/mcp.json');
+  assert.equal(vision.command, 'node');
+  assert.deepEqual(vision.args, [
+    '${CLAUDE_PLUGIN_ROOT}/modules/shared/agy-vision-launcher.mjs',
+    'mcp',
+    '--profile',
+    'full',
+  ]);
+  const marketplace = json('.claude-plugin/marketplace.json').plugins[0];
+  assert.match(marketplace.description, /\bvision\b/);
+});

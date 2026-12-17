@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "agy-toolkit",
-      "description": "AGY Toolkit no Claude Desktop: fila de build compartilhada com o Antigravity, MCPs (windows, tools, lab, code, perfhelper) e 9 skills.",
+      "description": "AGY Toolkit no Claude Desktop: fila de build compartilhada com o Antigravity, MCPs (windows, tools, lab, code, perfhelper, vision) e 9 skills.",
       "source": "./",
       "strict": false,
       "skills": [
