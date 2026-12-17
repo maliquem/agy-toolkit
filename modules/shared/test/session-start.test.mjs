@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,12 +14,18 @@ import {
   resolveSessionWorkspaceDir,
   truncateUtf8,
 } from '../hooks/session-start.mjs';
+import { ensureLsBridgeInPreToolUse } from '../hooks/pre-tool-use.mjs';
+import { ensureLsBridgeInPreInvocation } from '../hooks/pre-invocation.mjs';
 import {
+  canPrependBridgeRefresh,
   getCarbonLoopDataDir,
   getLsBridgePath,
+  isLsBridgeAlive,
+  probeLsAddressHealth,
   publishLsBridgeFromEnv,
   readLsBridge,
 } from '../ls_bridge.mjs';
+import { getCarbonLoopSnapshot } from '../../dashboard/lib/carbon_loop.mjs';
 import { resolveAgyVisionBin } from '../agy-vision-launcher.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -233,5 +240,231 @@ test('6. agy-vision-launcher resolves AGY_VISION_BIN override and installed agy-
     else process.env.AGY_VISION_BIN = prevEnv;
     resolveAgyVisionBin({ bypassCache: true });
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('7. ls-bridge health probe, CLI mode, PreToolUse auto-refresh, PreInvocation notice, and live snapshot lsBridgeReady', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lsb-auto-'));
+  const prevDir = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  const prevDisable = process.env.AGY_TOOLKIT_DISABLE_LS_BRIDGE;
+  const prevDisableTs = process.env.AGY_DISABLE_TAILSCALE_PROBE;
+  process.env.AGY_ORCHESTRATOR_DATA_DIR = tmp;
+  process.env.AGY_DISABLE_TAILSCALE_PROBE = '1';
+  delete process.env.ANTIGRAVITY_LS_ADDRESS;
+  delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+  delete process.env.AGY_TOOLKIT_DISABLE_LS_BRIDGE;
+
+  let healthMode = 'ok';
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/healthz' && healthMode === 'ok') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ instanceId: 'mock-ls-1', status: 'ok' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<html>not-ls</html>');
+  });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const livePort = srv.address().port;
+  const liveAddr = `127.0.0.1:${livePort}`;
+
+  try {
+    // 1. probeLsAddressHealth accepts live loopback /healthz, rejects foreign service and non-loopback
+    assert.equal(await probeLsAddressHealth(liveAddr, 500), true);
+    healthMode = 'foreign';
+    assert.equal(await probeLsAddressHealth(liveAddr, 500), false);
+    healthMode = 'ok';
+    assert.equal(await probeLsAddressHealth('example.com:80', 500), false);
+    assert.equal(await probeLsAddressHealth('127.0.0.1:1', 150), false);
+
+    // 2. CLI invocation writes ls-bridge.json silently (no stdout) and supports --verbose
+    const bridgeScript = path.join(REPO_ROOT, 'modules', 'shared', 'ls_bridge.mjs');
+    const silentRun = spawnSync(process.execPath, ['--no-warnings', bridgeScript], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        AGY_ORCHESTRATOR_DATA_DIR: tmp,
+        ANTIGRAVITY_LS_ADDRESS: liveAddr,
+        ANTIGRAVITY_CSRF_TOKEN: 'tok-cli-1',
+      },
+    });
+    assert.equal(silentRun.status, 0, silentRun.stderr);
+    assert.equal(silentRun.stdout, '');
+    assert.equal(readLsBridge()?.csrfToken, 'tok-cli-1');
+    assert.equal(await isLsBridgeAlive({ timeoutMs: 500 }), true);
+
+    const verboseRun = spawnSync(process.execPath, ['--no-warnings', bridgeScript, '--verbose'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        AGY_ORCHESTRATOR_DATA_DIR: tmp,
+        ANTIGRAVITY_LS_ADDRESS: liveAddr,
+        ANTIGRAVITY_CSRF_TOKEN: 'tok-cli-2',
+      },
+    });
+    assert.equal(verboseRun.status, 0);
+    assert.match(verboseRun.stdout, /ls-bridge: true/);
+
+    // 3. Snapshot lsBridgeReady reflects live /healthz vs dead port
+    const liveSnap = await getCarbonLoopSnapshot();
+    assert.equal(liveSnap.server.lsBridgeReady, true);
+
+    publishLsBridgeFromEnv({
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+      ANTIGRAVITY_CSRF_TOKEN: 'tok-dead',
+    });
+    const deadSnap = await getCarbonLoopSnapshot();
+    assert.equal(deadSnap.server.lsBridgeReady, false);
+
+    // 4. canPrependBridgeRefresh guards special commands
+    assert.equal(canPrependBridgeRefresh('git status'), true);
+    assert.equal(canPrependBridgeRefresh('node "C:/x/fila-exec.mjs" --cmd-b64 abc'), false);
+    assert.equal(canPrependBridgeRefresh('node "C:/x/ls_bridge.mjs"'), false);
+    assert.equal(canPrependBridgeRefresh('echo hi\necho bye'), false);
+    assert.equal(canPrependBridgeRefresh('# comment'), false);
+
+    // 5. PreToolUse wraps once when stale, skips when alive
+    const wrapped = await ensureLsBridgeInPreToolUse(
+      { toolCall: { name: 'run_command', args: { CommandLine: 'git status' } } },
+      { decision: 'allow' },
+      { log: false, timeoutMs: 150 },
+    );
+    assert.match(wrapped.overwrite?.CommandLine || '', /^node --no-warnings ".*ls_bridge\.mjs"; git status$/);
+
+    const untouched = await ensureLsBridgeInPreToolUse(
+      { toolCall: { name: 'run_command', args: { CommandLine: 'git status' } } },
+      { decision: 'allow' },
+      { log: false, probeFn: async () => true },
+    );
+    assert.equal(untouched.overwrite, undefined);
+
+    // 6. PreInvocation injects notice only when Carbon server is online, bridge is dead, and invocationNum === 0
+    const noNoticeOffline = await ensureLsBridgeInPreInvocation(
+      { invocationNum: 0, lastUserInput: 'hello' },
+      {},
+      { timeoutMs: 150 },
+    );
+    assert.equal(noNoticeOffline.injectSteps, undefined);
+
+    fs.writeFileSync(
+      path.join(tmp, 'server.json'),
+      JSON.stringify({ pid: process.pid, updatedAt: new Date().toISOString() }),
+      'utf8',
+    );
+    const staleNotice = await ensureLsBridgeInPreInvocation(
+      { invocationNum: 0, lastUserInput: 'hello' },
+      {},
+      { timeoutMs: 150 },
+    );
+    assert.equal(staleNotice.injectSteps?.length, 1);
+    assert.match(staleNotice.injectSteps[0].systemMessage.systemMessage, /\[agy-toolkit ls-bridge\]/);
+
+    const skipMidTurn = await ensureLsBridgeInPreInvocation(
+      { invocationNum: 1, lastUserInput: 'hello' },
+      {},
+      { timeoutMs: 150 },
+    );
+    assert.equal(skipMidTurn.injectSteps, undefined);
+
+    const skipCompact = await ensureLsBridgeInPreInvocation(
+      { invocationNum: 0, lastUserInput: '/compact' },
+      {},
+      { timeoutMs: 150 },
+    );
+    assert.equal(skipCompact.injectSteps, undefined);
+
+    const skipAlive = await ensureLsBridgeInPreInvocation(
+      { invocationNum: 0, lastUserInput: 'hello' },
+      {},
+      { probeFn: async () => true },
+    );
+    assert.equal(skipAlive.injectSteps, undefined);
+
+    // 7. Live subprocess wiring for pre-tool-use.mjs, pre-invocation.mjs, and fila-exec.mjs
+    const subEnv = {
+      ...process.env,
+      AGY_ORCHESTRATOR_DATA_DIR: tmp,
+      AGY_TOOLKIT_DISABLE_ACTIVITY: '1',
+      AGY_DISABLE_TAILSCALE_PROBE: '1',
+    };
+    delete subEnv.ANTIGRAVITY_LS_ADDRESS;
+    delete subEnv.ANTIGRAVITY_CSRF_TOKEN;
+
+    const preToolSub = spawnSync(
+      process.execPath,
+      ['--no-warnings', path.join(REPO_ROOT, 'modules', 'shared', 'hooks', 'pre-tool-use.mjs')],
+      {
+        cwd: REPO_ROOT,
+        input: JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'git status' } } }),
+        encoding: 'utf8',
+        env: subEnv,
+      },
+    );
+    assert.equal(preToolSub.status, 0, preToolSub.stderr);
+    const preToolJson = JSON.parse(preToolSub.stdout);
+    assert.equal(preToolJson.decision, 'allow');
+    assert.match(preToolJson.overwrite?.CommandLine || '', /^node --no-warnings ".*ls_bridge\.mjs"; git status$/);
+
+    const preInvSub = spawnSync(
+      process.execPath,
+      ['--no-warnings', path.join(REPO_ROOT, 'modules', 'shared', 'hooks', 'pre-invocation.mjs')],
+      {
+        cwd: REPO_ROOT,
+        input: JSON.stringify({ invocationNum: 0, lastUserInput: 'hello', conversationId: 'sub-inv' }),
+        encoding: 'utf8',
+        env: subEnv,
+      },
+    );
+    assert.equal(preInvSub.status, 0, preInvSub.stderr);
+    const preInvJson = JSON.parse(preInvSub.stdout);
+    assert.ok(
+      Array.isArray(preInvJson.injectSteps) &&
+        preInvJson.injectSteps.some((s) => /\[agy-toolkit ls-bridge\]/.test(s?.systemMessage?.systemMessage || '')),
+    );
+
+    const filaSub = spawnSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        path.join(REPO_ROOT, 'modules', 'recomp-lab', 'bin', 'fila-exec.mjs'),
+        '--nome',
+        'lsb-test',
+        '--tipo',
+        'Outro',
+        '--peso',
+        '1',
+        '--',
+        process.execPath,
+        '-e',
+        'process.exit(0)',
+      ],
+      {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        env: {
+          ...subEnv,
+          FILA_BUILD_DIR: path.join(tmp, 'fila-isolated'),
+          ANTIGRAVITY_LS_ADDRESS: liveAddr,
+          ANTIGRAVITY_CSRF_TOKEN: 'tok-fila-exec',
+        },
+      },
+    );
+    assert.equal(filaSub.status, 0, filaSub.stderr);
+    assert.equal(readLsBridge()?.csrfToken, 'tok-fila-exec');
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+    if (prevDir === undefined) delete process.env.AGY_ORCHESTRATOR_DATA_DIR;
+    else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevDir;
+    if (prevLsAddr === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    if (prevCsrf === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    else process.env.ANTIGRAVITY_CSRF_TOKEN = prevCsrf;
+    if (prevDisable === undefined) delete process.env.AGY_TOOLKIT_DISABLE_LS_BRIDGE;
+    else process.env.AGY_TOOLKIT_DISABLE_LS_BRIDGE = prevDisable;
+    if (prevDisableTs === undefined) delete process.env.AGY_DISABLE_TAILSCALE_PROBE;
+    else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevDisableTs;
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
   }
 });

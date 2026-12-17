@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { acquireQueueSlot } from '../lib/queue.mjs';
+import { publishLsBridgeFromEnv } from '../../shared/ls_bridge.mjs';
 
 function parseCliArgs(argv) {
   const opts = {
@@ -109,6 +110,7 @@ function killTree(pid) {
 }
 
 async function main() {
+  publishLsBridgeFromEnv();
   const opts = parseCliArgs(process.argv.slice(2));
   const shellCmd = opts.cmdB64 ? Buffer.from(opts.cmdB64, 'base64').toString('utf8') : '';
   const hasDirect = opts.directArgs.length > 0;

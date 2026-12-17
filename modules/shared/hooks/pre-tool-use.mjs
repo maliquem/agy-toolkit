@@ -5,6 +5,14 @@ import { processPreToolUse as processMediaSlimPreToolUse } from '../../media-sli
 import { processPreToolUse as processModelRouterPreToolUse } from '../../model-router/hooks/pre-tool-use.mjs';
 import { processPreToolUse as processRecompLabPreToolUse } from '../../recomp-lab/hooks/pre-tool-use.mjs';
 import { processPreToolUse as processCacheGuardPreToolUse } from '../../inbox-and-cache-guard/hooks/pre-tool-use.mjs';
+import {
+  canPrependBridgeRefresh,
+  hasCarbonLoopSetup,
+  isLsBridgeAlive,
+  publishLsBridgeFromEnv,
+  wrapCommandWithLsBridgeRefresh,
+} from '../ls_bridge.mjs';
+import { logActivity } from '../activity.mjs';
 
 function readStdinSync() {
   try {
@@ -86,11 +94,56 @@ export function processPreToolUse(payload = {}, options = {}) {
   return { decision: 'allow' };
 }
 
-function main() {
+export async function ensureLsBridgeInPreToolUse(payload = {}, out = { decision: 'allow' }, options = {}) {
+  try {
+    if (process.env.AGY_TOOLKIT_DISABLE_LS_BRIDGE === '1') return out;
+    if (publishLsBridgeFromEnv(options.env || process.env)) return out;
+    if (String(payload?.toolCall?.name || '') !== 'run_command') return out;
+    if (out?.decision && out.decision !== 'allow') return out;
+
+    const effectiveCmd = String(out?.overwrite?.CommandLine ?? payload?.toolCall?.args?.CommandLine ?? '');
+    if (!canPrependBridgeRefresh(effectiveCmd)) return out;
+
+    const setupCheck = options.hasSetupFn || hasCarbonLoopSetup;
+    if (!setupCheck()) return out;
+
+    const alive = await isLsBridgeAlive({
+      timeoutMs: options.timeoutMs ?? 200,
+      probeFn: options.probeFn,
+    });
+    if (alive) return out;
+
+    const wrapped = wrapCommandWithLsBridgeRefresh(effectiveCmd, options.scriptPath);
+    if (wrapped === effectiveCmd) return out;
+
+    if (options.log !== false) {
+      logActivity({
+        module: 'toolkit',
+        action: 'ls_bridge_refresh',
+        status: 'ok',
+        title: 'Ponte LS · auto-refresh',
+        detail: 'ls-bridge.json ausente/desatualizado; atualizado no run_command',
+      });
+    }
+    return {
+      ...out,
+      overwrite: {
+        ...(out.overwrite || {}),
+        CommandLine: wrapped,
+      },
+    };
+  } catch {
+    return out;
+  }
+}
+
+async function main() {
   try {
     const raw = readStdinSync();
     const payload = raw && raw.trim() ? JSON.parse(raw) : {};
-    process.stdout.write(JSON.stringify(processPreToolUse(payload)));
+    const baseOut = processPreToolUse(payload);
+    const finalOut = await ensureLsBridgeInPreToolUse(payload, baseOut);
+    process.stdout.write(JSON.stringify(finalOut));
   } catch {
     process.stdout.write(JSON.stringify({ decision: 'allow' }));
   }
@@ -100,5 +153,5 @@ const isMain =
   Boolean(process.argv[1]) &&
   path.resolve(process.argv[1]).toLowerCase() === path.resolve(fileURLToPath(import.meta.url)).toLowerCase();
 if (isMain) {
-  main();
+  void main();
 }

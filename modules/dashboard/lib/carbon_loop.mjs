@@ -6,7 +6,14 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { redactSecrets } from '../../shared/activity.mjs';
-import { getCarbonLoopDataDir, publishLsBridgeFromEnv, readLsBridge } from '../../shared/ls_bridge.mjs';
+import {
+  getCarbonLoopDataDir,
+  isLsBridgeAlive,
+  isPidAlive,
+  probeLsAddressHealth,
+  publishLsBridgeFromEnv,
+  readLsBridge,
+} from '../../shared/ls_bridge.mjs';
 import { readJsonObjStrictForWrite, stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -75,17 +82,6 @@ function readStateStrictForWrite(statePath) {
     throw new Error('Corrupted Carbon Loop state.json (expected object with cycles array).');
   }
   return parsed;
-}
-
-function isProcessAlive(pid) {
-  const n = Number(pid);
-  if (!Number.isInteger(n) || n <= 0) return false;
-  try {
-    process.kill(n, 0);
-    return true;
-  } catch (err) {
-    return err?.code === 'EPERM';
-  }
 }
 
 export function resolveOrchestratorDir(dir, serverInfo) {
@@ -567,7 +563,7 @@ export async function getCarbonLoopSnapshot() {
   const updatedMs = Date.parse(serverInfo?.updatedAt || '');
   const freshHeartbeat = Number.isFinite(updatedMs) && Date.now() - updatedMs < staleThresholdMs;
   const pidNum = Number(serverInfo?.pid);
-  const pidOk = Number.isInteger(pidNum) && pidNum > 0 ? isProcessAlive(pidNum) : false;
+  const pidOk = Number.isInteger(pidNum) && pidNum > 0 ? isPidAlive(pidNum) : false;
   const healthOk =
     Boolean(serverInfo && freshHeartbeat && pidOk) &&
     (await probeOrchestratorHealth(serverInfo?.host || '127.0.0.1', serverInfo?.port || 4877));
@@ -588,9 +584,13 @@ export async function getCarbonLoopSnapshot() {
   const config = loadCarbonLoopConfig(dir);
   const port = serverInfo?.port || 4877;
   const ts = await inspectTailscaleStatus(port);
-  const lsBridgeReady = Boolean(
-    readLsBridge() || (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN),
-  );
+  const envLsAddr =
+    process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN
+      ? process.env.ANTIGRAVITY_LS_ADDRESS
+      : '';
+  const lsBridgeReady =
+    (await isLsBridgeAlive({ timeoutMs: 250 })) ||
+    (envLsAddr ? await probeLsAddressHealth(envLsAddr, 250) : false);
 
   return {
     dataDir: dir,
