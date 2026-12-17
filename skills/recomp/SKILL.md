@@ -50,4 +50,5 @@ Use estas diretrizes sempre que estiver trabalhando em um projeto de recompilaç
   - `av_run_scene` / `av_run_batch` / `av_suite_status`: registra e consulta execuções no ledger persistente `qa_ledger.redb`.
   - `av_promote_golden` / `av_diff_golden`: promove e compara o buffer `final` contra a referência golden.
   - `av_build_gallery`: gera `gallery.html` e pranchas diagnósticas 2×2 (`diag_<RULE_ID>.png`, `diag_GOLDEN_DIFF_<scene>.png`).
+- **QA de localização e UI (`av_plan_l10n`, `av_check_l10n`, `av_ocr_status`):** suporte direto a `.png` além de `.rqabuf` (com PaddleOCR ONNX dinâmico e regras `L10N_*`), integrado à ponte `insert_qa_vision` do `gametrans` para conferência de tradução/UI antes do empacotamento.
 - **Gate anti-atalho (`qa_ledger.redb`):** `av_suite_status` e `av_build_gallery` recalculam o BLAKE3 do binário no disco e invalidam registros antigos para `Stale` se o executável mudou; `waive-scene` só é aceito em `Failed` (proibido em `Stale`/`Pending`), e `av_build_gallery` bloqueia a saída enquanto houver cena obrigatória `Pending`, `Stale` ou `Failed` sem waiver.

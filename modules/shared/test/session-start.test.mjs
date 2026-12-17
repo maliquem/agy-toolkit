@@ -227,6 +227,20 @@ test('6. agy-vision-launcher resolves AGY_VISION_BIN override and installed agy-
     assert.equal(resolveAgyVisionBin({ bypassCache: true }), fakeBin);
 
     delete process.env.AGY_VISION_BIN;
+    const older = path.join(tmp, 'older.exe');
+    const newer = path.join(tmp, 'newer.exe');
+    fs.writeFileSync(older, '', 'utf8');
+    fs.writeFileSync(newer, '', 'utf8');
+    const oldTime = new Date(Date.now() - 120_000);
+    const newTime = new Date(Date.now() - 5_000);
+    fs.utimesSync(older, oldTime, oldTime);
+    fs.utimesSync(newer, newTime, newTime);
+    assert.equal(resolveAgyVisionBin({ bypassCache: true, candidatesOverride: [older, newer] }), newer);
+    assert.equal(resolveAgyVisionBin({ bypassCache: true, candidatesOverride: [newer, older] }), newer);
+    process.env.AGY_VISION_BIN = older;
+    assert.equal(resolveAgyVisionBin({ bypassCache: true, candidatesOverride: [newer] }), older);
+    delete process.env.AGY_VISION_BIN;
+
     const resolved = resolveAgyVisionBin({ bypassCache: true });
     assert.equal(typeof resolved, 'string');
     if (resolved) {

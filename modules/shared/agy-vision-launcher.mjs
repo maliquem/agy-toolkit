@@ -10,13 +10,20 @@ let cachedAgyVisionPath = null;
  * Discovers the agy-vision binary across standard user/system install locations,
  * optional sibling checkout build output, and PATH without hardcoding usernames.
  */
-export function resolveAgyVisionBin({ bypassCache = false } = {}) {
-  if (!bypassCache && cachedAgyVisionPath !== null) return cachedAgyVisionPath;
+export function resolveAgyVisionBin({ bypassCache = false, candidatesOverride = null } = {}) {
+  const hasOverride = Array.isArray(candidatesOverride);
+  if (!bypassCache && !hasOverride && cachedAgyVisionPath !== null) return cachedAgyVisionPath;
 
   const envBin = String(process.env.AGY_VISION_BIN || '').trim();
-  if (envBin && fs.existsSync(envBin)) {
-    cachedAgyVisionPath = envBin;
-    return cachedAgyVisionPath;
+  if (envBin) {
+    try {
+      if (fs.statSync(envBin).isFile()) {
+        if (!hasOverride) cachedAgyVisionPath = envBin;
+        return envBin;
+      }
+    } catch {
+      // Ignore invalid override path
+    }
   }
 
   const exeName = process.platform === 'win32' ? 'agy-vision.exe' : 'agy-vision';
@@ -30,41 +37,55 @@ export function resolveAgyVisionBin({ bypassCache = false } = {}) {
     'release',
     exeName,
   );
-  const candidates = [];
+  const candidates = hasOverride ? candidatesOverride : [];
 
-  if (process.platform === 'win32') {
-    const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-    candidates.push(
-      path.join(localApp, 'Programs', 'agy-vision', 'agy-vision.exe'),
-      path.join(os.homedir(), '.cargo', 'bin', 'agy-vision.exe'),
-      path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'agy-vision.exe'),
-      siblingRelease,
-    );
-  } else {
-    candidates.push(
-      path.join(os.homedir(), '.local', 'bin', 'agy-vision'),
-      path.join(os.homedir(), '.cargo', 'bin', 'agy-vision'),
-      '/usr/local/bin/agy-vision',
-      siblingRelease,
-    );
+  if (!hasOverride) {
+    if (process.platform === 'win32') {
+      const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+      candidates.push(
+        path.join(localApp, 'Programs', 'agy-vision', 'agy-vision.exe'),
+        path.join(os.homedir(), '.cargo', 'bin', 'agy-vision.exe'),
+        path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'agy-vision.exe'),
+        siblingRelease,
+      );
+    } else {
+      candidates.push(
+        path.join(os.homedir(), '.local', 'bin', 'agy-vision'),
+        path.join(os.homedir(), '.cargo', 'bin', 'agy-vision'),
+        '/usr/local/bin/agy-vision',
+        siblingRelease,
+      );
+    }
   }
 
+  let bestCand = '';
+  let bestMtimeMs = -1;
   for (const cand of candidates) {
-    if (cand && fs.existsSync(cand)) {
-      cachedAgyVisionPath = cand;
-      return cachedAgyVisionPath;
+    if (!cand) continue;
+    try {
+      const st = fs.statSync(cand);
+      if (st.isFile() && st.mtimeMs > bestMtimeMs) {
+        bestMtimeMs = st.mtimeMs;
+        bestCand = cand;
+      }
+    } catch {
+      // Candidate not found or unreadable
     }
+  }
+  if (bestCand) {
+    if (!hasOverride) cachedAgyVisionPath = bestCand;
+    return bestCand;
   }
 
   try {
     execFileSync(exeName, ['--version'], { stdio: 'ignore', timeout: 2500, windowsHide: true });
-    cachedAgyVisionPath = exeName;
-    return cachedAgyVisionPath;
+    if (!hasOverride) cachedAgyVisionPath = exeName;
+    return exeName;
   } catch {
     // Not on PATH
   }
 
-  cachedAgyVisionPath = '';
+  if (!hasOverride) cachedAgyVisionPath = '';
   return '';
 }
 

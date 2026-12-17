@@ -122,8 +122,8 @@ AGY Toolkit unifies **6 MCP servers**, **6 lifecycle hooks** (including `Session
 - Automatically locates `ripwire.exe` via `RIPWIRE_BIN`, `%LOCALAPPDATA%\Programs\ripwire`, Cargo, WinGet, or `PATH` — zero hardcoded paths or usernames.
 
 ### 9. Portable `agy-vision` Deterministic QA (`modules/shared/agy-vision-launcher.mjs` → `agy-toolkit_vision`)
-- Deterministic video/audio QA MCP server (`av_check_dump`, `av_run_scene`, `av_run_batch`, `av_suite_status`, `av_diff_golden`, `av_promote_golden`, `av_build_gallery`) auditing `--qa-dump` captures (`.rqabuf` intermediate GPU buffers, IEEE Float32 pre-clamp `.wav`, and `manifest.json`) with 2×2 diagnostic boards (`diag_<RULE_ID>.png`) and a `qa_ledger.redb` anti-shortcut gate — complementing lightweight `img_inspect`/`img_contact_sheet` PNG checks.
-- Automatically locates `agy-vision.exe` via `AGY_VISION_BIN`, `%LOCALAPPDATA%\Programs\agy-vision`, Cargo, WinGet, sibling `agy-vision` build output, or `PATH`.
+- 10-tool deterministic video, audio, and localization QA MCP server (`av_check_dump`, `av_run_scene`, `av_run_batch`, `av_suite_status`, `av_diff_golden`, `av_promote_golden`, `av_build_gallery`, `av_check_l10n`, `av_plan_l10n`, `av_ocr_status`) auditing `--qa-dump` captures (`.rqabuf` intermediate GPU buffers, IEEE Float32 pre-clamp `.wav`, and `manifest.json`) and `.png` localization captures with dynamic PaddleOCR ONNX, `L10N_*` rules, `gametrans` integration (`insert_qa_vision` + pre-`xdelta` gate), 2×2 diagnostic boards (`diag_<RULE_ID>.png`), and a `qa_ledger.redb` anti-shortcut gate — complementing lightweight `img_inspect`/`img_contact_sheet` PNG checks.
+- Automatically picks the newest (`mtime`) `agy-vision.exe` across local installs (`%LOCALAPPDATA%\Programs\agy-vision`, Cargo, WinGet) and the sibling `agy-vision` release build (`AGY_VISION_BIN` overrides; falls back to `PATH`).
 
 ### 10. 11 Built-In Workflow Skills (`skills/`)
 | Skill | Workflow |
