@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/vers%C3%A3o-1.2.1-3b82f6?style=flat-square" alt="Versão 1.2.1" />
+  <img src="https://img.shields.io/badge/vers%C3%A3o-1.3.0-3b82f6?style=flat-square" alt="Versão 1.3.0" />
   <img src="https://img.shields.io/badge/plataforma-Windows-0ea5e9?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/idiomas-PT--BR%20%7C%20EN-22c55e?style=flat-square" alt="Idiomas PT-BR | EN" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
@@ -40,15 +40,21 @@ Feed em tempo real de hooks e servidores MCP, KPIs de economia de mídia, fila d
   <img src="assets/screenshots/monitor-en-dark.png" alt="AGY Toolkit Monitor ao Vivo — Tema Escuro (Inglês)" width="900" />
 </p>
 
-### Painel Lateral de Controles &amp; Card Inline de Atalhos do Windows
+### Painel Lateral de Controles, Carbon Loop &amp; Atalhos do Windows
 
 <table>
   <tr>
-    <td width="46%" align="center" valign="top">
+    <td width="48%" align="center" valign="top">
       <strong>Controles &amp; Configurações Rápidas (Painel Lateral)</strong><br/><br/>
       <img src="assets/screenshots/monitor-controls-en.png" alt="Controles e Configurações Rápidas no painel lateral 420px" width="340" />
     </td>
-    <td width="54%" align="center" valign="top">
+    <td width="52%" align="center" valign="top">
+      <strong>Aba Carbon Loop (Ciclos ao Vivo &amp; <code>/analise</code> Pós-Sessão)</strong><br/><br/>
+      <img src="assets/screenshots/monitor-carbon-loop.png" alt="Aba Carbon Loop do AGY Toolkit com controles do servidor e revisão pós-sessão" width="370" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top">
       <strong>Atalhos Inline no Chat (<code>abrir-windows</code>)</strong><br/><br/>
       <img src="assets/screenshots/windows-shortcuts.png" alt="Card inline para abrir arquivos e pastas no Windows" width="520" />
       <br/><br/>
@@ -69,7 +75,7 @@ O AGY Toolkit reúne **5 servidores MCP**, **6 hooks de ciclo de vida** (incluin
 - **Ambiente ao Vivo (`modules/dashboard/lib/runtime.mjs`):** lê o estado local do Antigravity (`<5ms` em cache) exibindo processos da fila de build, subagentes ativos (papel, tipo, modelo, sessão), background tasks/timers fora da fila e o plano de energia / trava de GPU do Windows.
 - **Métricas Offline de Sessão (`modules/dashboard/lib/transcript_metrics.mjs`):** analisa os `transcript.jsonl` locais recentes (`cache hit`, `turnos / 10 ops`, `stalls >60s`, retorno médio de tools) direto no card de Saúde e no diagnóstico.
 - **Saúde do Ambiente e 1ª Configuração:** monitora `ripgrep (rg)`, `fd`, `ripwire`, `ffmpeg`, `Python + Pillow`, `ai-memory hooks` e `rtk config`, exibindo botão para instalar automaticamente tudo que faltar.
-- **Integração Carbon Loop (`modules/dashboard/lib/carbon_loop.mjs` + `ls-bridge.json`):** pareamento *Zero-Config* com o `Agy-gemini-orchestrator` — ponte automática `ls-bridge.json`, cópia em 1 clique da **URL MCP** e do Pairing Code, detecção real de Tailscale Funnel + ativação em 1 clique, painel compacto de **Configuração Rápida** (`publicUrl`, `defaultExecutor` de Pareto e opção `Auto /analise pós-sessão`) e card de revisão `/analise` pós-sessão em cada ciclo.
+- **Integração Carbon Loop (`modules/dashboard/lib/carbon_loop.mjs` + `ls-bridge.json`):** pareamento *Zero-Config* com o [Agy-gemini-orchestrator](https://github.com/maliquem/Agy-gemini-orchestrator) — ponte automática `ls-bridge.json`, botão **Ligar/Desligar servidor** em 1 clique com verificação ao vivo em `/healthz`, cópia da **URL MCP** e do Pairing Code, detecção real de Tailscale Funnel + ativação em 1 clique, painel compacto de **Configuração Rápida** (`publicUrl`, `defaultExecutor` de Pareto e opção `Auto /analise pós-sessão`) e card de revisão `/analise` pós-sessão em cada ciclo.
 - **Controles, Configurações Rápidas e Diagnóstico:** liga/pausa `Model Router`, `Media Slim`, `Cache Guard` e `Inbox ai-memory`; ajusta limite de alerta do KV cache (`80K`–`200K`), borda máxima do Media Slim (`768px`–`1920px`) e teto do Router (`Hydrogen High` → `Neon High` → `Carbon High`); abre pastas de config/logs no Explorer; e copia relatório de diagnóstico (incluindo status do Carbon Loop) sem segredos em 1 clique.
 
 ### 2. Abrir no Windows (`modules/abrir-windows/` → `agy-toolkit_windows`)

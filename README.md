@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.2.1-3b82f6?style=flat-square" alt="Version 1.2.1" />
+  <img src="https://img.shields.io/badge/version-1.3.0-3b82f6?style=flat-square" alt="Version 1.3.0" />
   <img src="https://img.shields.io/badge/platform-Windows-0ea5e9?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
@@ -40,15 +40,21 @@ Switch seamlessly between **PT** and **EN** from the header toggle. When any dep
   <img src="assets/screenshots/monitor-pt-light.png" alt="AGY Toolkit Live Monitor — Light Theme (PT-BR) with Missing Dependencies Setup Banner" width="900" />
 </p>
 
-### Side-Pane Controls & Inline Windows Shortcuts Card
+### Side-Pane Controls, Carbon Loop & Inline Windows Shortcuts
 
 <table>
   <tr>
-    <td width="46%" align="center" valign="top">
+    <td width="48%" align="center" valign="top">
       <strong>Side-Pane Quick Controls &amp; Settings</strong><br/><br/>
       <img src="assets/screenshots/monitor-controls-en.png" alt="AGY Toolkit Controls and Quick Settings (420px side pane)" width="340" />
     </td>
-    <td width="54%" align="center" valign="top">
+    <td width="52%" align="center" valign="top">
+      <strong>Carbon Loop Tab (Live Cycles &amp; Post-Session <code>/analise</code>)</strong><br/><br/>
+      <img src="assets/screenshots/monitor-carbon-loop.png" alt="AGY Toolkit Carbon Loop Orchestrator Tab with Server Controls and Post-Session Review" width="370" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center" valign="top">
       <strong>Inline Chat Shortcuts (<code>abrir-windows</code>)</strong><br/><br/>
       <img src="assets/screenshots/windows-shortcuts.png" alt="Windows File and Folder Shortcuts Inline Card" width="520" />
       <br/><br/>
@@ -69,7 +75,7 @@ AGY Toolkit unifies **5 MCP servers**, **6 lifecycle hooks** (including `Session
 - **Live Environment (`modules/dashboard/lib/runtime.mjs`):** Reads local Antigravity state directly (`<5ms` cached) to display running/waiting build queue processes, active subagents (role, type, model, session), non-queued background tasks & timers, and the active Windows power plan / GPU lock status.
 - **Offline Session Metrics (`modules/dashboard/lib/transcript_metrics.mjs`):** Analyzes recent local `transcript.jsonl` files (`cache hit`, `turns / 10 ops`, `stalls >60s`, average tool return bytes) directly inside the Health pane and diagnostics output.
 - **Environment Health & Onboarding**: Verifies `ripgrep (rg)`, `fd`, `ripwire`, `ffmpeg`, `Python + Pillow`, `ai-memory hooks`, and `rtk config`. Displays an actionable banner + Health card button to launch the guided dependency installer whenever anything is missing.
-- **Carbon Loop Integration (`modules/dashboard/lib/carbon_loop.mjs` + `ls-bridge.json`):** Zero-config pairing with `Agy-gemini-orchestrator` — automatic Antigravity LS bridge (`ls-bridge.json`), one-click **Copy MCP URL** & pairing code, verified Tailscale Funnel detection + one-click activation, inline **Quick Setup** (`publicUrl`, Pareto `defaultExecutor`, and `Auto post-session /analise` toggle), and dedicated post-session `/analise` review card inside each cycle.
+- **Carbon Loop Integration (`modules/dashboard/lib/carbon_loop.mjs` + `ls-bridge.json`):** Zero-config pairing with [Agy-gemini-orchestrator](https://github.com/maliquem/Agy-gemini-orchestrator) — automatic Antigravity LS bridge (`ls-bridge.json`), one-click **Start/Stop server** with live `/healthz` online detection, **Copy MCP URL** & pairing code, verified Tailscale Funnel detection + one-click activation, inline **Quick Setup** (`publicUrl`, Pareto `defaultExecutor`, and `Auto post-session /analise` toggle), and dedicated post-session `/analise` review card inside each cycle.
 - **Quick Controls, Settings & Diagnostics**: Toggle `Model Router`, `Media Slim`, `Cache Guard`, and `Inbox ai-memory` live; tune KV cache warning threshold (`80K`–`200K`), Media Slim max image edge (`768px`–`1920px`), and Router max tier (`Hydrogen High` → `Neon High` → `Carbon High`); open config/log folders in Explorer; or copy a secret-redacted diagnostics report (including Carbon Loop status) in one click.
 
 ### 2. Windows Shortcuts (`modules/abrir-windows/` → `agy-toolkit_windows`)

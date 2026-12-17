@@ -1,6 +1,6 @@
 {
   "name": "agy-toolkit",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "description": "Unified Antigravity plugin suite (EN / PT-BR): live MCP App monitor, Windows shortcuts, model-router, media-slim, cache-guard & ai-memory inbox, dev-toolbox, recomp-lab, portable ripwire MCP, and workflow skills.",

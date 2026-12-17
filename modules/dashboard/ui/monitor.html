@@ -75,6 +75,7 @@
     .shell {
       display: flex;
       flex-direction: column;
+      width: 100%;
       min-height: 100%;
       padding: 12px;
       gap: 12px;
@@ -319,16 +320,17 @@
       background: var(--bg-2);
       border: 1px solid var(--bd-1);
       border-radius: 9px;
+      flex-wrap: wrap;
     }
     .tab {
-      flex: 1 1 0;
+      flex: 1 1 auto;
       appearance: none;
       cursor: pointer;
       border: 0;
       background: transparent;
       color: var(--tx-2);
       font-family: inherit;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
       padding: 6px 8px;
       border-radius: 7px;
@@ -858,7 +860,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px 8px;
+      flex-wrap: wrap;
       list-style: none;
     }
     .cl-box > summary::-webkit-details-marker { display: none; }
@@ -3316,7 +3319,7 @@
 
       try {
         const init = await sendRpc('ui/initialize', {
-          appInfo: { name: 'agy-toolkit-monitor', version: '1.2.1' },
+          appInfo: { name: 'agy-toolkit-monitor', version: '1.3.0' },
           appCapabilities: {},
           protocolVersion: '2026-01-26',
         });

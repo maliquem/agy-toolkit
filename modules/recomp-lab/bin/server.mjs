@@ -249,7 +249,7 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'recomp-lab', version: '1.2.1' },
+        serverInfo: { name: 'recomp-lab', version: '1.3.0' },
       });
     } else if (method === 'notifications/initialized') {
       // no-op

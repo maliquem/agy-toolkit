@@ -404,7 +404,7 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: params?.protocolVersion || '2025-03-26',
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'model-router', version: '1.2.1' },
+        serverInfo: { name: 'model-router', version: '1.3.0' },
       });
     } else if (method === 'notifications/initialized') {
       // No response required for notifications

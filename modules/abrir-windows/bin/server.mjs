@@ -223,7 +223,7 @@ function handleRequest(req) {
         result: {
           protocolVersion: params?.protocolVersion || '2025-03-26',
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'abrir-windows', version: '1.2.1' },
+          serverInfo: { name: 'abrir-windows', version: '1.3.0' },
         },
       });
     }
