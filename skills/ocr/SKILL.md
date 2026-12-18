@@ -7,7 +7,7 @@ description: Pipeline de OCR, tradução gráfica e conferência visual manual p
 
 Fluxo completo para identificar, traduzir, renderizar e aprovar visualmente texturas de jogos que contêm texto.
 
-## 1. Extração e OCR em 2 estágios (Subagentes `gemini-4-hydrogen`)
+## 1. Extração e OCR em 2 estágios (Subagentes `gemini-helium`)
 
 1. **Triagem e OCR padrão:** rode o OCR padrão (ETE / PaddleOCR) sobre todas as texturas candidatas, separando as que realmente têm texto (`sim/`) das sem texto.
 2. **Escalonamento para Qwen VL (casos difíceis):** toda textura com baixa confiança de OCR, kanji denso, fonte estilizada/caligráfica, baixa resolução ou fundo ruidoso vai para **Qwen VL** para leitura precisa.

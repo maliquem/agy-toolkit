@@ -1,6 +1,6 @@
 ---
 name: traducao
-description: Tradução e localização completa com alto valor de prosa e narrativa para jogos (incluindo varredura exaustiva de textos e pipeline de texturas com ETE, notebook Colab único offline SDXL + FLUX NF4, QA visual automático com retentativa via Gemini API, conferência HTML manual de outpainting e pacotes .zip prontos) ou qualquer outro texto. Suporta múltiplos idiomas simultâneos, Bíblia de Localização + Glossário, divisão de modelos (Carbon/Neon/Hydrogen), estimativa de créditos, pesquisa web e perguntas à usuária. Usar quando a usuária pedir tradução, localização, revisão de tradução ou pipeline completo de jogo (/traducao).
+description: Tradução e localização completa com alto valor de prosa e narrativa para jogos (incluindo varredura exaustiva de textos e pipeline de texturas com ETE, notebook Colab único offline SDXL + FLUX NF4, QA visual automático com retentativa via Gemini API, conferência HTML manual de outpainting e pacotes .zip prontos) ou qualquer outro texto. Suporta múltiplos idiomas simultâneos, Bíblia de Localização + Glossário, divisão de modelos (Carbon/Neon/Helium), estimativa de créditos, pesquisa web e perguntas à usuária. Usar quando a usuária pedir tradução, localização, revisão de tradução ou pipeline completo de jogo (/traducao).
 ---
 
 # Tradução e Localização Profissional
@@ -21,7 +21,7 @@ Antes de traduzir qualquer linha:
 
 ## 1. Varredura exaustiva de arquivos (obrigatória para jogos)
 
-**Modelo:** `gemini-4-hydrogen` (ou subagente `haiku`).
+**Modelo:** `gemini-helium` (ou subagente `haiku`).
 
 - Vasculhe **todo** o repositório/diretório de assets extraídos para **não deixar nenhum texto para trás**:
   - Diálogos, cutscenes, NPCs, sidequests.
@@ -58,11 +58,11 @@ Sempre processe **por cena completa com `Speaker ID`** (ou capítulo/seção int
 
 | Etapa / Papel | Modelo | Obrigatoriedade | Uso |
 | :--- | :--- | :--- | :--- |
-| Varredura de arquivos, inventário, menus/UI simples, checagem técnica | **`gemini-4-hydrogen`** | **Obrigatória** | Alto volume, mecânico, baixa alucinação |
+| Varredura de arquivos, inventário, menus/UI simples, checagem técnica | **`gemini-helium`** | **Obrigatória** | Alto volume, mecânico, baixa alucinação |
 | **Passo 1 — Fidelidade e intenção** (análise do original por cena, compartilhada entre idiomas) | **`gemini-4-neon`** | **Obrigatória (não pular)** | Garante que nuance, subtexto, sujeito oculto e *lore* não se percam |
 | **Passo 2 — Localizador literário** (grosso das cenas: NPCs, sidequests, diálogos gerais) | **`gemini-4-neon`** | **Obrigatória (não pular)** | Alta qualidade de prosa em volume (usa a saída do Passo 1 + Bíblia + Glossário) |
 | Bíblia/Glossário + **Passo 2** em **cenas-chave** (abertura, clímax, cutscenes principais, poemas, trocadilhos difíceis) | **`gemini-4-carbon`** | **Obrigatória nas cenas-chave** | Máxima prosa/nuance sem abusar do custo |
-| **Passo 3 — Auditor técnico e de consistência** (original vs. destino + Passo 1 + Glossário + tags/limites) | **`gemini-4-hydrogen`** | **Obrigatória (não pular)** | Confere 100% dos termos, `%s`/`{0}` e quebras de linha antes de aprovar a cena |
+| **Passo 3 — Auditor técnico e de consistência** (original vs. destino + Passo 1 + Glossário + tags/limites) | **`gemini-helium`** | **Obrigatória (não pular)** | Confere 100% dos termos, `%s`/`{0}` e quebras de linha antes de aprovar a cena |
 | **Passo 4 — Desempate cego** (somente quando houver conflito real entre Fidelidade e Localizador/Auditor) | **2× `gemini-4-neon` + 1× `gemini-4-carbon`** | **Por demanda** | 3 votos independentes (sem debate em manada); se continuar subjetivo/crítico, pergunta à usuária |
 
 ### Trava anti-atalho por cena (proibido pular ou fundir passos)
@@ -77,7 +77,7 @@ Sempre processe **por cena completa com `Speaker ID`** (ou capítulo/seção int
 ## 5. Passada global obrigatória e garantia de 100% de cobertura
 
 Ao terminar todas as cenas (**nenhuma das etapas abaixo pode ser pulada**):
-1. **`gemini-4-hydrogen` (obrigatória):** varredura mecânica em todos os arquivos do Inventário procurando:
+1. **`gemini-helium` (obrigatória):** varredura mecânica em todos os arquivos do Inventário procurando:
    - Textos esquecidos ou sobras no idioma original.
    - Tags/placeholders corrompidos ou linhas excedendo o limite da caixa.
    - Divergências contra o `glossario.md`.
@@ -92,7 +92,7 @@ Ao terminar todas as cenas (**nenhuma das etapas abaixo pode ser pulada**):
   - Salve **checkpoint em disco por cena e idioma** registrando explicitamente os estados dos **Passos 1, 2 e 3** (e **Passo 4** quando acionado) para poder pausar e retomar sem refazer o que já foi pago — e impedindo o script de marcar uma cena concluída se faltar algum passo obrigatório.
   - Prefira **Batch / Flex inference** em jogos inteiros ou lotes grandes; use chamadas paralelas normais em lotes curtos ou interativos.
 - **Alternativo — Direto no Claude:**
-  - Para textos menores ou revisão integrada ao repositório, use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-4-hydrogen` → `haiku`, `gemini-4-neon` → `sonnet`, `gemini-4-carbon` → `opus`), seguindo exatamente a mesma sequência travada (**Passo 1 → Passo 2 → Passo 3**, com **Passo 4** apenas sob conflito, e **Passada global** no fim).
+  - Para textos menores ou revisão integrada ao repositório, use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-helium` → `haiku`, `gemini-4-neon` → `sonnet`, `gemini-4-carbon` → `opus`), seguindo exatamente a mesma sequência travada (**Passo 1 → Passo 2 → Passo 3**, com **Passo 4** apenas sob conflito, e **Passada global** no fim).
 
 ## 7. Pipeline de Texturas, Upscale HD e Outpainting (Jogos)
 
@@ -118,7 +118,7 @@ Gere **um único notebook `.ipynb`** pronto para rodar com **Executar tudo** (`H
   - Proteções obrigatórias: `bleed_alpha_rgb` antes do upscale + canal alfa 4× separado em `LANCZOS`, `make_grid` múltiplo de 64 + `tile_weight` cosseno, `pipe.vae.enable_tiling()` e TF32.
   - **Ciclo recursivo de verificação + correção do Upscale:**
     1. **Transparência/alfa (obrigatória, 0 tokens):** valida modo `RGBA`, ausência de fundo sólido/halo e escala de alfa (incluindo alfa PS2); se falhar, reaplica `alpha_4x` (`LANCZOS` do original).
-    2. **QA Visual com agente Gemini API** (`ATIVAR_QA_GEMINI = True`, `MAX_RETENTATIVAS = 2`, usando `GEMINI_API_KEY` dos *Secrets* do Colab e **`gemini-4-hydrogen`**): compara lado a lado (`original` vs. `gerada`); se reprovar (artefato, rosto/olho deformado, texto borrado, emenda), **refaz automaticamente** (reduz `strength`, ex.: `0.30 → 0.18`, e na 2ª falha faz fallback para **ONNX 4× puro**) e **reverifica** até aprovar ou atingir `MAX_RETENTATIVAS` (casos residuais vão para `revisao_manual.md`).
+    2. **QA Visual com agente Gemini API** (`ATIVAR_QA_GEMINI = True`, `MAX_RETENTATIVAS = 2`, usando `GEMINI_API_KEY` dos *Secrets* do Colab e **`gemini-helium`**): compara lado a lado (`original` vs. `gerada`); se reprovar (artefato, rosto/olho deformado, texto borrado, emenda), **refaz automaticamente** (reduz `strength`, ex.: `0.30 → 0.18`, e na 2ª falha faz fallback para **ONNX 4× puro**) e **reverifica** até aprovar ou atingir `MAX_RETENTATIVAS` (casos residuais vão para `revisao_manual.md`).
 
 - **Etapa B — Outpainting 16:9 no MESMO notebook (DEPOIS do upscale):**
   - Libera VRAM do SDXL (`del pipe; gc.collect(); torch.cuda.empty_cache()`).

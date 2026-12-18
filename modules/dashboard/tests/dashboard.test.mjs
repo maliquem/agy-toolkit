@@ -797,7 +797,7 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
               title: 'Old approved',
               repo: 'C:\\src\\demo',
               repoName: 'demo',
-              executorModel: 'gemini-4-hydrogen-high',
+              executorModel: 'gemini-helium-high',
               status: 'approved',
               iteration: 1,
               maxIterations: 3,
@@ -1023,13 +1023,13 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
 
     const saved = saveCarbonLoopConfig({
       publicUrl: 'https://demo-box.tailnet.ts.net/',
-      defaultExecutor: 'hydrogen-high',
+      defaultExecutor: 'helium-high',
       maxIterations: 5,
       autoStartServer: true,
       autoAnalise: false,
     });
     assert.equal(saved.publicUrl, 'https://demo-box.tailnet.ts.net');
-    assert.equal(saved.defaultExecutor, 'hydrogen-high');
+    assert.equal(saved.defaultExecutor, 'helium-high');
     assert.equal(saved.maxIterations, 5);
     assert.equal(saved.autoStartServer, true);
     assert.equal(saved.autoAnalise, false);
@@ -1043,19 +1043,26 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
     assert.throws(() => saveCarbonLoopConfig({ maxIterations: 99 }), /maxIterations/);
     assert.throws(() => saveCarbonLoopConfig({ autoAnalise: 'yes' }), /autoAnalise/);
 
-    // Action dispatch via monitor.mjs normalizes legacy executors (neon-medium -> hydrogen-high, neon-xhigh -> neon-high, hydrogen-low -> hydrogen-medium)
+    // Action dispatch via monitor.mjs normalizes Helium & legacy executors (neon-medium/hydrogen-high -> helium-high, neon-xhigh -> neon-high, helium-low/hydrogen-low -> helium-medium)
     const actRes = await runDashboardAction('save_carbon_config', {
       carbonConfig: { publicUrl: '', defaultExecutor: 'neon-medium', autoAnalise: true },
     });
     assert.equal(actRes.ok, true);
     assert.equal(actRes.restarted, false);
     assert.equal(actRes.restartDeferred, false);
-    assert.equal(actRes.config.defaultExecutor, 'hydrogen-high');
+    assert.equal(actRes.config.defaultExecutor, 'helium-high');
     assert.equal(actRes.config.publicUrl, '');
     assert.equal(actRes.config.autoAnalise, true);
-    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'hydrogen-high');
+    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'helium-high');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'neon-xhigh' }).defaultExecutor, 'neon-high');
-    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-low' }).defaultExecutor, 'hydrogen-medium');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'helium-low' }).defaultExecutor, 'helium-medium');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'helium-mid' }).defaultExecutor, 'helium-medium');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'gemini-helium-high' }).defaultExecutor, 'helium-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-high' }).defaultExecutor, 'helium-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-medium' }).defaultExecutor, 'helium-medium');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-mid' }).defaultExecutor, 'helium-medium');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-low' }).defaultExecutor, 'helium-medium');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'gemini-4-hydrogen-high' }).defaultExecutor, 'helium-high');
 
     // Online server with an executing cycle defers automatic restart on publicUrl change
     const execHealthSrv = http.createServer((req, res) => {
@@ -1097,11 +1104,16 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
       fs.rmSync(path.join(tmp, 'state.json'), { force: true });
     }
 
-    // Legacy config.json on disk normalizes executor and defaults autoAnalise=true
+    // Legacy config.json on disk normalizes executor (neon-mid & hydrogen-*) and defaults autoAnalise=true
     fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'neon-mid' }), 'utf8');
     const legacyLoaded = loadCarbonLoopConfig();
-    assert.equal(legacyLoaded.defaultExecutor, 'hydrogen-high');
+    assert.equal(legacyLoaded.defaultExecutor, 'helium-high');
     assert.equal(legacyLoaded.autoAnalise, true);
+
+    fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'hydrogen-medium' }), 'utf8');
+    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'helium-medium');
+    fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'hydrogen-high' }), 'utf8');
+    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'helium-high');
 
     // 2. Tailscale Funnel false-positive filter
     assert.equal(isFunnelActiveForPort('No serve config\n', 4877), false);
@@ -1512,7 +1524,7 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
 
     // save_carbon_config with restartIfOnline=true restarts server cleanly when publicUrl changes
     const savedRestart = await runDashboardAction('save_carbon_config', {
-      carbonConfig: { publicUrl: 'https://updated-host.ts.net', defaultExecutor: 'hydrogen-high' },
+      carbonConfig: { publicUrl: 'https://updated-host.ts.net', defaultExecutor: 'helium-high' },
       restartIfOnline: true,
     });
     assert.equal(savedRestart.ok, true);
@@ -1592,6 +1604,50 @@ process.on('SIGTERM', () => srv.close(() => process.exit(0)));
     else process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsTok;
     if (prevDisableTs === undefined) delete process.env.AGY_DISABLE_TAILSCALE_PROBE;
     else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevDisableTs;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('17. install.ps1 Sync-DirectoryContents removes nested/stale files without nesting and Stop-PluginNodeProcesses matches forward slashes', () => {
+  const pwshVer = spawnSync('pwsh', ['--version'], { encoding: 'utf8', timeout: 5000 });
+  if (pwshVer.status !== 0) return;
+
+  const tmp = makeTempDir('agy-sync-');
+  try {
+    const installPs1 = path.resolve(__dirname, '..', '..', '..', 'scripts', 'install.ps1');
+    const srcMods = path.join(tmp, 'src', 'modules');
+    const destMods = path.join(tmp, 'dest', 'modules');
+
+    fs.mkdirSync(path.join(srcMods, 'dashboard', 'ui'), { recursive: true });
+    fs.writeFileSync(path.join(srcMods, 'dashboard', 'ui', 'monitor.html'), '<h1>new</h1>', 'utf8');
+
+    // Simulate broken previous layout: nested modules/modules + obsolete file + file-vs-dir conflict
+    fs.mkdirSync(path.join(destMods, 'modules', 'dashboard', 'ui'), { recursive: true });
+    fs.writeFileSync(path.join(destMods, 'modules', 'dashboard', 'ui', 'monitor.html'), 'old-nested', 'utf8');
+    fs.writeFileSync(path.join(destMods, 'obsolete.txt'), 'stale', 'utf8');
+    fs.writeFileSync(path.join(destMods, 'dashboard'), 'file-blocking-dir', 'utf8');
+
+    const ps = `
+      $tokens = $null; $errors = $null
+      $ast = [System.Management.Automation.Language.Parser]::ParseFile('${installPs1.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors)
+      foreach ($name in @('Remove-SafePath', 'Sync-DirectoryContents', 'Stop-PluginNodeProcesses')) {
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+        if ($null -eq $fn) { throw "Missing function $name" }
+        Invoke-Expression $fn.Extent.Text
+      }
+      Sync-DirectoryContents -SourceDir '${srcMods.replace(/'/g, "''")}' -DestDir '${destMods.replace(/'/g, "''")}'
+      $selfFailed = $false
+      try { Sync-DirectoryContents -SourceDir '${srcMods.replace(/'/g, "''")}' -DestDir '${srcMods.replace(/'/g, "''")}' } catch { $selfFailed = $true }
+      $fwdMatch = ('node C:/Users/x/.gemini/config/plugins/agy-toolkit/modules/model-router/bin/server.mjs') -match '[\\/]\\.gemini[\\/]config[\\/]plugins[\\/](agy-toolkit)[\\/]'
+      Write-Output "SELF_FAILED=$selfFailed;FWD_MATCH=$fwdMatch"
+    `;
+    const proc = spawnSync('pwsh', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 8000 });
+    assert.equal(proc.status, 0, proc.stderr);
+    assert.match(proc.stdout, /SELF_FAILED=True;FWD_MATCH=True/);
+    assert.equal(fs.readFileSync(path.join(destMods, 'dashboard', 'ui', 'monitor.html'), 'utf8'), '<h1>new</h1>');
+    assert.equal(fs.existsSync(path.join(destMods, 'modules')), false);
+    assert.equal(fs.existsSync(path.join(destMods, 'obsolete.txt')), false);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -26,25 +26,29 @@ const ACTIVE_STATUSES = new Set(['executing', 'awaiting_review', 'changes_reques
 const TERMINAL_STATUSES = new Set(['approved', 'stopped', 'failed']);
 export const VALID_CARBON_EXECUTORS = Object.freeze([
   'neon-high',
-  'hydrogen-high',
-  'hydrogen-medium',
+  'helium-high',
+  'helium-medium',
 ]);
 const EXECUTOR_ALIASES = Object.freeze({
   'neon-high': 'neon-high',
   'neon-xhigh': 'neon-high',
   neon: 'neon-high',
-  'neon-medium': 'hydrogen-high',
-  'neon-mid': 'hydrogen-high',
-  'hydrogen-high': 'hydrogen-high',
-  'hydrogen-medium': 'hydrogen-medium',
-  'hydrogen-mid': 'hydrogen-medium',
-  'hydrogen-low': 'hydrogen-medium',
-  'neon-low': 'hydrogen-medium',
+  'neon-medium': 'helium-high',
+  'neon-mid': 'helium-high',
+  'helium-high': 'helium-high',
+  'helium-medium': 'helium-medium',
+  'helium-mid': 'helium-medium',
+  'helium-low': 'helium-medium',
+  'neon-low': 'helium-medium',
+  'hydrogen-high': 'helium-high',
+  'hydrogen-medium': 'helium-medium',
+  'hydrogen-mid': 'helium-medium',
+  'hydrogen-low': 'helium-medium',
 });
 
 export function normalizeCarbonExecutor(raw, { strict = false } = {}) {
   const rawStr = String(raw || '').trim();
-  const key = rawStr.toLowerCase().replace(/^gemini-4-/, '');
+  const key = rawStr.toLowerCase().replace(/^gemini-(?:4-)?/, '');
   if (Object.hasOwn(EXECUTOR_ALIASES, key)) {
     return EXECUTOR_ALIASES[key];
   }

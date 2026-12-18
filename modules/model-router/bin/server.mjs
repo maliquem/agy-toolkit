@@ -4,6 +4,8 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import {
   TIERS,
+  TRANSLATION_OPUS,
+  TRANSLATION_SONNET,
   VALID_MODEL_IDS,
   appendRoutingLog,
   getLogFilePath,
@@ -218,7 +220,7 @@ async function handleOpenSession(args) {
       kind: 'session_mcp',
       config: cfg,
     });
-    chosenModelId = routing.modelId || 'gemini-4-hydrogen-medium';
+    chosenModelId = routing.modelId || 'gemini-helium-medium';
   }
 
   const initialBridge =
@@ -344,6 +346,11 @@ function handleRoutingStats(limit = 15) {
         modelId: t.modelId,
         subagent: t.subagentModel,
         purpose: lang === 'en' ? t.purposeEn || t.purpose : t.purpose,
+      })),
+      translationReference: [TRANSLATION_SONNET, TRANSLATION_OPUS].map((t) => ({
+        modelId: t.modelId,
+        subagent: t.subagentModel,
+        purpose: lang === 'en' ? t.purposeEn : t.purpose,
       })),
     };
   }

@@ -1,6 +1,6 @@
 ---
 name: traducao
-description: Tradução e localização completa com alto valor de prosa e narrativa para jogos (incluindo varredura exaustiva de textos e pipeline de texturas com ETE, notebook Colab único offline SDXL + FLUX NF4, QA visual automático com retentativa via Gemini API, conferência HTML manual de outpainting e pacotes .zip prontos) ou qualquer outro texto. Suporta múltiplos idiomas simultâneos, Bíblia de Localização + Glossário, divisão de modelos (Carbon/Neon/Hydrogen), estimativa de créditos, pesquisa web e perguntas à usuária. Usar quando a usuária pedir tradução, localização, revisão de tradução ou pipeline completo de jogo (/traducao).
+description: Tradução e localização completa com alto valor de prosa e narrativa para jogos (incluindo varredura exaustiva de textos e pipeline de texturas com ETE, notebook Colab único offline SDXL + FLUX NF4, QA visual automático com retentativa via Gemini API, conferência HTML manual de outpainting e pacotes .zip prontos) ou qualquer outro texto. Suporta múltiplos idiomas simultâneos, Bíblia de Localização + Glossário, divisão de modelos (Carbon/Neon/Helium), estimativa de créditos, pesquisa web e perguntas à usuária. Usar quando a usuária pedir tradução, localização, revisão de tradução ou pipeline completo de jogo (/traducao).
 ---
 
 # Tradução e Localização Profissional
@@ -21,7 +21,7 @@ Antes de traduzir qualquer linha:
 
 ## 1. Varredura exaustiva de arquivos (obrigatória para jogos)
 
-**Modelo:** `gemini-4-hydrogen` (ou subagente local `flash`/`hydrogen`).
+**Modelo:** `gemini-helium` (ou subagente local `flash`/`helium`).
 
 - Vasculhe **todo** o repositório/diretório de assets extraídos para **não deixar nenhum texto para trás**:
   - Diálogos, cutscenes, NPCs, sidequests.
@@ -58,11 +58,11 @@ Sempre processe **por cena completa com `Speaker ID`** (ou capítulo/seção int
 
 | Etapa / Papel | Modelo | Obrigatoriedade | Uso |
 | :--- | :--- | :--- | :--- |
-| Varredura de arquivos, inventário, menus/UI simples, checagem técnica | **`gemini-4-hydrogen`** | **Obrigatória** | Alto volume, mecânico, baixa alucinação |
+| Varredura de arquivos, inventário, menus/UI simples, checagem técnica | **`gemini-helium`** | **Obrigatória** | Alto volume, mecânico, baixa alucinação |
 | **Passo 1 — Fidelidade e intenção** (análise do original por cena, compartilhada entre idiomas) | **`gemini-4-neon`** | **Obrigatória (não pular)** | Garante que nuance, subtexto, sujeito oculto e *lore* não se percam |
 | **Passo 2 — Localizador literário** (grosso das cenas: NPCs, sidequests, diálogos gerais) | **`gemini-4-neon`** | **Obrigatória (não pular)** | Alta qualidade de prosa em volume (usa a saída do Passo 1 + Bíblia + Glossário) |
 | Bíblia/Glossário + **Passo 2** em **cenas-chave** (abertura, clímax, cutscenes principais, poemas, trocadilhos difíceis) | **`gemini-4-carbon`** | **Obrigatória nas cenas-chave** | Máxima prosa/nuance sem abusar do custo |
-| **Passo 3 — Auditor técnico e de consistência** (original vs. destino + Passo 1 + Glossário + tags/limites) | **`gemini-4-hydrogen`** | **Obrigatória (não pular)** | Confere 100% dos termos, `%s`/`{0}` e quebras de linha antes de aprovar a cena |
+| **Passo 3 — Auditor técnico e de consistência** (original vs. destino + Passo 1 + Glossário + tags/limites) | **`gemini-helium`** | **Obrigatória (não pular)** | Confere 100% dos termos, `%s`/`{0}` e quebras de linha antes de aprovar a cena |
 | **Passo 4 — Desempate cego** (somente quando houver conflito real entre Fidelidade e Localizador/Auditor) | **2× `gemini-4-neon` + 1× `gemini-4-carbon`** | **Por demanda** | 3 votos independentes (sem debate em manada); se continuar subjetivo/crítico, pergunta à usuária |
 
 ### Trava anti-atalho por cena (proibido pular ou fundir passos)
@@ -77,7 +77,7 @@ Sempre processe **por cena completa com `Speaker ID`** (ou capítulo/seção int
 ## 5. Passada global obrigatória e garantia de 100% de cobertura
 
 Ao terminar todas as cenas (**nenhuma das etapas abaixo pode ser pulada**):
-1. **`gemini-4-hydrogen` (obrigatória):** varredura mecânica em todos os arquivos do Inventário procurando:
+1. **`gemini-helium` (obrigatória):** varredura mecânica em todos os arquivos do Inventário procurando:
    - Textos esquecidos ou sobras no idioma original.
    - Tags/placeholders corrompidos ou linhas excedendo o limite da caixa.
    - Divergências contra o `glossario.md`.
@@ -98,8 +98,8 @@ Ao terminar todas as cenas (**nenhuma das etapas abaixo pode ser pulada**):
 
 Sempre que o projeto for um jogo com texturas/assets gráficos (quando aplicável ou solicitado; **OCR e tradução gráfica de texturas com texto ficam na skill `/ocr`**):
 
-### 7.1 Extração e classificação com ETE (Subagentes `gemini-4-hydrogen`)
-- Delegue a **subagentes `gemini-4-hydrogen`** a extração completa das texturas do jogo usando o **ETE** (`ete-cli`).
+### 7.1 Extração e classificação com ETE (Subagentes `gemini-helium`)
+- Delegue a **subagentes `gemini-helium`** a extração completa das texturas do jogo usando o **ETE** (`ete-cli`).
 - Classifique **100% das texturas extraídas** no `inventario.md` preservando a estrutura de pastas e manifestos do ETE:
   1. **Todas as texturas do jogo entram no Upscale HD 4×.**
   2. **Marcação de Outpainting pós-upscale (`manifest_outpaint_169.json`):** identificar e listar explicitamente quais texturas (cenas/ilustrações 2D 4:3 → 16:9) devem passar pelo outpainting **depois** de concluído o upscale 4×.
@@ -118,7 +118,7 @@ Gere **um único notebook `.ipynb`** pronto para rodar com **Executar tudo** (`H
   - Proteções obrigatórias: `bleed_alpha_rgb` antes do upscale + canal alfa 4× separado em `LANCZOS`, `make_grid` múltiplo de 64 + `tile_weight` cosseno, `pipe.vae.enable_tiling()` e TF32.
   - **Ciclo recursivo de verificação + correção do Upscale:**
     1. **Transparência/alfa (obrigatória, 0 tokens):** valida modo `RGBA`, ausência de fundo sólido/halo e escala de alfa (incluindo alfa PS2); se falhar, reaplica `alpha_4x` (`LANCZOS` do original).
-    2. **QA Visual com agente Gemini API** (`ATIVAR_QA_GEMINI = True`, `MAX_RETENTATIVAS = 2`, usando `GEMINI_API_KEY` dos *Secrets* do Colab e **`gemini-4-hydrogen`**): compara lado a lado (`original` vs. `gerada`); se reprovar (artefato, rosto/olho deformado, texto borrado, emenda), **refaz automaticamente** (reduz `strength`, ex.: `0.30 → 0.18`, e na 2ª falha faz fallback para **ONNX 4× puro**) e **reverifica** até aprovar ou atingir `MAX_RETENTATIVAS` (casos residuais vão para `revisao_manual.md`).
+    2. **QA Visual com agente Gemini API** (`ATIVAR_QA_GEMINI = True`, `MAX_RETENTATIVAS = 2`, usando `GEMINI_API_KEY` dos *Secrets* do Colab e **`gemini-helium`**): compara lado a lado (`original` vs. `gerada`); se reprovar (artefato, rosto/olho deformado, texto borrado, emenda), **refaz automaticamente** (reduz `strength`, ex.: `0.30 → 0.18`, e na 2ª falha faz fallback para **ONNX 4× puro**) e **reverifica** até aprovar ou atingir `MAX_RETENTATIVAS` (casos residuais vão para `revisao_manual.md`).
 
 - **Etapa B — Outpainting 16:9 no MESMO notebook (DEPOIS do upscale):**
   - Libera VRAM do SDXL (`del pipe; gc.collect(); torch.cuda.empty_cache()`).
@@ -132,10 +132,10 @@ Gere **um único notebook `.ipynb`** pronto para rodar com **Executar tudo** (`H
   - **NVMe local + Checkpoints ZIP em lote no Drive:** grava no SSD local e salva `ckpt_*.zip` (`ZIP_STORED`) no Drive periodicamente (ex.: a cada 250 texturas para upscale e a cada lote no outpainting); ao reconectar, pula tudo que já está aprovado nos checkpoints.
   - **Guia rápido anti-erro na célula 1 (Markdown):** qual GPU escolher + tempo estimado, aviso de que mensagens vermelhas do `pip` sobre `datasets`/`huggingface-hub` são inofensivas, espera pela sincronização do Drive, configuração de `GEMINI_API_KEY` nos Secrets do Colab (se ausente, pula QA sem travar) e retomada simples com *Executar tudo*.
 
-### 7.3 Pacote `.zip` leve das texturas e Revisão Final Pós-Colab (`gemini-4-hydrogen`)
+### 7.3 Pacote `.zip` leve das texturas e Revisão Final Pós-Colab (`gemini-helium`)
 - Gerar o **`.zip` das texturas do jogo** (leve — **sem modelos**, contendo apenas `texturas/` + manifestos do ETE + `manifest_outpaint_169.json`) pronto para subir no Drive junto com o `.ipynb` único.
 - Ao entregar os arquivos (`.ipynb` e `.zip`), chamar `mostrar_atalhos` (`agy-toolkit_windows`) para abrir a pasta direto no Windows Explorer.
-- **Nova revisão completa na volta (Subagente `gemini-4-hydrogen`):** depois de baixar o `<jogo>_hd_pronto.zip` do Drive, rodar um subagente `gemini-4-hydrogen` para auditar **tudo que voltou do Colab** antes da reinserção no jogo:
+- **Nova revisão completa na volta (Subagente `gemini-helium`):** depois de baixar o `<jogo>_hd_pronto.zip` do Drive, rodar um subagente `gemini-helium` para auditar **tudo que voltou do Colab** antes da reinserção no jogo:
   - 100% das transparências/canal alfa (modo `RGBA`, proporção de pixels transparentes, halos nas bordas).
   - Cobertura de 100% contra o manifesto do ETE (nenhuma textura faltando).
   - Conferência de que todas as texturas marcadas em `manifest_outpaint_169.json` receberam outpainting 16:9 sem alterar o centro 4× e revisão de qualquer item em `revisao_manual.md`.

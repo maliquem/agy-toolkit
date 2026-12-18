@@ -9,21 +9,21 @@ import path from 'node:path';
 export const TIERS = [
   {
     index: 0,
-    modelId: 'gemini-4-hydrogen-medium',
-    family: 'hydrogen',
+    modelId: 'gemini-helium-medium',
+    family: 'helium',
     effort: 'medium',
     subagentModel: 'flash',
-    label: 'Hydrogen Medium',
+    label: 'Helium Medium',
     purpose: 'Leituras, buscas, listagens, resumos de log, ajustes triviais, QA visual de screenshots, browser e tarefas focadas (1-2 arquivos)',
     purposeEn: 'Lookups, listings, log summaries, trivial edits, visual UI screenshot QA, browser automation, and focused tasks (1-2 files)',
   },
   {
     index: 1,
-    modelId: 'gemini-4-hydrogen-high',
-    family: 'hydrogen',
+    modelId: 'gemini-helium-high',
+    family: 'helium',
     effort: 'high',
     subagentModel: 'flash',
-    label: 'Hydrogen High',
+    label: 'Helium High',
     purpose: 'Features multi-arquivo (3-8 arquivos), algoritmos/parsers, testes unitários/integração, pipelines VWF/ETE, ferramentas CLI/MCP e refactors médios',
     purposeEn: 'Multi-file features (3-8 files), non-trivial algorithms/parsers, unit/integration tests, VWF/ETE pipelines, CLI/MCP tools, and medium refactors',
   },
@@ -34,8 +34,8 @@ export const TIERS = [
     effort: 'high',
     subagentModel: 'pro',
     label: 'Neon High',
-    purpose: 'Sistemas críticos (recomp/Vulkan/GS/SPU2/concorrência/WAL/MVCC/ISO), segurança/arquitetura, causa raiz difícil, Bíblia/Glossário e revisões/estudos profundos (/analise, /watcher, /auditoria, /desempenho)',
-    purposeEn: 'Critical systems (recomp/Vulkan/GS/SPU2/concurrency/WAL/MVCC/ISO), security/architecture, hard root-cause debugging, localization bible/glossary, and deep reviews/studies (/analise, /watcher, /auditoria, /desempenho)',
+    purpose: 'Sistemas críticos (recomp/Vulkan/GS/SPU2/concorrência/WAL/MVCC/ISO), segurança/arquitetura, causa raiz difícil, fallback de tradução Claude e revisões/estudos profundos (/analise, /watcher, /auditoria, /desempenho)',
+    purposeEn: 'Critical systems (recomp/Vulkan/GS/SPU2/concurrency/WAL/MVCC/ISO), security/architecture, hard root-cause debugging, Claude translation fallback, and deep reviews/studies (/analise, /watcher, /auditoria, /desempenho)',
   },
   {
     index: 3,
@@ -49,9 +49,38 @@ export const TIERS = [
   },
 ];
 
+export const TRANSLATION_SONNET = {
+  modelId: 'claude-sonnet-5-5-high',
+  family: 'sonnet',
+  effort: 'high',
+  subagentModel: 'pro',
+  label: 'Claude Sonnet High (Translation)',
+  purpose: 'Tradução literária em lote (Passos 1-3, gametrans, diálogos/cenas e revisão editorial/vozes)',
+  purposeEn: 'Batch literary translation (Steps 1-3, gametrans scenes/dialogues, and editorial/voice review)',
+};
+
+export const TRANSLATION_OPUS = {
+  modelId: 'claude-opus-5-5-high',
+  family: 'opus',
+  effort: 'high',
+  subagentModel: 'pro',
+  label: 'Claude Opus High (Translation Master)',
+  purpose: 'Bíblia de Localização, Glossário da série/jogo, cenas-chave (abertura/clímax/poemas/trocadilhos) e desempate Passo 4',
+  purposeEn: 'Localization Bible, series/game Glossary, key scenes (opening/climax/poetry/puns), and Step 4 tie-breaker',
+};
+
+export function isClaudeModelName(modelName) {
+  const s = String(modelName || '').toLowerCase();
+  return s.includes('opus') || s.includes('sonnet') || s.includes('claude');
+}
+
 export const VALID_MODEL_IDS = new Set([
   ...TIERS.map((t) => t.modelId),
+  'gemini-helium-low',
+  'gemini-helium-xhigh',
   'gemini-4-hydrogen-low',
+  'gemini-4-hydrogen-medium',
+  'gemini-4-hydrogen-high',
   'gemini-4-hydrogen-xhigh',
   'gemini-4-neon-low',
   'gemini-4-neon-medium',
@@ -77,6 +106,8 @@ export const DEFAULT_USER_CONFIG = {
   minTier: 0,
   maxTier: 2, // Pareto cap at Neon High; Carbon High (index 3) remains strictly opt-in
   allowCarbonOnExplicitRequest: true,
+  allowClaudeForTranslation: true,
+  claudeQuotaExhausted: false,
   logDecisions: true,
 };
 
@@ -110,6 +141,8 @@ export function loadRouterConfig() {
     const merged = { ...DEFAULT_USER_CONFIG, ...raw };
     merged.minTier = normalizeRouterTier(merged.minTier, DEFAULT_USER_CONFIG.minTier, { role: 'min' });
     merged.maxTier = normalizeRouterTier(merged.maxTier, DEFAULT_USER_CONFIG.maxTier, { role: 'max' });
+    merged.allowClaudeForTranslation = merged.allowClaudeForTranslation !== false;
+    merged.claudeQuotaExhausted = Boolean(merged.claudeQuotaExhausted);
     return merged;
   } catch {
     return { ...DEFAULT_USER_CONFIG };
@@ -154,10 +187,17 @@ export function appendRoutingLog(entry) {
 export function inferSubagentTierFromModelName(modelName) {
   const s = String(modelName || '').toLowerCase();
   if (!s || s === 'inherit' || s === 'auto') return '';
-  if (s.includes('flash_lite') || s.includes('flash-lite') || s.includes('hydrogen-low') || s.includes('hydrogen_low')) {
+  if (
+    s.includes('flash_lite') ||
+    s.includes('flash-lite') ||
+    s.includes('helium-low') ||
+    s.includes('helium_low') ||
+    s.includes('hydrogen-low') ||
+    s.includes('hydrogen_low')
+  ) {
     return 'flash_lite';
   }
-  if (s === 'flash' || s.includes('hydrogen')) {
+  if (s === 'flash' || s.includes('helium') || s.includes('hydrogen')) {
     return 'flash';
   }
   if (s === 'pro' || s.includes('neon') || s.includes('carbon') || s.includes('opus') || s.includes('sonnet') || s.includes('orchestrator')) {

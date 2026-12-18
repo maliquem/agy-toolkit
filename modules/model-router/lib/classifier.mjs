@@ -1,4 +1,12 @@
-import { TIERS, inferSubagentTierFromModelName, loadRouterConfig, normalizeRouterTier } from './catalog.mjs';
+import {
+  TIERS,
+  TRANSLATION_OPUS,
+  TRANSLATION_SONNET,
+  inferSubagentTierFromModelName,
+  isClaudeModelName,
+  loadRouterConfig,
+  normalizeRouterTier,
+} from './catalog.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
 
 export function normalizeText(raw) {
@@ -33,10 +41,19 @@ const CARBON_OVERRIDE_RE =
 
 // Signals that the user in the parent chat explicitly ordered a fixed-model A/B comparison.
 const BENCHMARK_USER_RE =
-  /\b(teste\s*a\/?b|a\/?b\s+test|comparar?\s+modelos?|compare\s+models?|model\s+(?:comparison|benchmark)|benchmark\s+models?|rod[ae]r?\s+com\s+(?:o\s+)?(?:modelo\s+)?(?:neon|hydrogen|carbon|flash|pro)|run\s+with\s+(?:the\s+)?(?:model\s+)?(?:neon|hydrogen|carbon|flash|pro)|tabela\s+(?:completa\s+)?das\s+\d+\s+sessoes|setar\s+o\s+modelo|set\s+the\s+model)\b/;
+  /\b(teste\s*a\/?b|a\/?b\s+test|comparar?\s+modelos?|compare\s+models?|model\s+(?:comparison|benchmark)|benchmark\s+(?:de\s+)?modelos?|benchmark\s+models?)\b/;
 
 function msg(lang, pt, en) {
   return lang === 'en' ? en : pt;
+}
+
+function inferEffectiveRequestedSubagent(kind, requestedModel, parentModel) {
+  if (kind !== 'subagent') return '';
+  const reqLower = String(requestedModel || '').toLowerCase();
+  if (!reqLower || reqLower === 'inherit') {
+    return inferSubagentTierFromModelName(parentModel);
+  }
+  return inferSubagentTierFromModelName(reqLower) || reqLower;
 }
 
 export function shouldSkipRouting({ prompt, typeName, lastUserInput, lang = resolveLanguage() }) {
@@ -90,6 +107,7 @@ export function classifyTask(input = {}) {
   if (!cfg.enabled || skipCheck.skip) {
     return {
       skipped: true,
+      isTranslation: false,
       skipReason: !cfg.enabled
         ? msg(lang, 'model-router desativado na configuração', 'model-router disabled in config')
         : skipCheck.reason,
@@ -102,11 +120,12 @@ export function classifyTask(input = {}) {
     };
   }
 
-  // Dedicated rule for built-in browser subagent: always uses TIERS[0] (Hydrogen Medium / flash).
+  // Dedicated rule for built-in browser subagent: always uses TIERS[0] (Helium Medium / flash).
   if (typeName === 'browser') {
     const chosenTier = TIERS[0];
     return {
       skipped: false,
+      isTranslation: false,
       tierIndex: chosenTier.index,
       modelId: chosenTier.modelId,
       family: chosenTier.family,
@@ -117,8 +136,8 @@ export function classifyTask(input = {}) {
       reasons: [
         msg(
           lang,
-          'Subagente browser segue padrão flash (Hydrogen Medium) sem escalar para pro',
-          'Browser subagent follows flash (Hydrogen Medium) default without escalating to pro',
+          'Subagente browser segue padrão flash (Helium Medium) sem escalar para pro',
+          'Browser subagent follows flash (Helium Medium) default without escalating to pro',
         ),
       ],
     };
@@ -129,7 +148,7 @@ export function classifyTask(input = {}) {
   const normRole = normalizeText(rawRole);
   const combined = `${normRole}\n${normPrompt}`.trim();
 
-  let score = 0; // Baseline -> Hydrogen Medium (TIERS[0])
+  let score = 0; // Baseline -> Helium Medium (TIERS[0])
   let floorTier = 0;
   let ceilingTier = 3;
   let hardCeilingTier = 3;
@@ -162,6 +181,10 @@ export function classifyTask(input = {}) {
   const codeRewriteIntent = hasAny(combined, [
     /\b(?:(?:implement|refator|reescrev|redesenh)\w*|rewrite|corrig\w*\s+(?:codigo|shader|vulkan|deadlock)|fix\s+(?:code|shader|vulkan|deadlock)|patch\s+c\+\+)\b/,
   ]);
+  const codeBuildOrRefactorIntent = hasAny(combined, [
+    /\b(?:(?:implement|refator|redesenh)\w*|corrig\w*\s+(?:codigo|shader|vulkan|deadlock)|fix\s+(?:code|shader|vulkan|deadlock)|patch\s+c\+\+)\b/,
+    /\b(?:reescrev\w*|rewrite)\s+(?:o\s+|a\s+|os\s+|as\s+|the\s+|this\s+)?(?:codigo|code|script|funcao|function|metodo|method|classe|class|modulo|module|hook|parser|codec|pipeline|shader|engine|sistema|system|arquitetura|architecture|teste|tests?)\b/,
+  ]);
 
   const extremeSystems = hasAny(combined, [
     /\b(psxrecomp|ps2recomp|recomp(?:ilacao|iler)?|dynarec|jit|llvm|mips|r3000a?|r5900|vu0|vu1|spu2|vulkan|spir-?v|glsl|hlsl|wgsl|shader|dma\s+channel|interrupt|vram|bin\/cue|lba|edc\/?ecc|ecc\/edc|endianness|unsafe\s+rust|assembly|inline\s+asm)\b/,
@@ -169,7 +192,7 @@ export function classifyTask(input = {}) {
   ]);
 
   const explicitFlashRequest =
-    /^(?:flash|flash_lite|flash-lite)$/i.test(requestedModel.trim()) || /hydrogen/i.test(requestedModel);
+    /^(?:flash|flash_lite|flash-lite)$/i.test(requestedModel.trim()) || /(?:helium|hydrogen)/i.test(requestedModel);
 
   // 1. Subagent Type & Workspace Context
   if (typeName === 'research') {
@@ -177,7 +200,7 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, 'type=research (somente leitura)', 'type=research (read-only)'));
     const criticalSystemsResearch = extremeSystems && !readOnlyLookup && !uiVisualCheck && !explicitFlashRequest;
     if (!deepAuditOrRootCause && !criticalSystemsResearch) {
-      hardCeilingTier = Math.min(hardCeilingTier, 1); // Keep routine read-only research on flash (Hydrogen Medium/High)
+      hardCeilingTier = Math.min(hardCeilingTier, 1); // Keep routine read-only research on flash (Helium Medium/High)
     }
   }
   if (workspace === 'share' || workspace === 'branch') {
@@ -191,7 +214,7 @@ export function classifyTask(input = {}) {
     );
   }
 
-  // 2. Trivial / Read-only / Mechanical Signals -> Hydrogen Medium (TIERS[0])
+  // 2. Trivial / Read-only / Mechanical Signals -> Helium Medium (TIERS[0])
   if (readOnlyLookup && !writeIntent && !deepAuditOrRootCause) {
     score -= 3;
     ceilingTier = Math.min(ceilingTier, 0);
@@ -208,7 +231,7 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, 'ajuste mecânico trivial', 'trivial mechanical fix'));
   }
 
-  // 3. UI / Image / Screenshot Visual Inspection (Hydrogen Medium/High — never pro)
+  // 3. UI / Image / Screenshot Visual Inspection (Helium Medium/High — never pro)
   // Review/watcher briefs that merely mention checking visual QA evidence must NOT be capped at flash.
   if (uiVisualCheck && !codeRewriteIntent && !workflowReviewOrPerf) {
     ceilingTier = Math.min(ceilingTier, 1);
@@ -216,7 +239,7 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, 'verificação/inspeção visual (teto flash)', 'visual inspection / UI QA (flash cap)'));
   }
 
-  // 4. Standard Feature / Testing / Refactoring Signals -> Hydrogen High (TIERS[1])
+  // 4. Standard Feature / Testing / Refactoring Signals -> Helium High (TIERS[1])
   if (hasAny(combined, [/\b(unit\s+tests?|teste\s+unitario|testes\s+unitarios|integration\s+tests?|teste\s+de\s+integracao|playwright|smoke\s+test|e2e)\b/])) {
     score += 1;
     floorTier = Math.max(floorTier, 1);
@@ -225,13 +248,13 @@ export function classifyTask(input = {}) {
 
   if (hasAny(combined, [/\b(algoritmo|algorithm|parser|tokenizer|binary\s+search|busca\s+binaria|index|indice|cache|pipeline|state\s+machine|webhook|plugin|mcp\s+server|cli\s+tool|ocr|ete\s+textur|texturas\s+ete|outpaint|colab)\b/])) {
     score += 2;
-    floorTier = Math.max(floorTier, 1); // Hydrogen High
+    floorTier = Math.max(floorTier, 1); // Helium High
     reasons.push(msg(lang, 'lógica/pipeline não trivial', 'non-trivial logic / pipeline'));
   }
 
   if (hasAny(combined, [/\b(multi-?arquivo|multi-?file|varios\s+arquivos|multiple\s+files|across\s+modules|refator\w*|refactor|api\s+design|cross-?module|entre\s+modulos)\b/])) {
     score += 2;
-    floorTier = Math.max(floorTier, 1); // Hydrogen High
+    floorTier = Math.max(floorTier, 1); // Helium High
     reasons.push(msg(lang, 'escopo multi-arquivo/módulos', 'multi-file / cross-module scope'));
   }
 
@@ -252,22 +275,202 @@ export function classifyTask(input = {}) {
     /\b(security\s+audit|vulnerabilidade|vulnerability|oauth|jwt\b|csrf|xss|sql\s*injection|sqli|privilege\s+escalation|sandbox\s+escape|crypto|criptografia|cryptography|hmac)\b/,
     /\b(arquitetura|architecture|redesign|redesenh\w*|migrar\s+sistema|system\s+migration|rewrite\s+from\s+scratch|protocol\s+design)\b/,
   ]);
+
+  const isoReinsert = hasAny(combined, [
+    /\b(inserir-iso|ponteiro\s+(?:de\s+)?texto|text\s+pointers?|pointer\s+table|patch\s+(?:xdelta|ppf)|repack\s+iso|iso\s+reinsertion|reinsert\s+(?:text|translation))\b/,
+  ]);
+
+  // Literary Translation vs. Engineering / Tooling / QA / Lookup gate
+  // Keep Claude Opus/Sonnet strictly exclusive to literary translation/localization.
+  const visualQaExclusion = hasAny(combined, [
+    /\b(fotografar|take\s+screenshots?|screenshots?|print\s+da\s+tela|agent-desktop|janela\s+escondida|hidden\s+window|inspetor\s+(?:visual|telas|de\s+telas|cenas|\d+)|qa\s+visual|visual\s+(?:qa|verifier|check|audit|inspect(?:ion)?|verification|review)|auditor\s+visual|verificador\s+visual|verificacao\s+visual|conferencia\s+visual|telas\s+2d|2d\s+screens?|raw\s+vs\s+composto|capturas?\s+(?:de\s+tela|6x)|av_check_dump|av_check_l10n|insert_qa_vision|hover\/foco|hover\/focus|estado\s+vazio|empty\s+state)\b/,
+  ]);
+  const hasCodeFileSignal = hasAny(combined, [
+    /\b[\w-]+\.(?:cpp|cc|cxx|c|h|hpp|hh|rs|py|mjs|cjs|js|ts|tsx|jsx|ps1|sh|bat|cmake|glsl|hlsl|wgsl|spv|asm)\b/,
+    /\b(?:saf_codec|msg_codec|dat_codec|l10n_hook|font_hook|vwf_hook)\b/,
+  ]);
+  const hasTranslationErrorContext = hasAny(combined, [
+    /\b(?:erros?|falhas?)\s+(?:de\s+|na\s+|nas\s+|no\s+|nos\s+|em\s+)?(?:traducao|traducoes|traduzid\w*|localizacao|adaptacao|concordancia|ortografia|gramatica|pontuacao|sentido|continuidade|genero|registro|tom|prosa|estilo|dialogos?|falas?|cenas?|glossario|biblia)\b/,
+    /\b(?:translation|localization|adaptation|grammar|spelling|punctuation|continuity|prose|dialogue|glossary|tone|meaning)\s+errors?\b/,
+    /\berrors?\s+in\b[\s\S]{0,60}\b(?:translat\w*|localiz\w*|dialog(?:ue)?s?|scenes?|lines?|prose|glossary|biblia)\b/,
+  ]);
+  const hasSoftwareEngineeringSignal =
+    hasAny(combined, [
+      /\b(?:cmake|cargo|ctest|ninja|gcc|clang|msvc|rustc|pytest|unittest|jest|vitest|playwright|node\s+--test|npm\s+test|pip\s+install|x86|x64|arm64|hook\s+(?:de\s+)?fonte|font\s+hook|pointer\s+patch|patch\s+(?:vwf|x86|binario)|codec|parser|tokenizer|ast\b|refactor|refator\w*|stack\s*trace|compil(?:ar|e|acao)|debug(?:ar|ging)?|depurar|depuracao|unit\s+tests?|testes?\s+unitarios?|integration\s+tests?|teste\s+de\s+integracao|mcp\s+server|cli\s+tool|api\s+endpoint|sql\b|database|schema|migration|docker|kubernetes)\b/,
+      /\b(?:implement(?:ar|e)?|corrig(?:ir|a)\s+(?:os?\s+)?(?:bugs?|crash(?:es)?|deadlocks?|hooks?|codecs?|parsers?|scripts?|codigo)|fix\s+(?:the\s+)?(?:bugs?|crash(?:es)?|deadlocks?|hooks?|codecs?|parsers?|scripts?|code)|escrever\s+(?:codigo|script|testes?)|write\s+(?:code|script|tests?)|programar|codar)\b/,
+      /\b(?:ocr|ete\s+textur|texturas?\s+ete|outpaint(?:ing)?|colab|sdxl|flux|nf4|upscale|4x\s+hd|despill|atst|uv\s+iou|atlas\s+pack(?:ing)?|quantiz(?:acao|ation)|clut)\b/,
+    ]) ||
+    (hasAny(combined, [/\b(?:corrig(?:ir|a)\s+(?:os?\s+)?(?:erros?|falhas?)|fix\s+(?:the\s+)?errors?)\b/]) &&
+      !hasTranslationErrorContext);
+  const mechanicalGametransTool = hasAny(combined, [
+    /\b(?:fmv_align|fmv_init|fmv_apply_edits|fmv_review_html|backup_sync|backup_restore|export_translation_pack|project_init|project_scan|project_status|series_init|disc_pack|insert_init|insert_prepare|insert_apply|insert_font_plan|insert_rules|cost_estimate|vitality_report|providers_config|bible_sync|gold_samples_manage|vwf_shorten_overflows|tex_extract|tex_classify|tex_disassemble|tex_assemble|tex_recreate|tex_colab_pack|tex_ocr_run|tex_review_html|tex_review_import_tsv|tex_upscale_plan|tex_upscale_run_wave|tex_upscale_ingest|batch_run)\b/,
+  ]);
+  const hasBatchTranslationSignal = hasAny(combined, [
+    /\b(?:analise\s+de\s+fidelidade|fidelity\s+analysis|rascunho\s+literario|literary\s+draft|localizador\s+literario)\b/,
+    /\b(?:revisao\s+(?:de\s+traducao|editorial|literaria|de\s+vozes)|(?:translation|editorial|literary)\s+review|consenso\s+de\s+traducao)\b/,
+    /\b(?:scene_submit_step)\b/,
+    /\b(?:traduzir\s+(?:(?:o|os|a|as|todos?\s+os|todas?\s+as)\s+)?(?:dialogos?|cenas?|linhas?|textos?(?:\s+graficos?)?|script|roteiro|narrativa|falas?|menus?)|translate\s+(?:(?:the|all|these|those)\s+)?(?:dialog(?:ue)?s?|scenes?|lines?|texts?|script|narrative|cutscenes?))\b/,
+    /\b(?:traducao\s+(?:literaria|(?:de|dos|das)\s+(?:dialogos?|cenas?|textos?|falas?|capitulos?)|grafica|do\s+jogo)|literary\s+(?:translation|localization)|localizacao\s+literaria)\b/,
+    /\b(?:coerencia\s+de\s+voz|voice\s+consistency|alto\s+valor\s+de\s+prosa|high\s+prose(?:\s+quality)?|narrative\s+prose|tom\s+narrativo)\b/,
+    /\b(?:reescrev\w*|rewrite)\s+(?:(?:o|os|a|as|the)\s+)?(?:dialogos?|falas?|linhas?\s+traduzidas?|cenas?\s+traduzidas?|textos?\s+traduzidos?|traducao|traducoes|translat\w*|dialog(?:ue)?s?|translated\s+(?:lines?|scenes?|texts?))\b/,
+    /\b(?:corrig\w*|fix)\s+(?:os?\s+|the\s+)?(?:erros?|falhas?|errors?)\s+(?:de|na|nas|no|nos|em|in)\s+(?:the\s+)?(?:traducao|traducoes|translat\w*|localizacao|localiz\w*|literary\s+translation)\b/,
+    /\b(?:zh|ja|jp|ko|kr|cjk|en|pt|pt-br|es|fr|de|it)\s*(?:->|→|=>)\s*(?:en|pt|pt-br|es|fr|de|it)\b/,
+    /\bcjk\s*(?:->|→|=>)/,
+  ]);
+  const hasExplicitGlossaryAuthoring = hasAny(combined, [
+    /\b(?:biblia\s+de\s+localizacao|localization\s+bible|biblia_serie|biblia\.md|biblia\s+da\s+serie|series\s+bible)\b/,
+    /\b(?:glossary_upsert|glossary_promote_to_series|glossario_serie)\b/,
+  ]);
+  const hasGlossaryTerm = /\b(?:glossario|glossary)\b/.test(combined);
+  const hasLiteraryDomainContext =
+    hasBatchTranslationSignal ||
+    hasExplicitGlossaryAuthoring ||
+    hasGlossaryTerm ||
+    hasAny(combined, [
+      /\b(?:traduz\w*|translat\w*|localiz\w*|literari[ao]s?|literary|editorial|prosa|prose|versoes\s+literarias|scene_submit_step|scene_next)\b/,
+    ]);
+  const step123InPrompt = /\b(?:passo|step)\s*[123]\b/.test(combined);
+  const isStep123 =
+    hasAny(combined, [
+      /\b(?:passo|step)\s*[123]\s*(?:[:\-–(]|\b)\s*(?:analise\s+de\s+fidelidade|fidelidade|fidelity|rascunho\s+literario|literary\s+draft|localizador\s+literario|revisao\s+editorial|editorial|traduz|traducao|translat|localiz|cena|scene|dialog)/,
+      /(?:fidelidade|fidelity|localizador\s+literario|literary\s+draft|revisao\s+editorial|editorial\s+review|gametrans|scene_submit_step|scene_next|traduzir|traducao|localizacao|translat|localization)[\s\S]{0,80}\b(?:passo|step)\s*[123]\b/,
+    ]) ||
+    (step123InPrompt && hasBatchTranslationSignal);
+  const hasStep4OrTieBreaker =
+    hasAny(combined, [/\bdesempate\s+cego\b/]) ||
+    (hasAny(combined, [/\b(?:passo|step)\s*4\b/, /\btie-?breaker\b/]) && hasLiteraryDomainContext);
+  const hasKeySceneOrTieBreaker =
+    hasStep4OrTieBreaker ||
+    hasAny(combined, [/\babertura\s+literaria\b/]) ||
+    (hasAny(combined, [
+      /\b(?:cenas?-chave|cena-chave|key\s+scenes?|poemas?|poesia|poetry|trocadilhos?|puns?|climax|opening\s+cutscene)\b/,
+    ]) &&
+      hasLiteraryDomainContext);
+  const hasExplicitTranslationAction =
+    hasBatchTranslationSignal ||
+    isStep123 ||
+    hasKeySceneOrTieBreaker ||
+    hasAny(combined, [/\b(?:traduzir|translate|glossary_upsert|glossary_promote_to_series|scene_submit_step)\b/]);
+  const hardTranslationExclusion =
+    extremeSystems ||
+    securityOrArch ||
+    isoReinsert ||
+    workflowReviewOrPerf ||
+    deepAuditOrRootCause ||
+    codeBuildOrRefactorIntent ||
+    mechanicalGametransTool ||
+    hasCodeFileSignal ||
+    hasSoftwareEngineeringSignal ||
+    visualQaExclusion ||
+    (readOnlyLookup && !writeIntent && !hasExplicitTranslationAction) ||
+    (typeName === 'research' && readOnlyLookup && !hasExplicitTranslationAction);
+  const hasExplicitOpusRequest = /\bopus\b/.test(combined) || /opus/i.test(requestedModel);
+  const isLiteraryTranslation =
+    !hardTranslationExclusion &&
+    (hasBatchTranslationSignal ||
+      hasExplicitGlossaryAuthoring ||
+      hasGlossaryTerm ||
+      hasKeySceneOrTieBreaker ||
+      isStep123);
+
+  if (isLiteraryTranslation) {
+    const effectiveRequestedSubagent = inferEffectiveRequestedSubagent(kind, requestedModel, parentModel);
+    if (cfg.allowCarbonOnExplicitRequest && CARBON_OVERRIDE_RE.test(normPrompt)) {
+      const carbon = TIERS[3];
+      return {
+        skipped: false,
+        isTranslation: true,
+        tierIndex: carbon.index,
+        modelId: carbon.modelId,
+        family: carbon.family,
+        effort: carbon.effort,
+        subagentModel: carbon.subagentModel,
+        label: carbon.label,
+        score: 10,
+        floorTier: 3,
+        ceilingTier: 3,
+        effectiveRequestedSubagent,
+        reasons: [
+          msg(lang, 'tradução literária com pedido explícito de Carbon', 'literary translation with explicit Carbon request'),
+        ],
+      };
+    }
+
+    const claudeFallbackTag = /\[(no-claude|claude-quota-fallback)\]/i.test(rawPrompt);
+    const claudeEnabled = cfg.allowClaudeForTranslation !== false && !cfg.claudeQuotaExhausted && !claudeFallbackTag;
+
+    if (claudeEnabled) {
+      const isMasterTranslation =
+        hasKeySceneOrTieBreaker ||
+        hasExplicitOpusRequest ||
+        /\b(?:glossary_upsert|glossary_promote_to_series)\b/.test(combined) ||
+        (!step123InPrompt && (hasExplicitGlossaryAuthoring || hasGlossaryTerm));
+      const chosen = isMasterTranslation ? TRANSLATION_OPUS : TRANSLATION_SONNET;
+      return {
+        skipped: false,
+        isTranslation: true,
+        tierIndex: null,
+        modelId: chosen.modelId,
+        family: chosen.family,
+        effort: chosen.effort,
+        subagentModel: isClaudeModelName(parentModel) ? 'inherit' : 'pro',
+        label: chosen.label,
+        score: isMasterTranslation ? 10 : 8,
+        floorTier: null,
+        ceilingTier: null,
+        effectiveRequestedSubagent,
+        reasons: [
+          isMasterTranslation
+            ? msg(
+                lang,
+                'tradução literária mestre (Bíblia/Glossário/cenas-chave/desempate) → Claude Opus',
+                'master literary translation (Bible/Glossary/key scenes/tie-breaker) → Claude Opus',
+              )
+            : msg(
+                lang,
+                'tradução literária / revisão editorial de cenas (Passos 1-3 / gametrans) → Claude Sonnet',
+                'literary scene translation / editorial review (Steps 1-3 / gametrans) → Claude Sonnet',
+              ),
+        ],
+      };
+    }
+
+    const fallback = TIERS[2];
+    return {
+      skipped: false,
+      isTranslation: true,
+      tierIndex: fallback.index,
+      modelId: fallback.modelId,
+      family: fallback.family,
+      effort: fallback.effort,
+      subagentModel: fallback.subagentModel,
+      label: fallback.label,
+      score: 8,
+      floorTier: 2,
+      ceilingTier: 2,
+      effectiveRequestedSubagent,
+      reasons: [
+        msg(
+          lang,
+          'tradução literária em fallback de cota Claude → Neon High',
+          'literary translation under Claude quota fallback → Neon High',
+        ),
+      ],
+    };
+  }
   if (securityOrArch) {
     score += 3;
     floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'arquitetura ou segurança/criptografia', 'architecture or security/cryptography'));
   }
 
-  const isoReinsert = hasAny(combined, [
-    /\b(inserir-iso|ponteiro\s+(?:de\s+)?texto|text\s+pointers?|pointer\s+table|patch\s+(?:xdelta|ppf)|repack\s+iso|iso\s+reinsertion|reinsert\s+(?:text|translation))\b/,
-  ]);
   if (isoReinsert && !uiVisualCheck) {
     score += 3;
     floorTier = Math.max(floorTier, 2); // Neon High
     reasons.push(msg(lang, 'inserção binária/texto em ISO/recomp', 'binary/text reinsertion in ISO/recomp'));
   } else if (hasAny(combined, [/\b(vwf|clut)\b/]) && !uiVisualCheck) {
     score += 1;
-    floorTier = Math.max(floorTier, 1); // Hydrogen High
+    floorTier = Math.max(floorTier, 1); // Helium High
     reasons.push(msg(lang, 'formatação/quantização VWF/CLUT', 'VWF/CLUT layout or quantization'));
   }
 
@@ -292,16 +495,6 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, 'estudo/otimização de desempenho', 'performance study / optimization'));
   }
 
-  // Localization / Editorial Prose -> Neon High (TIERS[2])
-  const proseWork = hasAny(combined, [
-    /\b(biblia\s+de\s+localizacao|localization\s+bible|glossario|glossary|revisao\s+de\s+traducao|translation\s+review|alto\s+valor\s+de\s+prosa|high\s+prose|narrativa|narrative\s+prose|localizacao\s+literaria|literary\s+localization|editorial\s+review|consenso\s+de\s+traducao|traduzir\s+dialogos|translate\s+dialog(?:ue)?s?)\b/,
-  ]);
-  if (proseWork) {
-    score += 3;
-    floorTier = Math.max(floorTier, 2); // Neon High
-    reasons.push(msg(lang, 'prosa narrativa / localização / glossário', 'narrative prose / localization / glossary'));
-  }
-
   // 7. Debugging Root-Cause & Retry Escalation -> Neon High (TIERS[2])
   if (hasAny(combined, [/\b(root\s+cause|causa\s+raiz|intermitente|intermittent|sem\s+pista|misterio|sutil|subtle\s+bug|edge\s+cases?)\b/])) {
     score += 3;
@@ -323,7 +516,7 @@ export function classifyTask(input = {}) {
   const wordCount = strippedPrompt.trim() ? strippedPrompt.trim().split(/\s+/).length : 0;
   if (reqBullets >= 5 || wordCount >= 180) {
     score += 1;
-    floorTier = Math.max(floorTier, 1); // Hydrogen High
+    floorTier = Math.max(floorTier, 1); // Helium High
     reasons.push(
       msg(
         lang,
@@ -353,8 +546,8 @@ export function classifyTask(input = {}) {
 
   // Map aggregate score -> Pareto tier index cleanly
   let rawTier;
-  if (score <= 1) rawTier = 0; // Hydrogen Medium
-  else if (score <= 7) rawTier = 1; // Hydrogen High
+  if (score <= 1) rawTier = 0; // Helium Medium
+  else if (score <= 7) rawTier = 1; // Helium High
   else rawTier = 2; // Neon High (Carbon at index 3 is strictly gated above)
 
   const minAllowed = normalizeRouterTier(cfg.minTier, 0, { role: 'min' });
@@ -363,19 +556,11 @@ export function classifyTask(input = {}) {
   const clampedTier = Math.max(minAllowed, effectiveFloor, Math.min(ceilingTier, rawTier));
   const chosen = TIERS[clampedTier] || TIERS[0];
 
-  // Determine whether a caller override differs from what would actually run.
-  let effectiveRequestedSubagent = '';
-  if (kind === 'subagent') {
-    const reqLower = requestedModel.toLowerCase();
-    if (!reqLower || reqLower === 'inherit') {
-      effectiveRequestedSubagent = inferSubagentTierFromModelName(parentModel);
-    } else {
-      effectiveRequestedSubagent = inferSubagentTierFromModelName(reqLower) || reqLower;
-    }
-  }
+  const effectiveRequestedSubagent = inferEffectiveRequestedSubagent(kind, requestedModel, parentModel);
 
   return {
     skipped: false,
+    isTranslation: false,
     tierIndex: chosen.index,
     modelId: chosen.modelId,
     family: chosen.family,

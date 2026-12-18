@@ -6,7 +6,15 @@ import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { loadRouterConfig, normalizeRouterTier, TIERS, VALID_MODEL_IDS } from '../lib/catalog.mjs';
+import {
+  DEFAULT_USER_CONFIG,
+  inferSubagentTierFromModelName,
+  isClaudeModelName,
+  loadRouterConfig,
+  normalizeRouterTier,
+  TIERS,
+  VALID_MODEL_IDS,
+} from '../lib/catalog.mjs';
 import { classifyTask } from '../lib/classifier.mjs';
 import { rewriteAgyCliCommand, rewriteCreateConversationCommand } from '../lib/rewriter.mjs';
 import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
@@ -15,7 +23,7 @@ const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
 const cfgNoLog = { enabled: true, minTier: 0, maxTier: 2, allowCarbonOnExplicitRequest: true, logDecisions: false };
 
-test('1. Trivial read-only & huge pasted log stay on Hydrogen Medium (flash)', () => {
+test('1. Trivial read-only & huge pasted log stay on Helium Medium (flash)', () => {
   const bigLog = '```\n' + 'INFO step ok\n'.repeat(120) + '```';
   const res = classifyTask({
     prompt: `Resuma os erros encontrados nesse log e liste os arquivos citados:\n${bigLog}`,
@@ -23,39 +31,40 @@ test('1. Trivial read-only & huge pasted log stay on Hydrogen Medium (flash)', (
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(res.modelId, 'gemini-4-hydrogen-medium');
+  assert.equal(res.modelId, 'gemini-helium-medium');
   assert.equal(res.subagentModel, 'flash');
 });
 
-test('2. UI visual screenshot verification maps to Hydrogen Medium (flash)', () => {
+test('2. UI visual screenshot verification maps to Helium Medium (flash)', () => {
   const res = classifyTask({
     prompt: 'Fotografar a tela principal nos estados vazia e cheia em janela escondida para conferir alinhamento e texto cortado.',
     role: 'UI Visual Checker',
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(res.modelId, 'gemini-4-hydrogen-medium');
+  assert.equal(res.modelId, 'gemini-helium-medium');
   assert.equal(res.subagentModel, 'flash');
 });
 
-test('3. Non-trivial parser/algorithm/ETE pipeline scales to Hydrogen High (flash)', () => {
+test('3. Non-trivial parser/algorithm/ETE pipeline scales to Helium High (flash)', () => {
   const res = classifyTask({
     prompt: 'Implemente o parser de binário VWF com índice de busca binária e pipeline de validação de texturas ETE em 4 arquivos.',
     workspace: 'share',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(res.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(res.modelId, 'gemini-helium-high');
   assert.equal(res.subagentModel, 'flash');
 });
 
-test('4. Localization Bible/Glossary & watcher land on Neon High (pro)', () => {
+test('4. Localization Bible/Glossary lands on Claude Opus, while watcher stays on Neon High (pro)', () => {
   const resBible = classifyTask({
     prompt: 'Crie a Bíblia de Localização e Glossário garantindo tom narrativo e alto valor de prosa para os diálogos do capítulo 1.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(resBible.modelId, 'gemini-4-neon-high');
+  assert.equal(resBible.modelId, 'claude-opus-5-5-high');
+  assert.equal(resBible.isTranslation, true);
   assert.equal(resBible.subagentModel, 'pro');
 
   const resWatcher = classifyTask({
@@ -65,6 +74,7 @@ test('4. Localization Bible/Glossary & watcher land on Neon High (pro)', () => {
     config: cfgNoLog,
   });
   assert.equal(resWatcher.modelId, 'gemini-4-neon-high');
+  assert.equal(resWatcher.isTranslation, false);
   assert.equal(resWatcher.subagentModel, 'pro');
 });
 
@@ -116,7 +126,7 @@ test('8. Respects opt-out tags, A/B benchmark prompts, image-generator and brows
   assert.equal(
     classifyTask({
       prompt: 'Implemente fila MVCC',
-      lastUserInput: 'Faça um teste A/B com Neon Medium e Hydrogen High',
+      lastUserInput: 'Faça um teste A/B com Neon Medium e Helium High',
       config: cfgNoLog,
     }).skipped,
     true,
@@ -130,7 +140,7 @@ test('8. Respects opt-out tags, A/B benchmark prompts, image-generator and brows
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(browserRes.modelId, 'gemini-4-hydrogen-medium');
+  assert.equal(browserRes.modelId, 'gemini-helium-medium');
   assert.equal(browserRes.subagentModel, 'flash');
 });
 
@@ -182,7 +192,7 @@ test('9. PreToolUse overwrites mismatched invoke_subagent Model (including legac
           Model: 'flash_lite',
         },
       },
-      modelName: 'gemini-4-hydrogen-medium',
+      modelName: 'gemini-helium-medium',
     },
     cfgNoLog,
   );
@@ -194,7 +204,7 @@ test('10. Rewrites agy CLI and CreateConversation HTTP commands cleanly', () => 
     config: cfgNoLog,
   });
   assert.equal(cli.changed, true);
-  assert.match(cli.commandLine, /--model gemini-4-hydrogen-medium/);
+  assert.match(cli.commandLine, /--model gemini-helium-medium/);
   assert.doesNotMatch(cli.commandLine, /carbon/);
 
   const nonSession = rewriteAgyCliCommand('agy plugin list', { config: cfgNoLog });
@@ -360,7 +370,7 @@ test('14. Regression: Portuguese write verbs, bare "analise" in research, and sa
 });
 
 test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark opt-out, and Carbon escalation', () => {
-  // Read-only English log summary -> Hydrogen Medium (flash)
+  // Read-only English log summary -> Helium Medium (flash)
   const enRead = classifyTask({
     prompt: 'Summarize the build log warnings and list all files in src.',
     typeName: 'research',
@@ -368,10 +378,10 @@ test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark 
     lang: 'en',
     config: cfgNoLog,
   });
-  assert.equal(enRead.modelId, 'gemini-4-hydrogen-medium');
+  assert.equal(enRead.modelId, 'gemini-helium-medium');
   assert.equal(enRead.subagentModel, 'flash');
 
-  // Visual screenshot QA in English -> capped at flash (Hydrogen Medium/High)
+  // Visual screenshot QA in English -> capped at flash (Helium Medium/High)
   const enVisual = classifyTask({
     prompt: 'Take screenshots of the settings page in empty state and check alignment, clipped text, and hover/focus.',
     role: 'UI Visual Reviewer',
@@ -381,14 +391,15 @@ test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark 
   });
   assert.equal(enVisual.subagentModel, 'flash');
 
-  // Localization bible & narrative prose in English -> Neon High (pro)
+  // Localization bible & narrative prose in English -> Claude Opus High (Translation Master)
   const enProse = classifyTask({
     prompt: 'Create a localization bible and glossary with high prose quality to translate dialogues for chapter 1.',
     kind: 'session',
     lang: 'en',
     config: cfgNoLog,
   });
-  assert.equal(enProse.modelId, 'gemini-4-neon-high');
+  assert.equal(enProse.modelId, 'claude-opus-5-5-high');
+  assert.equal(enProse.isTranslation, true);
   assert.equal(enProse.subagentModel, 'pro');
 
   // Deep pre-merge code review in English -> Neon High+ (pro)
@@ -404,7 +415,7 @@ test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark 
   // English A/B benchmark opt-out
   const enBench = classifyTask({
     prompt: 'Implement transactional WAL',
-    lastUserInput: 'Run an A/B test to compare models Neon High and Hydrogen High',
+    lastUserInput: 'Run an A/B test to compare models Neon High and Helium High',
     lang: 'en',
     config: cfgNoLog,
   });
@@ -560,13 +571,53 @@ test('18. Pareto TIERS (4 entries), legacy model-router.json migration, and VALI
   assert.equal(TIERS.length, 4);
   assert.deepEqual(
     TIERS.map((t) => t.modelId),
-    ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-neon-high', 'gemini-4-carbon-high'],
+    ['gemini-helium-medium', 'gemini-helium-high', 'gemini-4-neon-high', 'gemini-4-carbon-high'],
   );
 
-  // Legacy model IDs remain valid for lockModel=true manual overrides
-  for (const id of ['gemini-4-hydrogen-low', 'gemini-4-neon-medium', 'gemini-4-neon-xhigh']) {
+  // Helium variants & legacy Hydrogen model IDs remain valid for lockModel=true manual overrides
+  for (const id of [
+    'gemini-helium-low',
+    'gemini-helium-xhigh',
+    'gemini-4-hydrogen-low',
+    'gemini-4-hydrogen-medium',
+    'gemini-4-hydrogen-high',
+    'gemini-4-hydrogen-xhigh',
+    'gemini-4-neon-medium',
+    'gemini-4-neon-xhigh',
+  ]) {
     assert.ok(VALID_MODEL_IDS.has(id), `expected VALID_MODEL_IDS to retain ${id}`);
   }
+
+  // Helium + legacy hydrogen subagent tier normalization
+  assert.equal(inferSubagentTierFromModelName('gemini-helium-low'), 'flash_lite');
+  assert.equal(inferSubagentTierFromModelName('gemini-helium-medium'), 'flash');
+  assert.equal(inferSubagentTierFromModelName('gemini-helium-high'), 'flash');
+  assert.equal(inferSubagentTierFromModelName('gemini-helium-xhigh'), 'flash');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-low'), 'flash_lite');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-medium'), 'flash');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-high'), 'flash');
+
+  const legacyFlashRes = classifyTask({
+    role: 'Quick Symbol Finder',
+    typeName: 'research',
+    requestedModel: 'gemini-4-hydrogen-medium',
+    prompt: 'Explique onde a struct do SPU2 está declarada no ps2recomp.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(legacyFlashRes.subagentModel, 'flash');
+  assert.equal(legacyFlashRes.modelId, 'gemini-helium-high');
+
+  const legacyReadRes = classifyTask({
+    role: 'Repo Lister',
+    typeName: 'research',
+    requestedModel: 'gemini-4-hydrogen-medium',
+    prompt: 'Listar arquivos da pasta src e resumir o log.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(legacyReadRes.subagentModel, 'flash');
+  assert.equal(legacyReadRes.modelId, 'gemini-helium-medium');
 
   // Legacy 0..6 tier normalization
   assert.equal(normalizeRouterTier(4, 2, { role: 'max' }), 2);
@@ -584,14 +635,410 @@ test('18. Pareto TIERS (4 entries), legacy model-router.json migration, and VALI
     const c1 = loadRouterConfig();
     assert.equal(c1.minTier, 2);
     assert.equal(c1.maxTier, 2);
+    assert.equal(c1.allowClaudeForTranslation, true);
+    assert.equal(c1.claudeQuotaExhausted, false);
 
     fs.writeFileSync(path.join(tmpCfg, 'model-router.json'), JSON.stringify({ enabled: true, minTier: 0, maxTier: 6 }), 'utf8');
     const c2 = loadRouterConfig();
     assert.equal(c2.minTier, 0);
     assert.equal(c2.maxTier, 3);
+
+    fs.writeFileSync(
+      path.join(tmpCfg, 'model-router.json'),
+      JSON.stringify({ enabled: true, allowClaudeForTranslation: false, claudeQuotaExhausted: true }),
+      'utf8',
+    );
+    const c3 = loadRouterConfig();
+    assert.equal(c3.allowClaudeForTranslation, false);
+    assert.equal(c3.claudeQuotaExhausted, true);
   } finally {
     if (prevCfgDir === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
     else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfgDir;
     fs.rmSync(tmpCfg, { recursive: true, force: true });
   }
+});
+
+test('19. Literary translation master tasks (Bible/Glossary/key-scenes/Passo 4/explicit Opus) route to Claude Opus', () => {
+  assert.equal(DEFAULT_USER_CONFIG.allowClaudeForTranslation, true);
+  assert.equal(DEFAULT_USER_CONFIG.claudeQuotaExhausted, false);
+  assert.equal(isClaudeModelName('claude-opus-5-5-high'), true);
+  assert.equal(isClaudeModelName('claude-sonnet-5-5-high'), true);
+  assert.equal(isClaudeModelName('gemini-4-neon-high'), false);
+
+  const glossaryLock = classifyTask({
+    prompt: 'Execute glossary_upsert e glossary_promote_to_series para travar os termos da série em glossario_serie.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(glossaryLock.modelId, 'claude-opus-5-5-high');
+  assert.equal(glossaryLock.isTranslation, true);
+
+  const keyScenes = classifyTask({
+    prompt: 'Traduzir as cenas-chave do clímax, poemas e trocadilhos da abertura literária.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(keyScenes.modelId, 'claude-opus-5-5-high');
+  assert.equal(keyScenes.isTranslation, true);
+
+  const step4TieBreaker = classifyTask({
+    prompt: 'Passo 4: desempate cego entre as versões literárias da cena sc_099.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(step4TieBreaker.modelId, 'claude-opus-5-5-high');
+  assert.equal(step4TieBreaker.isTranslation, true);
+
+  const explicitOpusTranslation = classifyTask({
+    prompt: 'Traduzir os diálogos da cena sc_12 (ZH -> EN) com Opus.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(explicitOpusTranslation.modelId, 'claude-opus-5-5-high');
+  assert.equal(explicitOpusTranslation.isTranslation, true);
+});
+
+test('20. Batch translation (Steps 1-3, gametrans, ZH->EN, JP->PT-BR, VWF budget) routes to Claude Sonnet', () => {
+  const step1 = classifyTask({
+    prompt: 'Passo 1: análise de fidelidade dos diálogos da cena sc_01 (ZH -> EN).',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(step1.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(step1.isTranslation, true);
+
+  const step2MixedConstraints = classifyTask({
+    prompt: 'Passo 2 (localizador literário): traduzir cenas sc_010..sc_020 (ZH -> EN) respeitando Glossário e orçamento VWF <= 184 px, salvando em sc_010.json e biblia.md via scene_submit_step.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(step2MixedConstraints.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(step2MixedConstraints.isTranslation, true);
+
+  const step3Editorial = classifyTask({
+    prompt: 'Passo 3: revisão editorial e coerência de voz das linhas traduzidas (JP -> PT-BR) no gametrans.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(step3Editorial.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(step3Editorial.isTranslation, true);
+});
+
+test('21. Non-translation code/codec/review/QA tasks NEVER use Opus or Sonnet and overwrite explicit Claude flags', () => {
+  const codecHook = classifyTask({
+    prompt: 'Implemente msg_codec.py e patch VWF x86 em l10n_hook.cpp para suportar textos de tradução.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(codecHook.isTranslation, false);
+  assert.equal(isClaudeModelName(codecHook.modelId), false);
+  assert.equal(codecHook.modelId, 'gemini-helium-high');
+
+  const analiseL10n = classifyTask({
+    prompt: '/analise — post-commit review (ponytail-review) das mudanças de localização e hooks.',
+    typeName: 'research',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(analiseL10n.isTranslation, false);
+  assert.equal(analiseL10n.modelId, 'gemini-4-neon-high');
+
+  const visualQaL10n = classifyTask({
+    prompt: 'QA visual: fotografar telas traduzidas em janela escondida para conferir alinhamento e texto cortado.',
+    role: 'UI Visual Checker',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(visualQaL10n.isTranslation, false);
+  assert.equal(visualQaL10n.modelId, 'gemini-helium-medium');
+
+  const lookupTranslationFiles = classifyTask({
+    prompt: 'Listar os arquivos da pasta traducao e resumir o log de build.',
+    typeName: 'research',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(lookupTranslationFiles.isTranslation, false);
+  assert.equal(lookupTranslationFiles.modelId, 'gemini-helium-medium');
+
+  // agy CLI passing --model claude-opus-5-5-high on a code task MUST be overwritten to Gemini
+  const cliBlocked = rewriteAgyCliCommand('agy --model claude-opus-5-5-high -p "Corrigir deadlock SPU2"', {
+    config: cfgNoLog,
+  });
+  assert.equal(cliBlocked.changed, true);
+  assert.match(cliBlocked.commandLine, /--model gemini-4-neon-high/);
+  assert.doesNotMatch(cliBlocked.commandLine, /claude-opus/);
+
+  // CreateConversation HTTP passing claude-sonnet on a code task MUST be overwritten to Gemini
+  const httpBlocked = rewriteCreateConversationCommand(
+    `curl -sS http://localhost:60301/product.v1.ConversationService/CreateConversation -d '{"title":"Codec","model":"claude-sonnet-5-5-high","prompt":[{"text":"Implemente saf_codec.py com testes unitários"}]}'`,
+    { config: cfgNoLog },
+  );
+  assert.equal(httpBlocked.changed, true);
+  assert.match(httpBlocked.commandLine, /"model":"gemini-helium-high"/);
+
+  // swarm add passing claude-sonnet-5-5-high on a code task MUST be overwritten to Gemini
+  const swarmBlocked = processPreToolUse(
+    {
+      toolCall: {
+        name: 'swarm',
+        args: {
+          action: 'add',
+          name: 'codec-dev',
+          model: 'claude-sonnet-5-5-high',
+          brief: 'Implemente dat_codec.py e testes unitários de ponteiros VWF.',
+        },
+      },
+    },
+    cfgNoLog,
+  );
+  assert.equal(swarmBlocked.overwrite?.model, 'gemini-helium-high');
+
+  // Casual user mention of "setar o modelo" must not allow code tasks to stay on Opus
+  const casualBypass = rewriteAgyCliCommand('agy --model claude-opus-5-5-high -p "Refatorar parser em parser.mjs"', {
+    lastUserInput: 'Veja onde setar o modelo no script',
+    config: cfgNoLog,
+  });
+  assert.equal(casualBypass.changed, true);
+  assert.match(casualBypass.commandLine, /--model gemini-helium-high/);
+});
+
+test('22. invoke_subagent with Claude parent preserves/forces inherit for translation and forces flash/pro outside translation', () => {
+  // Translation subagent inside Claude Sonnet parent keeps Model='inherit' (no downgrade to 'pro')
+  const keepInherit = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'self',
+          Role: 'Scene Translator',
+          Prompt: 'Passo 2: traduzir os diálogos da cena sc_04 (ZH -> EN) no gametrans.',
+          Model: 'inherit',
+        },
+      },
+      modelName: 'claude-sonnet-5-5-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(keepInherit.decision, 'allow');
+  assert.equal(keepInherit.overwrite, undefined);
+
+  // Translation subagent mistakenly requested as 'pro' inside Claude Opus parent is forced back to 'inherit'
+  const forceInherit = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'self',
+          Role: 'Editorial Reviewer',
+          Prompt: 'Passo 3: revisão editorial das cenas do capítulo 2 (JP -> PT-BR).',
+          Model: 'pro',
+        },
+      },
+      modelName: 'claude-opus-5-5-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(forceInherit.decision, 'allow');
+  assert.equal(forceInherit.overwrite?.Model, 'inherit');
+
+  // Non-translation read-only subagent with Model='inherit' inside Claude parent MUST be overwritten to 'flash'
+  const nonTransFlash = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'research',
+          Role: 'Repo Lister',
+          Prompt: 'Listar arquivos da pasta scenes e resumir o log.',
+          Model: 'inherit',
+        },
+      },
+      modelName: 'claude-opus-5-5-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(nonTransFlash.overwrite?.Model, 'flash');
+
+  // Non-translation critical code subagent with Model='inherit' inside Claude parent MUST be overwritten to 'pro' (not left on inherit!)
+  const nonTransPro = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'self',
+          Role: 'SPU2 Fixer',
+          Prompt: 'Corrigir deadlock SPU2 e barreira Vulkan no ps2recomp.',
+          Model: 'inherit',
+        },
+      },
+      modelName: 'claude-opus-5-5-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(nonTransPro.overwrite?.Model, 'pro');
+});
+
+test('23. Claude quota fallback via config or prompt tags falls back cleanly to Gemini Neon/Carbon High', () => {
+  const exhaustedCfg = { ...cfgNoLog, claudeQuotaExhausted: true };
+  const fbConfig = classifyTask({
+    prompt: 'Crie a Bíblia de Localização e Glossário do capítulo 1.',
+    kind: 'session',
+    config: exhaustedCfg,
+  });
+  assert.equal(fbConfig.modelId, 'gemini-4-neon-high');
+  assert.equal(fbConfig.isTranslation, true);
+
+  const disabledCfg = { ...cfgNoLog, allowClaudeForTranslation: false };
+  const fbDisabled = classifyTask({
+    prompt: 'Passo 2: traduzir diálogos da cena sc_02 (ZH -> EN).',
+    kind: 'session',
+    config: disabledCfg,
+  });
+  assert.equal(fbDisabled.modelId, 'gemini-4-neon-high');
+  assert.equal(fbDisabled.isTranslation, true);
+
+  const fbTag = classifyTask({
+    prompt: 'Passo 2: traduzir diálogos da cena sc_03 (ZH -> EN) [claude-quota-fallback].',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(fbTag.modelId, 'gemini-4-neon-high');
+  assert.equal(fbTag.isTranslation, true);
+
+  // Inside a Claude parent, quota fallback on a translation subagent switches Model='inherit' -> 'pro'
+  const fbSubagent = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'self',
+          Role: 'Scene Translator',
+          Prompt: 'Traduzir diálogos da cena sc_04 (ZH -> EN) [no-claude].',
+          Model: 'inherit',
+        },
+      },
+      modelName: 'claude-opus-5-5-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(fbSubagent.overwrite?.Model, 'pro');
+});
+
+test('24. Regression: positive translation rewrites and strict gating for Passo 4/tie-breaker/opening cutscene/gametrans tools/fidelity/rewrite', () => {
+  // Positive rewrites: Gemini or omitted model -> Claude Sonnet / Opus in literary translation
+  const cliSonnet = rewriteAgyCliCommand(
+    'agy --model gemini-helium-medium -p "Passo 2: traduzir os diálogos da cena sc_10 (ZH -> EN) via scene_submit_step"',
+    { config: cfgNoLog },
+  );
+  assert.equal(cliSonnet.changed, true);
+  assert.match(cliSonnet.commandLine, /--model claude-sonnet-5-5-high/);
+
+  const cliOpus = rewriteAgyCliCommand(
+    'agy -p "Crie a Bíblia de Localização e Glossário garantindo tom narrativo para o capítulo 1."',
+    { config: cfgNoLog },
+  );
+  assert.equal(cliOpus.changed, true);
+  assert.match(cliOpus.commandLine, /--model claude-opus-5-5-high/);
+
+  const httpSonnet = rewriteCreateConversationCommand(
+    `curl -sS http://localhost:60301/product.v1.ConversationService/CreateConversation -d '{"title":"Passo 2","model":"gemini-4-neon-high","prompt":[{"text":"Passo 2: traduzir cenas sc_01..sc_05 (JP -> PT-BR)"}]}'`,
+    { config: cfgNoLog },
+  );
+  assert.equal(httpSonnet.changed, true);
+  assert.match(httpSonnet.commandLine, /"model":"claude-sonnet-5-5-high"/);
+
+  const swarmOpus = processPreToolUse(
+    {
+      toolCall: {
+        name: 'swarm',
+        args: {
+          action: 'add',
+          name: 'bible-master',
+          model: 'gemini-helium-high',
+          brief: 'Passo 4: desempate cego entre as versões literárias da cena sc_099.',
+        },
+      },
+    },
+    cfgNoLog,
+  );
+  assert.equal(swarmOpus.overwrite?.model, 'claude-opus-5-5-high');
+
+  // Achado 1: non-translation Passo 4 / Step 4 / tie-breaker / opening cutscene MUST NOT leak to Claude
+  for (const [label, input] of [
+    ['Passo 4 non-translation', { prompt: 'Passo 4: verificar se os arquivos foram atualizados e rodar smoke test.', kind: 'session' }],
+    ['Step 4 tie-breaker research', { prompt: 'Step 4: check the tie-breaker rule in port selection.', typeName: 'research', kind: 'subagent' }],
+    ['opening cutscene research', { prompt: 'Investigate opening cutscene audio stutter in research.', typeName: 'research', kind: 'subagent' }],
+    ['opening cutscene non-translation', { prompt: 'Verificar se a opening cutscene está sincronizada.', kind: 'session' }],
+  ]) {
+    const res = classifyTask({ ...input, config: cfgNoLog });
+    assert.equal(res.isTranslation, false, `${label} leaked to translation`);
+    assert.equal(isClaudeModelName(res.modelId), false, `${label} leaked to Claude (${res.modelId})`);
+  }
+
+  // Achado 2: literary translation using reescreva/rewrite or corrigir erro/fix error stays on Claude
+  const reescrevaProse = classifyTask({
+    prompt: 'Reescreva os diálogos da cena sc_05 com alto valor de prosa e tom narrativo.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(reescrevaProse.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(reescrevaProse.isTranslation, true);
+
+  const rewriteOpening = classifyTask({
+    prompt: 'Rewrite the translated dialogues of the opening cutscene for better literary prose.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(rewriteOpening.modelId, 'claude-opus-5-5-high');
+  assert.equal(rewriteOpening.isTranslation, true);
+
+  const corrigirErroTrad = classifyTask({
+    prompt: 'Corrigir erro de tradução nas falas da cena sc_08 mantendo coerência de voz.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(corrigirErroTrad.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(corrigirErroTrad.isTranslation, true);
+
+  const fixErrorTrad = classifyTask({
+    prompt: 'Fix error in the literary translation of scene sc_08.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(fixErrorTrad.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(fixErrorTrad.isTranslation, true);
+
+  // Achado 3: fidelity analysis with resumir/versão/verificar se (without Passo 1-3) stays on Claude Sonnet
+  const fidelityNoStep = classifyTask({
+    prompt: 'Análise de fidelidade das falas da cena sc_05 (ZH -> EN): verificar se há omissões, resumir desvios e comparar com a versão anterior.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(fidelityNoStep.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(fidelityNoStep.isTranslation, true);
+
+  const fidelityResearchNoStep = classifyTask({
+    prompt: 'Fidelity analysis of scene sc_05: check if tone shifted and summarize the translated version.',
+    typeName: 'research',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(fidelityResearchNoStep.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(fidelityResearchNoStep.isTranslation, true);
+
+  // Achado 4: mechanical gametrans commands never route to Claude
+  for (const prompt of [
+    'Execute fmv_align no gametrans para alinhar legendas do disco 1.',
+    'Rode backup_sync do glossário e traduções no gametrans.',
+    'Chame export_translation_pack para empacotar a tradução literária.',
+  ]) {
+    const res = classifyTask({ prompt, kind: 'session', config: cfgNoLog });
+    assert.equal(res.isTranslation, false, `mechanical gametrans leaked: ${prompt}`);
+    assert.equal(isClaudeModelName(res.modelId), false, `mechanical gametrans got Claude: ${prompt}`);
+  }
+
+  // Achado 6: TIERS[2] (Neon High) description reflects Claude fallback rather than claiming Bíblia/Glossário
+  assert.doesNotMatch(TIERS[2].purpose, /Bíblia\/Glossário/i);
+  assert.doesNotMatch(TIERS[2].purposeEn, /localization bible\/glossary/i);
 });

@@ -1881,12 +1881,12 @@
         ? [
             { ts: new Date(now - 9000).toISOString(), module: 'media-slim', action: 'read_file_image', status: 'ok', title: 'Preview · capture_vulkan_gs_frame_000482_shadow_hearts_recomp_4k_ultrawide.png', detail: '3840×2160 · 6.8 MB → 294 KB (-96%) preserving original file in C:\\Projects\\ShadowHearts\\docs\\screenshots\\golden_compare_very_long_directory_name', savedBytes: 6820000 },
             { ts: new Date(now - 38000).toISOString(), module: 'model-router', action: 'route_override', status: 'ok', title: 'Subagent · Vulkan GS Texture Cache & Concurrency Deep Auditor', detail: 'inherit → pro (Neon High · critical systems domain: vulkan/gs/concurrency)', meta: { overwritten: true } },
-            { ts: new Date(now - 95000).toISOString(), module: 'cache-guard', action: 'context_warn', status: 'warn', title: 'KV Cache Alert · ~162K tokens', detail: 'Context above 120K (cache: 151K + input: 11K) — delegate long builds to flash (Hydrogen Medium) or run /compact' },
+            { ts: new Date(now - 95000).toISOString(), module: 'cache-guard', action: 'context_warn', status: 'warn', title: 'KV Cache Alert · ~162K tokens', detail: 'Context above 120K (cache: 151K + input: 11K) — delegate long builds to flash (Helium Medium) or run /compact' },
             { ts: new Date(now - 180000).toISOString(), module: 'lab', action: 'build_and_test', status: 'error', title: 'lab · build_and_test', detail: 'cmake --build build-dev --target ps2_gs_vulkan_backend · exit 1 (2 unique errors)', durationMs: 14280 },
           ]
         : [
             { ts: new Date(now - 14000).toISOString(), module: 'media-slim', action: 'read_file_image', status: 'ok', title: 'Preview · main_menu_screen.png', detail: '2560×1440 · 2.8 MB → 184 KB (-93%)', savedBytes: 2740000 },
-            { ts: new Date(now - 42000).toISOString(), module: 'model-router', action: 'route_override', status: 'ok', title: 'Subagent · UI Visual Checker', detail: 'inherit → flash (Hydrogen Medium · visual QA cap)', meta: { overwritten: true } },
+            { ts: new Date(now - 42000).toISOString(), module: 'model-router', action: 'route_override', status: 'ok', title: 'Subagent · UI Visual Checker', detail: 'inherit → flash (Helium Medium · visual QA cap)', meta: { overwritten: true } },
             { ts: new Date(now - 85000).toISOString(), module: 'tools', action: 'fast_search', status: 'ok', title: 'tools · fast_search', detail: 'rg "UploadTextureClut" · 14 matches', durationMs: 19 },
             { ts: new Date(now - 160000).toISOString(), module: 'inbox', action: 'inbox_alert', status: 'warn', title: 'Inbox · recomp/shadow-hearts', detail: '1 pending: "ABAB benchmark results for GS Vulkan"' },
             { ts: new Date(now - 310000).toISOString(), module: 'lab', action: 'queue_status', status: 'ok', title: 'lab · queue_status', detail: '2/4 pts · 1 running, 0 waiting', durationMs: 4 },
@@ -1945,7 +1945,7 @@
               id: 'cyc_demo_prev',
               title: 'Add PT-BR fallback for settings panel',
               repoName: 'Prisma',
-              executorModel: 'gemini-4-hydrogen-high',
+              executorModel: 'gemini-helium-high',
               status: 'approved',
               iteration: 1,
               maxIterations: 3,
@@ -1954,7 +1954,7 @@
               rounds: [{
                 iteration: 1,
                 kind: 'implement',
-                model: 'gemini-4-hydrogen-high',
+                model: 'gemini-helium-high',
                 status: 'completed',
                 liveSteps: ['Result: SUCCESS'],
                 response: 'Done.',
@@ -2058,10 +2058,10 @@
           items: mode === 'long'
             ? [
                 { id: '8a1b5bb9', shortId: '8a1b5bb9', role: 'Vulkan GS Texture Cache & Concurrency Auditor', typeName: 'research', model: 'Neon High', parentTitle: 'Framepacing Study', running: true, updatedAt: new Date(now - 18000).toISOString() },
-                { id: '0652ece2', shortId: '0652ece2', role: 'UI Visual Inspector v2', typeName: 'self', model: 'Hydrogen Med', parentTitle: 'General', running: false, updatedAt: new Date(now - 64000).toISOString() },
+                { id: '0652ece2', shortId: '0652ece2', role: 'UI Visual Inspector v2', typeName: 'self', model: 'Helium Med', parentTitle: 'General', running: false, updatedAt: new Date(now - 64000).toISOString() },
               ]
             : [
-                { id: '8a1b5bb9', shortId: '8a1b5bb9', role: 'UI Visual Inspector', typeName: 'self', model: 'Hydrogen Med', parentTitle: 'General', running: true, updatedAt: new Date(now - 15000).toISOString() },
+                { id: '8a1b5bb9', shortId: '8a1b5bb9', role: 'UI Visual Inspector', typeName: 'self', model: 'Helium Med', parentTitle: 'General', running: true, updatedAt: new Date(now - 15000).toISOString() },
               ],
         },
         backgroundTasks: {
@@ -2428,18 +2428,22 @@
              </div>`
           : '';
         const execLegacyMap = {
-          'neon-medium': 'hydrogen-high',
-          'neon-mid': 'hydrogen-high',
+          'neon-medium': 'helium-high',
+          'neon-mid': 'helium-high',
           'neon-xhigh': 'neon-high',
           neon: 'neon-high',
-          'neon-low': 'hydrogen-medium',
-          'hydrogen-low': 'hydrogen-medium',
-          'hydrogen-mid': 'hydrogen-medium',
+          'neon-low': 'helium-medium',
+          'helium-low': 'helium-medium',
+          'helium-mid': 'helium-medium',
+          'hydrogen-high': 'helium-high',
+          'hydrogen-medium': 'helium-medium',
+          'hydrogen-mid': 'helium-medium',
+          'hydrogen-low': 'helium-medium',
         };
-        const rawExec = String(clCfg.defaultExecutor || 'neon-high').toLowerCase().replace(/^gemini-4-/, '');
+        const rawExec = String(clCfg.defaultExecutor || 'neon-high').toLowerCase().replace(/^gemini-(?:4-)?/, '');
         const curExec = execLegacyMap[rawExec] || rawExec;
-        const execLabels = { 'neon-high': 'Neon High', 'hydrogen-high': 'Hydrogen High', 'hydrogen-medium': 'Hydrogen Mid' };
-        const execOptions = ['neon-high', 'hydrogen-high', 'hydrogen-medium']
+        const execLabels = { 'neon-high': 'Neon High', 'helium-high': 'Helium High', 'helium-medium': 'Helium Mid' };
+        const execOptions = ['neon-high', 'helium-high', 'helium-medium']
           .map((opt) => `<option value="${opt}" ${curExec === opt ? 'selected' : ''}>${execLabels[opt]}</option>`)
           .join('');
         const autoAnaliseOn = clCfg.autoAnalise !== false;
@@ -2658,7 +2662,7 @@
         state.domSig.settings = settingsSig;
         const opt = (val, cur, label) => `<option value="${esc(val)}" ${String(val) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
         const withCustom = (presets, curVal) => (presets.includes(curVal) ? presets : [...presets, curVal].sort((a, b) => a - b));
-        const tierLabels = { 0: 'Hydrogen Mid', 1: 'Hydrogen High', 2: 'Neon High', 3: 'Carbon High' };
+        const tierLabels = { 0: 'Helium Mid', 1: 'Helium High', 2: 'Neon High', 3: 'Carbon High' };
         const cacheOpts = withCustom([80000, 100000, 120000, 160000, 200000], cfg.cacheWarnTokens || 120000);
         const imgOpts = withCustom([768, 1024, 1280, 1600, 1920], cfg.maxImageEdge || 1280);
         const tierOpts = withCustom([1, 2, 3], cfg.maxTier ?? 2);

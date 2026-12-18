@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appendRoutingLog, loadRouterConfig } from '../lib/catalog.mjs';
+import { appendRoutingLog, isClaudeModelName, loadRouterConfig } from '../lib/catalog.mjs';
 import { classifyTask } from '../lib/classifier.mjs';
 import { rewriteAgyCliCommand, rewriteCreateConversationCommand } from '../lib/rewriter.mjs';
 import { logActivity } from '../../shared/activity.mjs';
@@ -40,12 +40,23 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
       return { decision: 'allow' };
     }
 
-    const effective = decision.effectiveRequestedSubagent;
-    const needsOverwrite =
-      !effective ||
-      requestedModel.toLowerCase() === 'inherit'
-        ? effective !== decision.subagentModel
-        : requestedModel.toLowerCase() !== decision.subagentModel;
+    const parentIsClaude = isClaudeModelName(parentModel);
+    const reqLower = requestedModel.toLowerCase();
+    let needsOverwrite = false;
+
+    if (decision.subagentModel === 'inherit') {
+      // Translation subagent inside a Claude parent must use Model='inherit' to stay on Claude.
+      needsOverwrite = reqLower !== 'inherit';
+    } else if (parentIsClaude) {
+      // Non-translation (or fallback/Carbon) subagent inside a Claude parent must never inherit Claude quota.
+      needsOverwrite = reqLower !== decision.subagentModel;
+    } else {
+      const effective = decision.effectiveRequestedSubagent;
+      needsOverwrite =
+        !effective || reqLower === 'inherit'
+          ? effective !== decision.subagentModel
+          : reqLower !== decision.subagentModel;
+    }
 
     if (config.logDecisions) {
       appendRoutingLog({

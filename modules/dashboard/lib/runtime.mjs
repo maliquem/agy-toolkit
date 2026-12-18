@@ -89,6 +89,12 @@ function formatModelShort(rawModel) {
   const m = String(rawModel || '').trim();
   if (!m) return '';
   const low = m.toLowerCase();
+  if (low.includes('helium')) {
+    if (low.includes('xhigh')) return 'Helium XHigh';
+    if (low.includes('high')) return 'Helium High';
+    if (low.includes('low')) return 'Helium Low';
+    return 'Helium Med';
+  }
   if (low.includes('hydrogen')) {
     if (low.includes('xhigh')) return 'Hydrogen XHigh';
     if (low.includes('high')) return 'Hydrogen High';

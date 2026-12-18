@@ -6,7 +6,7 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ATALHOS = [/`mostrar_atalhos` \(`agy-toolkit_windows`\)/g, '`mostrar_atalhos` (MCP `windows` do agy-toolkit)'];
 const ASK = [/`ask_question`/g, '`AskUserQuestion`'];
-const SUB_HAIKU = [/([Ss]ubagentes?) `gemini-4-hydrogen`/g, '$1 `haiku`'];
+const SUB_HAIKU = [/([Ss]ubagentes?) `(?:gemini-helium|gemini-4-hydrogen)`/g, '$1 `haiku`'];
 
 export const SKILLS = {
   'agent-desktop': [
@@ -43,12 +43,12 @@ export const SKILLS = {
     [/`search_web`/g, '`WebSearch`'],
     ['via `gemini_search_docs` em `pricing` ou `WebSearch`', 'via `WebSearch`'],
     ['**direto no Antigravity** (`invoke_subagent` / `run_workflow`)', '**direto no Claude** (subagentes `Agent`)'],
-    ['(ou subagente local `flash`/`hydrogen`)', '(ou subagente `haiku`)'],
+    [/\(ou subagente local `flash`\/`(?:helium|hydrogen)`\)/, '(ou subagente `haiku`)'],
     ['**Alternativo — Direto no Antigravity:**', '**Alternativo — Direto no Claude:**'],
-    ['use subagentes nativos (`invoke_subagent`) ou `run_workflow` seguindo', 'use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-4-hydrogen` → `haiku`, `gemini-4-neon` → `sonnet`, `gemini-4-carbon` → `opus`), seguindo'],
+    ['use subagentes nativos (`invoke_subagent`) ou `run_workflow` seguindo', 'use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-helium` → `haiku`, `gemini-4-neon` → `sonnet`, `gemini-4-carbon` → `opus`), seguindo'],
     SUB_HAIKU,
     ['com subagente `flash` (incluindo', 'com subagente `haiku` (incluindo'],
-    ['Pós-Colab (`gemini-4-hydrogen`)', 'Pós-Colab (subagente `haiku`)'],
+    [/Pós-Colab \(`(?:gemini-helium|gemini-4-hydrogen)`\)/, 'Pós-Colab (subagente `haiku`)'],
     ['(../ocr/template_conferencia.html)', '(../../../skills/ocr/template_conferencia.html)'],
   ],
   watcher: [
