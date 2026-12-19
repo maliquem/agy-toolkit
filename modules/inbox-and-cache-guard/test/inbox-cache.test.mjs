@@ -57,6 +57,7 @@ test('2. PreInvocation injects inbox & cache alerts once per state bucket and sk
     );
     assert.ok(Array.isArray(out1.injectSteps) && out1.injectSteps.length === 1);
     assert.match(out1.injectSteps[0].systemMessage.systemMessage, /\[cache-guard\]/);
+    assert.match(out1.injectSteps[0].systemMessage.systemMessage, /Helium Medium/);
 
     // Second turn at same token level & same inbox -> strictly deduplicated (silent `{}`)
     const out2 = processPreInvocation(
@@ -94,6 +95,7 @@ test('3. PreToolUse detects 5-min blocking commands only on heavy context sessio
     });
     assert.equal(high.decision, 'allow');
     assert.match(high.reason || '', /cache-guard/);
+    assert.match(high.reason || '', /Helium Medium/);
     assert.equal(readLatestContextMetrics(tpath).totalTokens, 222_000);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

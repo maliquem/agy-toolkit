@@ -1256,7 +1256,7 @@
         clResume: 'Retomar',
         clStop: 'Parar',
         clStepPlan: 'Carbon Planeja',
-        clStepExec: 'Neon/H2 Executa',
+        clStepExec: 'Neon/He Executa',
         clStepReview: 'Carbon Revisa',
         clStepDone: 'Aprovado/Fix',
         clCarbonPlan: 'Plano do Carbon',
@@ -1465,7 +1465,7 @@
         clResume: 'Resume',
         clStop: 'Stop',
         clStepPlan: 'Carbon Plans',
-        clStepExec: 'Neon/H2 Runs',
+        clStepExec: 'Neon/He Runs',
         clStepReview: 'Carbon Reviews',
         clStepDone: 'Approved/Fix',
         clCarbonPlan: 'Carbon Plan',
@@ -1834,7 +1834,7 @@
         resolvedLanguage: state.lang,
         cacheWarnTokens: 120000,
         maxImageEdge: 1280,
-        maxTier: 2,
+        maxTier: 3,
         allowCarbonOnExplicitRequest: true,
       };
       const missingItems = baseHealth.filter((h) => !h.ok);
@@ -1867,7 +1867,7 @@
           inbox: { available: true, count: 0, items: [] },
           metrics: { available: true, sessionsAnalyzed: 0, totalTurns: 0, totalActions: 0, cacheHitPct: null, turnsPer10Actions: null, actionsPerTurn: null, continuousTurns: 0, stallsOver60s: 0, stallPct: 0, avgToolReturnBytes: 0, avgToolReturnLabel: '0 B', recentSessions: [] },
           carbonLoop: {
-            config: { publicUrl: '', defaultExecutor: 'neon-high', orchestratorDir: '', maxIterations: 3, autoStartServer: false, autoAnalise: true },
+            config: { publicUrl: '', defaultExecutor: 'auto', orchestratorDir: '', maxIterations: 3, autoStartServer: false, autoAnalise: true },
             server: { online: false, canStart: true, port: 4877, pairingCode: '', allowedReposCount: 0, mcpUrl: '', lsBridgeReady: true, tailscaleDns: 'https://demo-pc.tailnet.ts.net', funnelActive: false },
             activeCycle: null,
             cycles: [],
@@ -2091,8 +2091,8 @@
         },
         carbonLoop: {
           config: mode === 'long'
-            ? { publicUrl: 'https://raissa-pc.tailnet.ts.net', defaultExecutor: 'neon-high', orchestratorDir: 'C:\\src\\Agy-gemini-orchestrator', maxIterations: 3, autoStartServer: false, autoAnalise: true }
-            : { publicUrl: '', defaultExecutor: 'neon-high', orchestratorDir: 'C:\\src\\Agy-gemini-orchestrator', maxIterations: 3, autoStartServer: false, autoAnalise: true },
+            ? { publicUrl: 'https://raissa-pc.tailnet.ts.net', defaultExecutor: 'auto', orchestratorDir: 'C:\\src\\Agy-gemini-orchestrator', maxIterations: 3, autoStartServer: false, autoAnalise: true }
+            : { publicUrl: '', defaultExecutor: 'auto', orchestratorDir: 'C:\\src\\Agy-gemini-orchestrator', maxIterations: 3, autoStartServer: false, autoAnalise: true },
           server: mode === 'long'
             ? { online: true, canStart: true, execBackend: 'conversation', pid: 14200, port: 4877, publicUrl: 'https://raissa-pc.tailnet.ts.net', mcpUrl: 'https://raissa-pc.tailnet.ts.net/mcp', pairingCode: 'K8M4-QX9P', allowedReposCount: 5, lsBridgeReady: true, tailscaleDns: 'https://raissa-pc.tailnet.ts.net', funnelActive: true }
             : { online: true, canStart: true, execBackend: 'conversation', pid: 14200, port: 4877, publicUrl: '', mcpUrl: 'http://127.0.0.1:4877/mcp', pairingCode: 'AB4C-9X2K', allowedReposCount: 4, lsBridgeReady: true, tailscaleDns: 'https://raissa-pc.tailnet.ts.net', funnelActive: false },
@@ -2398,12 +2398,12 @@
 
       // Carbon Loop Quick Setup (rendered independently so live polling never blurs active inputs)
       const clSrv = clData.server || {};
-      const clCfg = clData.config || { publicUrl: '', defaultExecutor: 'neon-high', autoAnalise: true };
+      const clCfg = clData.config || { publicUrl: '', defaultExecutor: 'auto', autoAnalise: true };
       const clCyclesLen = Array.isArray(clData.cycles) ? clData.cycles.length : 0;
       const clSetupSig = JSON.stringify({
         lang: state.lang,
         publicUrl: clCfg.publicUrl || '',
-        defaultExecutor: clCfg.defaultExecutor || 'neon-high',
+        defaultExecutor: clCfg.defaultExecutor || 'auto',
         autoAnalise: clCfg.autoAnalise !== false,
         online: Boolean(clSrv.online),
         hasCycles: clCyclesLen > 0,
@@ -2428,22 +2428,37 @@
              </div>`
           : '';
         const execLegacyMap = {
-          'neon-medium': 'helium-high',
-          'neon-mid': 'helium-high',
-          'neon-xhigh': 'neon-high',
-          neon: 'neon-high',
+          'model-router': 'auto',
+          router: 'auto',
+          hydrogen: 'hydrogen-high',
+          'hydrogen-xhigh': 'hydrogen-high',
+          'neon-medium': 'hydrogen-high',
+          'neon-mid': 'hydrogen-high',
+          neon: 'neon-xhigh',
+          'neon-x-high': 'neon-xhigh',
+          'helium-x-high': 'helium-xhigh',
+          helium: 'helium-high',
+          carbon: 'carbon-high',
           'neon-low': 'helium-medium',
           'helium-low': 'helium-medium',
           'helium-mid': 'helium-medium',
-          'hydrogen-high': 'helium-high',
           'hydrogen-medium': 'helium-medium',
           'hydrogen-mid': 'helium-medium',
           'hydrogen-low': 'helium-medium',
         };
-        const rawExec = String(clCfg.defaultExecutor || 'neon-high').toLowerCase().replace(/^gemini-(?:4-)?/, '');
+        const rawExec = String(clCfg.defaultExecutor || 'auto').toLowerCase().replace(/^gemini-(?:4-)?/, '');
         const curExec = execLegacyMap[rawExec] || rawExec;
-        const execLabels = { 'neon-high': 'Neon High', 'helium-high': 'Helium High', 'helium-medium': 'Helium Mid' };
-        const execOptions = ['neon-high', 'helium-high', 'helium-medium']
+        const execLabels = {
+          auto: 'Auto (Model Router)',
+          'hydrogen-high': 'Hydrogen High',
+          'helium-xhigh': 'Helium XHigh',
+          'neon-xhigh': 'Neon XHigh',
+          'helium-high': 'Helium High · L10n',
+          'neon-high': 'Neon High · Key L10n',
+          'carbon-high': 'Carbon High · Bible',
+          'helium-medium': 'Helium Mid',
+        };
+        const execOptions = ['auto', 'hydrogen-high', 'helium-xhigh', 'neon-xhigh', 'helium-high', 'neon-high', 'carbon-high', 'helium-medium']
           .map((opt) => `<option value="${opt}" ${curExec === opt ? 'selected' : ''}>${execLabels[opt]}</option>`)
           .join('');
         const autoAnaliseOn = clCfg.autoAnalise !== false;
@@ -2461,7 +2476,7 @@
               ${funnelHintHtml}
               <div class="cl-setup-row">
                 <label class="cl-setup-label" for="clCfgExecutor">${esc(t.clExecutorLabel)}</label>
-                <select id="clCfgExecutor" class="setting-select" style="flex:1 1 160px;min-width:0">${execOptions}</select>
+                <select id="clCfgExecutor" class="setting-select" style="flex:1 1 160px;min-width:0;max-width:none">${execOptions}</select>
               </div>
               <div class="cl-setup-row">
                 <label class="cl-setup-check" for="clCfgAutoAnalise">
@@ -2498,7 +2513,7 @@
         if ($('btnSaveCarbonCfg')) {
           $('btnSaveCarbonCfg').onclick = async () => {
             const publicUrl = String($('clCfgPublicUrl')?.value || '').trim();
-            const defaultExecutor = String($('clCfgExecutor')?.value || 'neon-high').trim();
+            const defaultExecutor = String($('clCfgExecutor')?.value || 'auto').trim();
             const autoAnalise = Boolean($('clCfgAutoAnalise')?.checked);
             state.clSetupBusy = 'save_config';
             state.domSig.carbonSetup = '';
@@ -2656,16 +2671,16 @@
       }
 
       // Quick Settings
-      const cfg = snap.settings || { language: 'auto', cacheWarnTokens: 120000, maxImageEdge: 1280, maxTier: 2 };
+      const cfg = snap.settings || { language: 'auto', cacheWarnTokens: 120000, maxImageEdge: 1280, maxTier: 3 };
       const settingsSig = JSON.stringify({ lang: state.lang, cfg, busy: [...state.busySettings].sort() });
       if (state.domSig.settings !== settingsSig) {
         state.domSig.settings = settingsSig;
         const opt = (val, cur, label) => `<option value="${esc(val)}" ${String(val) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
         const withCustom = (presets, curVal) => (presets.includes(curVal) ? presets : [...presets, curVal].sort((a, b) => a - b));
-        const tierLabels = { 0: 'Helium Mid', 1: 'Helium High', 2: 'Neon High', 3: 'Carbon High' };
+        const tierLabels = { 0: 'Helium Mid', 1: 'Hydrogen High', 2: 'Helium XHigh', 3: 'Neon XHigh', 4: 'Carbon High' };
         const cacheOpts = withCustom([80000, 100000, 120000, 160000, 200000], cfg.cacheWarnTokens || 120000);
         const imgOpts = withCustom([768, 1024, 1280, 1600, 1920], cfg.maxImageEdge || 1280);
-        const tierOpts = withCustom([1, 2, 3], cfg.maxTier ?? 2);
+        const tierOpts = withCustom([1, 2, 3, 4], cfg.maxTier ?? 3);
         $('settingsList').innerHTML = `
           <div class="setting-row">
             <div class="setting-info">
@@ -2702,7 +2717,7 @@
               <div class="setting-desc">${esc(t.setTierDesc)}</div>
             </div>
             <select class="setting-select" data-setting="maxTier" aria-label="${esc(t.setTierName)}" ${state.busySettings.has('maxTier') ? 'disabled' : ''}>
-              ${tierOpts.map((v) => opt(v, cfg.maxTier ?? 2, tierLabels[v] || `Tier ${v}`)).join('')}
+              ${tierOpts.map((v) => opt(v, cfg.maxTier ?? 3, tierLabels[v] || `Tier ${v}`)).join('')}
             </select>
           </div>`;
         $('settingsList').querySelectorAll('[data-setting]').forEach((sel) => {

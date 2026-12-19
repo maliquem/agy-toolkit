@@ -23,7 +23,7 @@ Antes de empacotar qualquer script:
 2. **Simulação pela largura real em pixels:** ler a tabela real de larguras de glifos da fonte do jogo (VWF ou largura fixa) e simular **100% das caixas de diálogo, menus, itens e batalhas**.
 3. **Auto-word-wrap + encurtamento automático:**
    - Quebrar linhas automaticamente pela largura exata em pixels (nunca por contagem ingênua de caracteres).
-   - Detectar toda string que estourar `max_px` ou `max_lines` e enviar **apenas as linhas estouradas** para `gemini-4-neon` reescrever mais curto (respeitando a Bíblia e o Glossário) em loop até **0 overflows**.
+   - Detectar toda string que estourar `max_px` ou `max_lines` e enviar **apenas as linhas estouradas** para `gemini-helium-high` (`gemini-4-neon-high` em poemas/cenas-chave) reescrever mais curto (respeitando a Bíblia e o Glossário) em loop até **0 overflows**.
 4. **Integridade de códigos de controle:** validar 100% das tags/variáveis (`%s`, `{0}`, códigos de cor, pausa, escolha, terminadores `\x00`) comparando original vs. traduzido.
 
 ## 2. Reinserção Binária Segura na ISO/CUE

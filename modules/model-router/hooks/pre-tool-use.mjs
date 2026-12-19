@@ -44,18 +44,19 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
     const reqLower = requestedModel.toLowerCase();
     let needsOverwrite = false;
 
+    const targetLower = decision.subagentModel.toLowerCase();
     if (decision.subagentModel === 'inherit') {
-      // Translation subagent inside a Claude parent must use Model='inherit' to stay on Claude.
+      // Translation subagent inside a Claude parent or /analise subagent must use Model='inherit'.
       needsOverwrite = reqLower !== 'inherit';
     } else if (parentIsClaude) {
       // Non-translation (or fallback/Carbon) subagent inside a Claude parent must never inherit Claude quota.
-      needsOverwrite = reqLower !== decision.subagentModel;
+      needsOverwrite = reqLower !== targetLower;
     } else {
       const effective = decision.effectiveRequestedSubagent;
       needsOverwrite =
         !effective || reqLower === 'inherit'
-          ? effective !== decision.subagentModel
-          : reqLower !== decision.subagentModel;
+          ? String(effective || '').toLowerCase() !== targetLower
+          : reqLower !== targetLower;
     }
 
     if (config.logDecisions) {

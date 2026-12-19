@@ -3,8 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 /**
- * Ordered capability tiers calibrated against Antigravity `agy models`
- * and local A/B cost/quality Pareto benchmarks (3 core combinations + opt-in Carbon).
+ * Ordered engineering capability tiers calibrated against Antigravity `agy models`
+ * and empirical APEX-9 + CJK-BENCH-12 Pareto benchmarks (4 automatic tiers + opt-in Carbon).
  */
 export const TIERS = [
   {
@@ -14,49 +14,103 @@ export const TIERS = [
     effort: 'medium',
     subagentModel: 'flash',
     label: 'Helium Medium',
-    purpose: 'Leituras, buscas, listagens, resumos de log, ajustes triviais, QA visual de screenshots, browser e tarefas focadas (1-2 arquivos)',
-    purposeEn: 'Lookups, listings, log summaries, trivial edits, visual UI screenshot QA, browser automation, and focused tasks (1-2 files)',
+    purpose:
+      'Leituras, buscas, listagens, resumos de log, ajustes triviais (1-2 arquivos), QA visual de screenshots, browser e QA determinístico agy-vision',
+    purposeEn:
+      'Lookups, listings, log summaries, trivial edits (1-2 files), visual UI screenshot QA, browser automation, and deterministic agy-vision QA',
   },
   {
     index: 1,
-    modelId: 'gemini-helium-high',
-    family: 'helium',
+    modelId: 'gemini-4-hydrogen-high',
+    family: 'hydrogen',
     effort: 'high',
-    subagentModel: 'flash',
-    label: 'Helium High',
-    purpose: 'Features multi-arquivo (3-8 arquivos), algoritmos/parsers, testes unitários/integração, pipelines VWF/ETE, ferramentas CLI/MCP e refactors médios',
-    purposeEn: 'Multi-file features (3-8 files), non-trivial algorithms/parsers, unit/integration tests, VWF/ETE pipelines, CLI/MCP tools, and medium refactors',
+    subagentModel: 'Gemini Hydrogen (High)',
+    label: 'Hydrogen High',
+    purpose:
+      'Executor principal de engenharia: features multi-arquivo (3-8 arquivos), algoritmos/parsers, correções de bugs, testes unitários/integração, pipelines VWF/ETE, ferramentas CLI/MCP e refactors médios',
+    purposeEn:
+      'Primary engineering workhorse: multi-file features (3-8 files), algorithms/parsers, bug fixes, unit/integration tests, VWF/ETE code pipelines, CLI/MCP tools, and medium refactors',
   },
   {
     index: 2,
-    modelId: 'gemini-4-neon-high',
-    family: 'neon',
-    effort: 'high',
-    subagentModel: 'pro',
-    label: 'Neon High',
-    purpose: 'Sistemas críticos (recomp/Vulkan/GS/SPU2/concorrência/WAL/MVCC/ISO), segurança/arquitetura, causa raiz difícil, fallback de tradução Claude e revisões/estudos profundos (/analise, /watcher, /auditoria, /desempenho)',
-    purposeEn: 'Critical systems (recomp/Vulkan/GS/SPU2/concurrency/WAL/MVCC/ISO), security/architecture, hard root-cause debugging, Claude translation fallback, and deep reviews/studies (/analise, /watcher, /auditoria, /desempenho)',
+    modelId: 'gemini-helium-xhigh',
+    family: 'helium',
+    effort: 'xhigh',
+    subagentModel: 'Gemini Helium (XHigh)',
+    label: 'Helium XHigh',
+    purpose:
+      'Varredura de bugs em repo grande, arquitetura/redesign, inserção binária/texto em ISO (inserir-iso), /watcher, /desempenho, /analise padrão sob Orquestrador Carbon, causa raiz/edge cases e 1º retry',
+    purposeEn:
+      'Large-repo bug sweeps, architecture/redesign, binary/text ISO reinsertion (inserir-iso), /watcher, /desempenho, standard /analise under Carbon Orchestrator, root-cause/edge-case debugging, and 1st retry',
   },
   {
     index: 3,
+    modelId: 'gemini-4-neon-xhigh',
+    family: 'neon',
+    effort: 'xhigh',
+    subagentModel: 'Gemini Neon (XHigh)',
+    label: 'Neon XHigh',
+    purpose:
+      'Teto cirúrgico de alta precisão: recomp/Vulkan/GS/SPU2, concorrência/WAL/MVCC, corrupção de memória/UB, segurança/criptografia, /auditoria, /analise crítico sob Orquestrador Carbon e escalonamento após falha em Helium XHigh',
+    purposeEn:
+      'Surgical high-precision ceiling: recomp/Vulkan/GS/SPU2, concurrency/WAL/MVCC, memory corruption/UB, security/cryptography, /auditoria, critical /analise under Carbon Orchestrator, and escalation after Helium XHigh failure',
+  },
+  {
+    index: 4,
     modelId: 'gemini-4-carbon-high',
     family: 'carbon',
     effort: 'high',
-    subagentModel: 'pro',
+    subagentModel: 'Gemini Carbon (High)',
     label: 'Carbon High',
-    purpose: 'Opt-in estrito via [use-carbon] / pedido literal ou 3ª tentativa após falha explícita em Neon',
-    purposeEn: 'Strict opt-in via [use-carbon] / explicit literal request or 3rd attempt after explicit Neon failure',
+    purpose:
+      'Opt-in estrito via [use-carbon] / pedido literal, Bíblia/Glossário de localização ou 3ª tentativa após falha explícita em Neon',
+    purposeEn:
+      'Strict opt-in via [use-carbon] / explicit literal request, Localization Bible/Glossary, or 3rd attempt after explicit Neon failure',
   },
 ];
+
+export const TRANSLATION_GENERAL = {
+  modelId: 'gemini-helium-high',
+  family: 'helium',
+  effort: 'high',
+  subagentModel: 'Gemini Helium (High)',
+  label: 'Helium High (Translation)',
+  purpose:
+    'Tradução literária geral em volume (~88% do jogo: Passos 1-3, gametrans cenas comuns, NPCs, sidequests, UI e vwf_shorten_overflows)',
+  purposeEn:
+    'High-volume general literary translation (~88% of game: Steps 1-3, gametrans general scenes, NPCs, sidequests, UI, and vwf_shorten_overflows)',
+};
+
+export const TRANSLATION_KEY_SCENE = {
+  modelId: 'gemini-4-neon-high',
+  family: 'neon',
+  effort: 'high',
+  subagentModel: 'Gemini Neon (High)',
+  label: 'Neon High (Key Translation)',
+  purpose:
+    'Cenas-chave, abertura/clímax, poemas, trocadilhos homófonos, revisão global cross-scene de vozes e desempate cego Passo 4',
+  purposeEn:
+    'Key scenes, opening/climax, poetry, homophonic wordplay/puns, global cross-scene voice review, and Step 4 blind tie-breaker',
+};
+
+export const TRANSLATION_BIBLE = {
+  modelId: 'gemini-4-carbon-high',
+  family: 'carbon',
+  effort: 'high',
+  subagentModel: 'Gemini Carbon (High)',
+  label: 'Carbon High (Translation Master)',
+  purpose: 'Bíblia de Localização e Glossário Vivo da série/jogo (execução pontual 1x de alto impacto)',
+  purposeEn: 'Localization Bible and Living Series/Game Glossary (high-impact one-shot bootstrap)',
+};
 
 export const TRANSLATION_SONNET = {
   modelId: 'claude-sonnet-5-5-high',
   family: 'sonnet',
   effort: 'high',
   subagentModel: 'pro',
-  label: 'Claude Sonnet High (Translation)',
-  purpose: 'Tradução literária em lote (Passos 1-3, gametrans, diálogos/cenas e revisão editorial/vozes)',
-  purposeEn: 'Batch literary translation (Steps 1-3, gametrans scenes/dialogues, and editorial/voice review)',
+  label: 'Claude Sonnet High (Translation Opt-In)',
+  purpose: 'Opt-in explícito Claude para tradução literária em lote (Passos 1-3)',
+  purposeEn: 'Explicit Claude opt-in for batch literary translation (Steps 1-3)',
 };
 
 export const TRANSLATION_OPUS = {
@@ -64,9 +118,9 @@ export const TRANSLATION_OPUS = {
   family: 'opus',
   effort: 'high',
   subagentModel: 'pro',
-  label: 'Claude Opus High (Translation Master)',
-  purpose: 'Bíblia de Localização, Glossário da série/jogo, cenas-chave (abertura/clímax/poemas/trocadilhos) e desempate Passo 4',
-  purposeEn: 'Localization Bible, series/game Glossary, key scenes (opening/climax/poetry/puns), and Step 4 tie-breaker',
+  label: 'Claude Opus High (Translation Master Opt-In)',
+  purpose: 'Opt-in explícito Claude Opus para Bíblia, Glossário e cenas-chave',
+  purposeEn: 'Explicit Claude Opus opt-in for Localization Bible, Glossary, and key scenes',
 };
 
 export function isClaudeModelName(modelName) {
@@ -74,16 +128,188 @@ export function isClaudeModelName(modelName) {
   return s.includes('opus') || s.includes('sonnet') || s.includes('claude');
 }
 
+export function isCarbonOrOrchestratorModelName(modelName) {
+  const s = String(modelName || '').toLowerCase();
+  return s.includes('carbon') || s.includes('orchestrator');
+}
+
+/**
+ * Resolves a parent session model identifier or label into normalized metadata
+ * so /analise subagents can inherit worker models while preventing Carbon/Orchestrator inheritance burn.
+ */
+export function resolveParentModelMeta(parentModel) {
+  const raw = String(parentModel || '').trim();
+  if (!raw) return null;
+  const norm = raw
+    .toLowerCase()
+    .replace(/[()[\]]/g, ' ')
+    .replace(/\bx[\s_-]+high\b/g, 'xhigh')
+    .replace(/[_\s-]+/g, ' ')
+    .trim();
+  if (!norm || norm === 'inherit' || norm === 'auto') return null;
+
+  if (norm === 'pro') {
+    return {
+      modelId: 'gemini-4-neon-xhigh',
+      family: 'neon',
+      effort: 'xhigh',
+      label: 'Neon XHigh',
+      tierIndex: 3,
+      isClaude: false,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+  if (norm === 'flash') {
+    return {
+      modelId: 'gemini-helium-medium',
+      family: 'helium',
+      effort: 'medium',
+      label: 'Helium Medium',
+      tierIndex: 0,
+      isClaude: false,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+  if (norm === 'flash lite') {
+    return {
+      modelId: 'gemini-helium-low',
+      family: 'helium',
+      effort: 'low',
+      label: 'Helium Low',
+      tierIndex: null,
+      isClaude: false,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+
+  const has = (re) => re.test(norm);
+
+  if (has(/\borchestrator\b/)) {
+    const isNeonOrch = has(/\bneon\b/);
+    const isArgonOrch = has(/\bargon\b/);
+    return {
+      modelId: isNeonOrch
+        ? 'gemini-pro-orchestrator-neon'
+        : isArgonOrch
+          ? 'gemini-pro-orchestrator-argon'
+          : 'gemini-pro-orchestrator',
+      family: isNeonOrch ? 'neon' : isArgonOrch ? 'argon' : 'carbon',
+      effort: 'high',
+      label: isNeonOrch ? 'Orchestrator (Neon)' : isArgonOrch ? 'Orchestrator (Argon)' : 'Orchestrator (Carbon)',
+      tierIndex: null,
+      isClaude: false,
+      isCarbonOrOrchestrator: true,
+    };
+  }
+
+  if (has(/\bopus\b/)) {
+    const effort = has(/\blow\b/) ? 'low' : has(/\b(?:medium|mid)\b/) ? 'medium' : 'high';
+    const cap = effort[0].toUpperCase() + effort.slice(1);
+    return {
+      modelId: `claude-opus-5-5-${effort}`,
+      family: 'opus',
+      effort,
+      label: `Claude Opus ${cap}`,
+      tierIndex: null,
+      isClaude: true,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+  if (has(/\bsonnet\b/)) {
+    const effort = has(/\blow\b/) ? 'low' : has(/\b(?:medium|mid)\b/) ? 'medium' : 'high';
+    const cap = effort[0].toUpperCase() + effort.slice(1);
+    return {
+      modelId: `claude-sonnet-5-5-${effort}`,
+      family: 'sonnet',
+      effort,
+      label: `Claude Sonnet ${cap}`,
+      tierIndex: null,
+      isClaude: true,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+  if (has(/\bclaude\b/)) {
+    return {
+      modelId: 'claude-sonnet-5-5-high',
+      family: 'sonnet',
+      effort: 'high',
+      label: 'Claude',
+      tierIndex: null,
+      isClaude: true,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+
+  if (has(/\bcarbon\b/)) {
+    const effort = has(/\blow\b/) ? 'low' : has(/\b(?:medium|mid)\b/) ? 'medium' : 'high';
+    const cap = effort[0].toUpperCase() + effort.slice(1);
+    return {
+      modelId: `gemini-4-carbon-${effort}`,
+      family: 'carbon',
+      effort,
+      label: `Carbon ${cap}`,
+      tierIndex: effort === 'high' ? 4 : null,
+      isClaude: false,
+      isCarbonOrOrchestrator: true,
+    };
+  }
+
+  if (has(/\bneon\b/)) {
+    const effort = has(/\blow\b/) ? 'low' : has(/\b(?:medium|mid)\b/) ? 'medium' : has(/\bxhigh\b/) ? 'xhigh' : 'high';
+    const cap = effort === 'xhigh' ? 'XHigh' : effort[0].toUpperCase() + effort.slice(1);
+    return {
+      modelId: `gemini-4-neon-${effort}`,
+      family: 'neon',
+      effort,
+      label: `Neon ${cap}`,
+      tierIndex: effort === 'xhigh' ? 3 : null,
+      isClaude: false,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+
+  if (has(/\bhydrogen\b/)) {
+    const effort = has(/\blow\b/) ? 'low' : has(/\b(?:medium|mid)\b/) ? 'medium' : has(/\bxhigh\b/) ? 'xhigh' : 'high';
+    const cap = effort === 'xhigh' ? 'XHigh' : effort[0].toUpperCase() + effort.slice(1);
+    return {
+      modelId: `gemini-4-hydrogen-${effort}`,
+      family: 'hydrogen',
+      effort,
+      label: `Hydrogen ${cap}`,
+      tierIndex: effort === 'high' ? 1 : null,
+      isClaude: false,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+
+  if (has(/\bhelium\b/)) {
+    const effort = has(/\blow\b/) ? 'low' : has(/\b(?:medium|mid)\b/) ? 'medium' : has(/\bxhigh\b/) ? 'xhigh' : 'high';
+    const cap = effort === 'xhigh' ? 'XHigh' : effort[0].toUpperCase() + effort.slice(1);
+    return {
+      modelId: `gemini-helium-${effort}`,
+      family: 'helium',
+      effort,
+      label: `Helium ${cap}`,
+      tierIndex: effort === 'medium' ? 0 : effort === 'xhigh' ? 2 : null,
+      isClaude: false,
+      isCarbonOrOrchestrator: false,
+    };
+  }
+
+  return null;
+}
+
 export const VALID_MODEL_IDS = new Set([
   ...TIERS.map((t) => t.modelId),
   'gemini-helium-low',
-  'gemini-helium-xhigh',
+  'gemini-helium-high',
   'gemini-4-hydrogen-low',
   'gemini-4-hydrogen-medium',
   'gemini-4-hydrogen-high',
   'gemini-4-hydrogen-xhigh',
   'gemini-4-neon-low',
   'gemini-4-neon-medium',
+  'gemini-4-neon-high',
   'gemini-4-neon-xhigh',
   'gemini-4-carbon-low',
   'gemini-4-carbon-medium',
@@ -104,26 +330,28 @@ export const VALID_MODEL_IDS = new Set([
 export const DEFAULT_USER_CONFIG = {
   enabled: true,
   minTier: 0,
-  maxTier: 2, // Pareto cap at Neon High; Carbon High (index 3) remains strictly opt-in
+  maxTier: 3, // Pareto cap at Neon XHigh; Carbon High (index 4) remains gated for opt-in / Bible / 3rd retry
   allowCarbonOnExplicitRequest: true,
+  allowCarbonForBible: true,
+  preferClaudeForTranslation: false,
   allowClaudeForTranslation: true,
   claudeQuotaExhausted: false,
   logDecisions: true,
 };
 
 /**
- * Normalizes a persisted tier index, migrating legacy 0..6 configs into the 0..3 Pareto scale:
- * - maxTier: 4 or 5 -> 2 (Neon High), 6 -> 3 (Carbon High)
- * - minTier: > 3 -> 2 (Neon High)
+ * Normalizes a persisted tier index, migrating legacy 0..6 configs into the 0..4 Pareto scale:
+ * - maxTier: 5 -> 3 (Neon XHigh), 6 -> 4 (Carbon High)
+ * - minTier: > 4 -> 3 (Neon XHigh)
  */
 export function normalizeRouterTier(value, fallback, { role = 'max' } = {}) {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 0 || n > 6) return fallback;
   if (role === 'min') {
-    return n > 3 ? 2 : n;
+    return n > 4 ? 3 : n;
   }
-  if (n === 4 || n === 5) return 2;
-  if (n === 6) return 3;
+  if (n === 5) return 3;
+  if (n === 6) return 4;
   return n;
 }
 
@@ -141,6 +369,9 @@ export function loadRouterConfig() {
     const merged = { ...DEFAULT_USER_CONFIG, ...raw };
     merged.minTier = normalizeRouterTier(merged.minTier, DEFAULT_USER_CONFIG.minTier, { role: 'min' });
     merged.maxTier = normalizeRouterTier(merged.maxTier, DEFAULT_USER_CONFIG.maxTier, { role: 'max' });
+    if (merged.minTier > merged.maxTier) merged.minTier = merged.maxTier;
+    merged.allowCarbonForBible = merged.allowCarbonForBible !== false;
+    merged.preferClaudeForTranslation = Boolean(merged.preferClaudeForTranslation);
     merged.allowClaudeForTranslation = merged.allowClaudeForTranslation !== false;
     merged.claudeQuotaExhausted = Boolean(merged.claudeQuotaExhausted);
     return merged;
@@ -158,7 +389,6 @@ export function appendRoutingLog(entry) {
   try {
     const logPath = getLogFilePath();
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
-    // Cap log file around ~512 KB using atomic temp rename to prevent parallel truncation races.
     try {
       const st = fs.statSync(logPath);
       if (st.size > 512 * 1024) {
@@ -181,26 +411,37 @@ export function appendRoutingLog(entry) {
 }
 
 /**
- * Normalizes a parent/requested model name (display, alias, or internal ID)
- * to our rough subagent tier (`flash_lite`, `flash`, `pro`) for no-op checks.
+ * Maps a requested/parent model name onto the exact `invoke_subagent` `Model` enum
+ * so High/XHigh tiers are never silently collapsed into Medium by generic aliases.
  */
 export function inferSubagentTierFromModelName(modelName) {
-  const s = String(modelName || '').toLowerCase();
-  if (!s || s === 'inherit' || s === 'auto') return '';
-  if (
-    s.includes('flash_lite') ||
-    s.includes('flash-lite') ||
-    s.includes('helium-low') ||
-    s.includes('helium_low') ||
-    s.includes('hydrogen-low') ||
-    s.includes('hydrogen_low')
-  ) {
-    return 'flash_lite';
-  }
-  if (s === 'flash' || s.includes('helium') || s.includes('hydrogen')) {
-    return 'flash';
-  }
-  if (s === 'pro' || s.includes('neon') || s.includes('carbon') || s.includes('opus') || s.includes('sonnet') || s.includes('orchestrator')) {
+  const raw = String(modelName || '').trim();
+  if (!raw) return '';
+  if (raw.toLowerCase() === 'pro') return 'pro';
+  if (raw.toLowerCase() === 'flash') return 'flash';
+  if (raw.toLowerCase() === 'flash_lite' || raw.toLowerCase() === 'flash-lite') return 'flash_lite';
+
+  const meta = resolveParentModelMeta(raw);
+  if (meta) {
+    if (meta.isCarbonOrOrchestrator && raw.toLowerCase().includes('orchestrator')) {
+      return meta.family === 'neon' ? 'Orchestrator (Neon)' : 'Orchestrator (Carbon)';
+    }
+    const cap = meta.effort === 'xhigh' ? 'XHigh' : meta.effort[0].toUpperCase() + meta.effort.slice(1);
+    if (meta.family === 'helium') {
+      if (meta.effort === 'low') return 'flash_lite';
+      if (meta.effort === 'medium') return 'flash';
+      return `Gemini Helium (${cap})`;
+    }
+    if (meta.family === 'hydrogen') {
+      if (meta.effort === 'low') return 'Gemini Hydrogen (Low)';
+      return `Gemini Hydrogen (${cap})`;
+    }
+    if (meta.family === 'neon') {
+      return `Gemini Neon (${cap})`;
+    }
+    if (meta.family === 'carbon') {
+      return `Gemini Carbon (${cap})`;
+    }
     return 'pro';
   }
   return '';

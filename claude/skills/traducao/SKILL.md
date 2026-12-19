@@ -21,7 +21,7 @@ Antes de traduzir qualquer linha:
 
 ## 1. Varredura exaustiva de arquivos (obrigatória para jogos)
 
-**Modelo:** `gemini-helium` (ou subagente `haiku`).
+**Modelo:** `gemini-helium-medium` (ou subagente `haiku`).
 
 - Vasculhe **todo** o repositório/diretório de assets extraídos para **não deixar nenhum texto para trás**:
   - Diálogos, cutscenes, NPCs, sidequests.
@@ -43,7 +43,7 @@ Antes de iniciar a tradução/revisão em massa (especialmente na Gemini API / A
 
 ## 3. Bíblia de Localização e Glossário Vivo
 
-**Modelo:** **`gemini-4-carbon`** *(uso pontual de alto impacto — roda 1 vez e atualiza só quando surgem termos novos)*.
+**Modelo:** **`gemini-4-carbon-high`** *(uso pontual de alto impacto — roda 1 vez e atualiza só quando surgem termos novos)*.
 
 Crie `docs/traducao/biblia.md` e `docs/traducao/glossario.md` antes de traduzir:
 - **Tom geral, atmosfera e temas da obra:** gênero, época/ambientação, registro predominante (ex.: gótico/sombrio, melancólico, humor ácido, épico), **temas centrais**, **motivos/palavras-chave recorrentes (*leitmotifs*)** que precisam ecoar ao longo da história e **variações de tom por arco/cena** (ex.: alternância entre drama sério e alívio cômico, sem achatar o contraste).
@@ -58,12 +58,13 @@ Sempre processe **por cena completa com `Speaker ID`** (ou capítulo/seção int
 
 | Etapa / Papel | Modelo | Obrigatoriedade | Uso |
 | :--- | :--- | :--- | :--- |
-| Varredura de arquivos, inventário, menus/UI simples, checagem técnica | **`gemini-helium`** | **Obrigatória** | Alto volume, mecânico, baixa alucinação |
-| **Passo 1 — Fidelidade e intenção** (análise do original por cena, compartilhada entre idiomas) | **`gemini-4-neon`** | **Obrigatória (não pular)** | Garante que nuance, subtexto, sujeito oculto e *lore* não se percam |
-| **Passo 2 — Localizador literário** (grosso das cenas: NPCs, sidequests, diálogos gerais) | **`gemini-4-neon`** | **Obrigatória (não pular)** | Alta qualidade de prosa em volume (usa a saída do Passo 1 + Bíblia + Glossário) |
-| Bíblia/Glossário + **Passo 2** em **cenas-chave** (abertura, clímax, cutscenes principais, poemas, trocadilhos difíceis) | **`gemini-4-carbon`** | **Obrigatória nas cenas-chave** | Máxima prosa/nuance sem abusar do custo |
-| **Passo 3 — Auditor técnico e de consistência** (original vs. destino + Passo 1 + Glossário + tags/limites) | **`gemini-helium`** | **Obrigatória (não pular)** | Confere 100% dos termos, `%s`/`{0}` e quebras de linha antes de aprovar a cena |
-| **Passo 4 — Desempate cego** (somente quando houver conflito real entre Fidelidade e Localizador/Auditor) | **2× `gemini-4-neon` + 1× `gemini-4-carbon`** | **Por demanda** | 3 votos independentes (sem debate em manada); se continuar subjetivo/crítico, pergunta à usuária |
+| Varredura de arquivos, inventário, menus/UI simples, checagem técnica | **`gemini-helium-medium`** | **Obrigatória** | Alto volume, mecânico, baixa alucinação |
+| Bíblia de Localização e Glossário Vivo da série/jogo | **`gemini-4-carbon-high`** | **Obrigatória (1× inicial + termos novos)** | Define vozes, registro, *leitmotifs* e tabela multi-idioma |
+| **Passo 1 — Fidelidade e intenção** (análise do original por cena, compartilhada entre idiomas) | **`gemini-helium-high`** | **Obrigatória (não pular)** | Garante que nuance, subtexto, sujeito oculto, poemas e trocadilhos não se percam |
+| **Passo 2 — Localizador literário geral** (~88% das cenas: NPCs, sidequests, diálogos gerais, `vwf_shorten_overflows`) | **`gemini-helium-high`** | **Obrigatória (não pular)** | Alta qualidade de prosa natural em volume pela metade do custo (usa Passo 1 + Bíblia + Glossário) |
+| **Passo 2 — Cenas-chave, poemas e trocadilhos** (abertura, clímax, cutscenes principais, versos, trocadilhos homófonos) | **`gemini-4-neon-high`** | **Obrigatória nas cenas-chave/poemas** | Máxima adaptação poética e literária (nunca `XHigh`, evitando explicar trocadilhos na fala) |
+| **Passo 3 — Auditor técnico e de consistência** (original vs. destino + Passo 1 + Glossário + tags/limites) | **`gemini-helium-medium`** (`gemini-4-neon-high` nas cenas-chave) | **Obrigatória (não pular)** | Confere 100% dos termos, `%s`/`{0}` e quebras de linha antes de aprovar a cena |
+| **Passo 4 — Desempate cego** (somente quando houver conflito real entre Fidelidade e Localizador/Auditor) | **2× `gemini-4-neon-high` + 1× `gemini-4-carbon-high`** | **Por demanda** | 3 votos independentes (sem debate em manada); se continuar subjetivo/crítico, pergunta à usuária |
 
 ### Trava anti-atalho por cena (proibido pular ou fundir passos)
 - **Sequência rígida por cena e idioma:** **Passo 1 (Fidelidade) → Passo 2 (Localizador) → Passo 3 (Auditor técnico)**. Só o **Passo 4 (Desempate cego)** é **por demanda** (dispara apenas se o Auditor ou uma conferência apontar conflito real com a análise de Fidelidade).
@@ -77,12 +78,12 @@ Sempre processe **por cena completa com `Speaker ID`** (ou capítulo/seção int
 ## 5. Passada global obrigatória e garantia de 100% de cobertura
 
 Ao terminar todas as cenas (**nenhuma das etapas abaixo pode ser pulada**):
-1. **`gemini-helium` (obrigatória):** varredura mecânica em todos os arquivos do Inventário procurando:
+1. **`gemini-helium-medium` (obrigatória):** varredura mecânica em todos os arquivos do Inventário procurando:
    - Textos esquecidos ou sobras no idioma original.
    - Tags/placeholders corrompidos ou linhas excedendo o limite da caixa.
    - Divergências contra o `glossario.md`.
    - Cenas sem registro completo dos **Passos 1, 2 e 3** no checkpoint.
-2. **`gemini-4-neon` (obrigatória):** revisão cross-scene de coerência de voz dos personagens principais, *leitmotifs* e tom do começo ao fim da obra.
+2. **`gemini-4-neon-high` (obrigatória):** revisão cross-scene de coerência de voz dos personagens principais, *leitmotifs* e tom do começo ao fim da obra.
 3. Atualize o Inventário confirmando **0 textos pendentes** (e listando eventuais texturas/imagens pendentes de edição gráfica).
 
 ## 6. Modos de execução
@@ -92,7 +93,7 @@ Ao terminar todas as cenas (**nenhuma das etapas abaixo pode ser pulada**):
   - Salve **checkpoint em disco por cena e idioma** registrando explicitamente os estados dos **Passos 1, 2 e 3** (e **Passo 4** quando acionado) para poder pausar e retomar sem refazer o que já foi pago — e impedindo o script de marcar uma cena concluída se faltar algum passo obrigatório.
   - Prefira **Batch / Flex inference** em jogos inteiros ou lotes grandes; use chamadas paralelas normais em lotes curtos ou interativos.
 - **Alternativo — Direto no Claude:**
-  - Para textos menores ou revisão integrada ao repositório, use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-helium` → `haiku`, `gemini-4-neon` → `sonnet`, `gemini-4-carbon` → `opus`), seguindo exatamente a mesma sequência travada (**Passo 1 → Passo 2 → Passo 3**, com **Passo 4** apenas sob conflito, e **Passada global** no fim).
+  - Para textos menores ou revisão integrada ao repositório, use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-helium-medium` → `haiku`, `gemini-helium-high` / `gemini-4-neon-high` → `sonnet`, `gemini-4-carbon-high` → `opus`), seguindo exatamente a mesma sequência travada (**Passo 1 → Passo 2 → Passo 3**, com **Passo 4** apenas sob conflito, e **Passada global** no fim).
 
 ## 7. Pipeline de Texturas, Upscale HD e Outpainting (Jogos)
 

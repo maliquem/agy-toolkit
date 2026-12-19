@@ -1,6 +1,6 @@
 ---
 name: analise
-description: Revisão obrigatória pós-sessão (worktree/rodada antes de avaliar, commitar ou fazer merge), pós-commit e pré-merge — um subagente de contexto limpo (TypeName research, Model pro / Neon High) roda ponytail-review sobre o diff materializado com os guias de linguagem do agy-toolkit, pré-check ripwire, duas partes e itens não julgados, e a sessão atual confere e corrige todos os pontos confirmados. Usar ao fim de cada sessão executora antes da avaliação/merge, após cada commit de implementação/feature/fix, antes de merge, ou quando a usuária pedir /analise.
+description: Revisão obrigatória pós-sessão (worktree/rodada antes de avaliar, commitar ou fazer merge), pós-commit e pré-merge — um subagente de contexto limpo (TypeName research, Model inherit — mesmo modelo e esforço da sessão mestre) roda ponytail-review sobre o diff materializado com os guias de linguagem do agy-toolkit, pré-check ripwire, duas partes e itens não julgados, e a própria sessão mestre confere e corrige todos os pontos confirmados (1 sessão mestre por tarefa). Usar ao fim de cada sessão executora antes da avaliação/merge, após cada commit de implementação/feature/fix, antes de merge, ou quando a usuária pedir /analise.
 ---
 
 # Analise (Revisão de Contexto Limpo Pós-Sessão, Pós-Commit e Pré-Merge)
@@ -23,9 +23,10 @@ Aceita opcionalmente `<base>` (commit/ref base) como argumento.
   - `.rs` → `rust.md`; `.c`/`.h` → `c.md`; `.cpp`/`.hpp`/`.cc`/`.cxx` → `cpp.md`; `.js`/`.mjs`/`.cjs`/`.ts`/`.tsx` → `js-ts.md`; `.py` → `python.md`; `.ps1`/`.psm1` → `powershell.md`.
   - Se o diff tocar UI/HTML/CSS/layout: marcar `UI_TOUCHED=sim` (exige evidência de conferência visual por subagente).
 
-## 2. Revisor (subagente de contexto limpo)
+## 2. Revisor (subagente de contexto limpo do mesmo modelo e esforço)
 
-Chame `invoke_subagent` com `TypeName: "research"`, `Model: "pro"` (`Neon High`, ou `"inherit"` se já em Neon High), `Role: "Clean Code Reviewer"`.
+Toda sessão mestre que alterar arquivos abre **este único subagente** `research` de contexto limpo antes de encerrar, chamando `invoke_subagent` com `TypeName: "research"`, **`Model: "inherit"` (mesmo modelo e esforço da sessão mestre)** e `Role: "Clean Code Reviewer"` — recebe os achados de volta na própria sessão mestre, corrige todos os pontos confirmados em 1 passagem anti-loop e re-roda `build_and_test` na própria sessão mestre, evitando abrir 3 sessões separadas por tarefa.
+(Exceções de proteção de cota no `model-router`: se a sessão pai for **Carbon / Orchestrator**, `/analise` nunca herda Carbon — roteia para `Gemini Helium (XHigh)` por padrão ou `Gemini Neon (XHigh)` em sistemas críticos/segurança; se a sessão mestre for Claude com cota esgotada, faz fallback seguro para `Gemini Helium (XHigh)` / `Gemini Neon (XHigh)`.)
 O brief leva **só isto**, nunca o resumo nem as justificativas de quem implementou:
 
 ```text

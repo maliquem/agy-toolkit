@@ -39,7 +39,7 @@ export function processPreToolUse(payload = {}, options = {}) {
   });
   return {
     decision: 'allow',
-    reason: `[cache-guard] Comando longo em sessão pesada (~${kTok}K tokens totais): se levar >5 min, o KV cache expira; prefira delegar esperas longas a subagente flash (Hydrogen Medium).`,
+    reason: `[cache-guard] Comando longo em sessão pesada (~${kTok}K tokens totais): se levar >5 min, o KV cache expira; prefira delegar esperas longas a subagente flash (Helium Medium).`,
   };
 }
 

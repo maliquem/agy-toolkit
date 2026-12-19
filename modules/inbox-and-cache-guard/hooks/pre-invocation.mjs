@@ -87,7 +87,7 @@ export function processPreInvocation(payload = {}, options = {}) {
     if (bucket > prevBucket) {
       const kTok = Math.round(metrics.totalTokens / 1000);
       notices.push(
-        `[cache-guard] Contexto total ~${kTok}K tokens (KV cache expira após ~5 min ocioso). Antes de rodar builds lentos ou preparo-medicao.ps1, delegue a espera a um subagente \`flash\` (\`Hydrogen Medium\`) ou rode \`/compactar\` + \`/compact\`.`,
+        `[cache-guard] Contexto total ~${kTok}K tokens (KV cache expira após ~5 min ocioso). Antes de rodar builds lentos ou preparo-medicao.ps1, delegue a espera a um subagente \`flash\` (\`Helium Medium\`) ou rode \`/compactar\` + \`/compact\`.`,
       );
       logActivity({
         module: 'cache-guard',

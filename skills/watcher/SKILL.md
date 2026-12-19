@@ -21,7 +21,7 @@ Reunir antes de chamar o subagente:
 
 ## 3. Disparar o Watcher (subagente só leitura)
 
-Chamar `invoke_subagent` com `TypeName: "research"`, `Model: "inherit"`, `Role: "Objective Task Watcher"`:
+Chamar `invoke_subagent` com `TypeName: "research"`, `Model: "Gemini Helium (XHigh)"`, `Role: "Objective Task Watcher"`:
 
 ```text
 Repositório: <raiz>

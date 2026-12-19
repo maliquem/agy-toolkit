@@ -26,7 +26,10 @@ export const SKILLS = {
   documento: [['um subagente (`flash`)', 'um subagente (`haiku`)']],
   'inserir-iso': [
     SUB_HAIKU,
-    ['para `gemini-4-neon` reescrever', 'para um subagente `sonnet` reescrever'],
+    [
+      'para `gemini-helium-high` (`gemini-4-neon-high` em poemas/cenas-chave) reescrever',
+      'para um subagente `sonnet` reescrever',
+    ],
     ['via `agy-toolkit_lab/build_and_test` se envolver compilação', 'via `build_and_test` do MCP `lab` se envolver compilação'],
     ATALHOS,
   ],
@@ -45,14 +48,17 @@ export const SKILLS = {
     ['**direto no Antigravity** (`invoke_subagent` / `run_workflow`)', '**direto no Claude** (subagentes `Agent`)'],
     [/\(ou subagente local `flash`\/`(?:helium|hydrogen)`\)/, '(ou subagente `haiku`)'],
     ['**Alternativo — Direto no Antigravity:**', '**Alternativo — Direto no Claude:**'],
-    ['use subagentes nativos (`invoke_subagent`) ou `run_workflow` seguindo', 'use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-helium` → `haiku`, `gemini-4-neon` → `sonnet`, `gemini-4-carbon` → `opus`), seguindo'],
+    [
+      'use subagentes nativos (`invoke_subagent`) ou `run_workflow` seguindo',
+      'use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-helium-medium` → `haiku`, `gemini-helium-high` / `gemini-4-neon-high` → `sonnet`, `gemini-4-carbon-high` → `opus`), seguindo',
+    ],
     SUB_HAIKU,
     ['com subagente `flash` (incluindo', 'com subagente `haiku` (incluindo'],
     [/Pós-Colab \(`(?:gemini-helium|gemini-4-hydrogen)`\)/, 'Pós-Colab (subagente `haiku`)'],
     ['(../ocr/template_conferencia.html)', '(../../../skills/ocr/template_conferencia.html)'],
   ],
   watcher: [
-    ['Chamar `invoke_subagent` com `TypeName: "research"`, `Model: "inherit"`, `Role: "Objective Task Watcher"`:', 'Chamar `Agent` com `subagent_type: "Explore"`, `model: "opus"` e `description: "Watcher objetivo"`:'],
+    ['Chamar `invoke_subagent` com `TypeName: "research"`, `Model: "Gemini Helium (XHigh)"`, `Role: "Objective Task Watcher"`:', 'Chamar `Agent` com `subagent_type: "Explore"`, `model: "opus"` e `description: "Watcher objetivo"`:'],
     ['via `agy-toolkit_lab/build_and_test` se pesado', 'via `build_and_test` do MCP `lab` se pesado'],
   ],
 };

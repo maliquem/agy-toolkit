@@ -25,22 +25,38 @@ const VALID_CONTROLS = new Set(['pause', 'resume', 'stop', 'clear', 'start_serve
 const ACTIVE_STATUSES = new Set(['executing', 'awaiting_review', 'changes_requested', 'paused', 'planned']);
 const TERMINAL_STATUSES = new Set(['approved', 'stopped', 'failed']);
 export const VALID_CARBON_EXECUTORS = Object.freeze([
-  'neon-high',
+  'auto',
+  'hydrogen-high',
+  'helium-xhigh',
+  'neon-xhigh',
   'helium-high',
+  'neon-high',
+  'carbon-high',
   'helium-medium',
 ]);
 const EXECUTOR_ALIASES = Object.freeze({
+  auto: 'auto',
+  'model-router': 'auto',
+  router: 'auto',
+  'hydrogen-high': 'hydrogen-high',
+  hydrogen: 'hydrogen-high',
+  'hydrogen-xhigh': 'hydrogen-high',
+  'neon-medium': 'hydrogen-high',
+  'neon-mid': 'hydrogen-high',
+  'helium-xhigh': 'helium-xhigh',
+  'helium-x-high': 'helium-xhigh',
+  'neon-xhigh': 'neon-xhigh',
+  'neon-x-high': 'neon-xhigh',
+  neon: 'neon-xhigh',
   'neon-high': 'neon-high',
-  'neon-xhigh': 'neon-high',
-  neon: 'neon-high',
-  'neon-medium': 'helium-high',
-  'neon-mid': 'helium-high',
   'helium-high': 'helium-high',
+  helium: 'helium-high',
+  'carbon-high': 'carbon-high',
+  carbon: 'carbon-high',
   'helium-medium': 'helium-medium',
   'helium-mid': 'helium-medium',
   'helium-low': 'helium-medium',
   'neon-low': 'helium-medium',
-  'hydrogen-high': 'helium-high',
   'hydrogen-medium': 'helium-medium',
   'hydrogen-mid': 'helium-medium',
   'hydrogen-low': 'helium-medium',
@@ -55,7 +71,7 @@ export function normalizeCarbonExecutor(raw, { strict = false } = {}) {
   if (strict) {
     throw new Error(`Invalid defaultExecutor: ${rawStr}`);
   }
-  return 'neon-high';
+  return 'auto';
 }
 const TAILSCALE_CACHE_MS = 20_000;
 
@@ -204,7 +220,7 @@ export function loadCarbonLoopConfig(dir = getCarbonLoopDir()) {
     defaultExecutor:
       typeof raw?.defaultExecutor === 'string' && raw.defaultExecutor.trim()
         ? normalizeCarbonExecutor(raw.defaultExecutor, { strict: false })
-        : 'neon-high',
+        : 'auto',
     orchestratorDir: typeof raw?.orchestratorDir === 'string' ? raw.orchestratorDir.trim() : '',
     maxIterations: Number.isInteger(maxIterNum) && maxIterNum >= 1 && maxIterNum <= 10 ? maxIterNum : 3,
     autoStartServer: Boolean(raw?.autoStartServer),

@@ -170,7 +170,7 @@ export const QUICK_SETTING_SPECS = Object.freeze({
     key: 'maxTier',
     type: 'int',
     min: 0,
-    max: 3,
+    max: 4,
     defaultVal: ROUTER_DEFAULTS.maxTier,
   },
 });

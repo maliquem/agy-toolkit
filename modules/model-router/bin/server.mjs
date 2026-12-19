@@ -4,6 +4,9 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import {
   TIERS,
+  TRANSLATION_BIBLE,
+  TRANSLATION_GENERAL,
+  TRANSLATION_KEY_SCENE,
   TRANSLATION_OPUS,
   TRANSLATION_SONNET,
   VALID_MODEL_IDS,
@@ -347,7 +350,7 @@ function handleRoutingStats(limit = 15) {
         subagent: t.subagentModel,
         purpose: lang === 'en' ? t.purposeEn || t.purpose : t.purpose,
       })),
-      translationReference: [TRANSLATION_SONNET, TRANSLATION_OPUS].map((t) => ({
+      translationReference: [TRANSLATION_GENERAL, TRANSLATION_KEY_SCENE, TRANSLATION_BIBLE, TRANSLATION_SONNET, TRANSLATION_OPUS].map((t) => ({
         modelId: t.modelId,
         subagent: t.subagentModel,
         purpose: lang === 'en' ? t.purposeEn : t.purpose,

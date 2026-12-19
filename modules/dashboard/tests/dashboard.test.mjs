@@ -557,18 +557,20 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     assert.equal(savedCache.cacheWarnTokens, 160000);
     assert.equal(savedCache.longCmdMinTokens, 160000);
 
-    // Legacy maxTier=5 on disk normalizes to 2 (Neon High) and maxTier=6 to 3 (Carbon High)
+    // Legacy maxTier=5 on disk normalizes to 3 (Neon High) and maxTier=6 to 4 (Carbon High)
     fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 5 }), 'utf8');
-    assert.equal(getQuickSettings().maxTier, 2);
-    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 6 }), 'utf8');
     assert.equal(getQuickSettings().maxTier, 3);
+    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 6 }), 'utf8');
+    assert.equal(getQuickSettings().maxTier, 4);
 
     setQuickSetting('maxTier', 2);
     assert.equal(getQuickSettings().maxTier, 2);
     setQuickSetting('maxTier', 3);
     assert.equal(getQuickSettings().maxTier, 3);
+    setQuickSetting('maxTier', 4);
+    assert.equal(getQuickSettings().maxTier, 4);
 
-    assert.throws(() => setQuickSetting('maxTier', 4), /Invalid value/);
+    assert.throws(() => setQuickSetting('maxTier', 5), /Invalid value/);
     assert.throws(() => setQuickSetting('maxTier', 99), /Invalid value/);
     assert.throws(() => setQuickSetting('unknownKey', 1), /Unknown setting/);
 
@@ -1043,26 +1045,34 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
     assert.throws(() => saveCarbonLoopConfig({ maxIterations: 99 }), /maxIterations/);
     assert.throws(() => saveCarbonLoopConfig({ autoAnalise: 'yes' }), /autoAnalise/);
 
-    // Action dispatch via monitor.mjs normalizes Helium & legacy executors (neon-medium/hydrogen-high -> helium-high, neon-xhigh -> neon-high, helium-low/hydrogen-low -> helium-medium)
+    // Action dispatch via monitor.mjs normalizes Pareto & legacy executors (auto, hydrogen-high, neon-medium -> hydrogen-high, neon -> neon-xhigh, helium-low/hydrogen-low -> helium-medium)
     const actRes = await runDashboardAction('save_carbon_config', {
       carbonConfig: { publicUrl: '', defaultExecutor: 'neon-medium', autoAnalise: true },
     });
     assert.equal(actRes.ok, true);
     assert.equal(actRes.restarted, false);
     assert.equal(actRes.restartDeferred, false);
-    assert.equal(actRes.config.defaultExecutor, 'helium-high');
+    assert.equal(actRes.config.defaultExecutor, 'hydrogen-high');
     assert.equal(actRes.config.publicUrl, '');
     assert.equal(actRes.config.autoAnalise, true);
-    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'helium-high');
-    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'neon-xhigh' }).defaultExecutor, 'neon-high');
+    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'hydrogen-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'auto' }).defaultExecutor, 'auto');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'neon-xhigh' }).defaultExecutor, 'neon-xhigh');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'neon' }).defaultExecutor, 'neon-xhigh');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'neon-high' }).defaultExecutor, 'neon-high');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'helium-low' }).defaultExecutor, 'helium-medium');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'helium-mid' }).defaultExecutor, 'helium-medium');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'gemini-helium-high' }).defaultExecutor, 'helium-high');
-    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-high' }).defaultExecutor, 'helium-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'helium-xhigh' }).defaultExecutor, 'helium-xhigh');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'gemini-helium-xhigh' }).defaultExecutor, 'helium-xhigh');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-high' }).defaultExecutor, 'hydrogen-high');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-medium' }).defaultExecutor, 'helium-medium');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-mid' }).defaultExecutor, 'helium-medium');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'hydrogen-low' }).defaultExecutor, 'helium-medium');
-    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'gemini-4-hydrogen-high' }).defaultExecutor, 'helium-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'gemini-4-hydrogen-high' }).defaultExecutor, 'hydrogen-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'carbon-high' }).defaultExecutor, 'carbon-high');
+    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'carbon-high');
+    assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'gemini-4-carbon-high' }).defaultExecutor, 'carbon-high');
 
     // Online server with an executing cycle defers automatic restart on publicUrl change
     const execHealthSrv = http.createServer((req, res) => {
@@ -1104,16 +1114,18 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
       fs.rmSync(path.join(tmp, 'state.json'), { force: true });
     }
 
-    // Legacy config.json on disk normalizes executor (neon-mid & hydrogen-*) and defaults autoAnalise=true
+    // Legacy config.json on disk normalizes executor (neon-mid -> hydrogen-high, omitted -> auto) and defaults autoAnalise=true
     fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'neon-mid' }), 'utf8');
     const legacyLoaded = loadCarbonLoopConfig();
-    assert.equal(legacyLoaded.defaultExecutor, 'helium-high');
+    assert.equal(legacyLoaded.defaultExecutor, 'hydrogen-high');
     assert.equal(legacyLoaded.autoAnalise, true);
 
     fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'hydrogen-medium' }), 'utf8');
     assert.equal(loadCarbonLoopConfig().defaultExecutor, 'helium-medium');
     fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'hydrogen-high' }), 'utf8');
-    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'helium-high');
+    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'hydrogen-high');
+    fs.writeFileSync(cfgPath, JSON.stringify({}), 'utf8');
+    assert.equal(loadCarbonLoopConfig().defaultExecutor, 'auto');
 
     // 2. Tailscale Funnel false-positive filter
     assert.equal(isFunnelActiveForPort('No serve config\n', 4877), false);

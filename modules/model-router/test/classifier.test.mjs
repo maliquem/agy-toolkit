@@ -12,6 +12,7 @@ import {
   isClaudeModelName,
   loadRouterConfig,
   normalizeRouterTier,
+  resolveParentModelMeta,
   TIERS,
   VALID_MODEL_IDS,
 } from '../lib/catalog.mjs';
@@ -21,7 +22,7 @@ import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
-const cfgNoLog = { enabled: true, minTier: 0, maxTier: 2, allowCarbonOnExplicitRequest: true, logDecisions: false };
+const cfgNoLog = { enabled: true, minTier: 0, maxTier: 3, allowCarbonOnExplicitRequest: true, logDecisions: false };
 
 test('1. Trivial read-only & huge pasted log stay on Helium Medium (flash)', () => {
   const bigLog = '```\n' + 'INFO step ok\n'.repeat(120) + '```';
@@ -46,26 +47,26 @@ test('2. UI visual screenshot verification maps to Helium Medium (flash)', () =>
   assert.equal(res.subagentModel, 'flash');
 });
 
-test('3. Non-trivial parser/algorithm/ETE pipeline scales to Helium High (flash)', () => {
+test('3. Non-trivial parser/algorithm/ETE pipeline scales to Hydrogen High', () => {
   const res = classifyTask({
     prompt: 'Implemente o parser de binário VWF com índice de busca binária e pipeline de validação de texturas ETE em 4 arquivos.',
     workspace: 'share',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(res.modelId, 'gemini-helium-high');
-  assert.equal(res.subagentModel, 'flash');
+  assert.equal(res.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(res.subagentModel, 'Gemini Hydrogen (High)');
 });
 
-test('4. Localization Bible/Glossary lands on Claude Opus, while watcher stays on Neon High (pro)', () => {
+test('4. Localization Bible/Glossary lands on Carbon High, while watcher stays on Helium XHigh', () => {
   const resBible = classifyTask({
     prompt: 'Crie a Bíblia de Localização e Glossário garantindo tom narrativo e alto valor de prosa para os diálogos do capítulo 1.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(resBible.modelId, 'claude-opus-5-5-high');
+  assert.equal(resBible.modelId, 'gemini-4-carbon-high');
   assert.equal(resBible.isTranslation, true);
-  assert.equal(resBible.subagentModel, 'pro');
+  assert.equal(resBible.subagentModel, 'Gemini Carbon (High)');
 
   const resWatcher = classifyTask({
     prompt: 'Rode o watcher sobre o diff atual e verifique requisitos objetivos.',
@@ -73,36 +74,36 @@ test('4. Localization Bible/Glossary lands on Claude Opus, while watcher stays o
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(resWatcher.modelId, 'gemini-4-neon-high');
+  assert.equal(resWatcher.modelId, 'gemini-helium-xhigh');
   assert.equal(resWatcher.isTranslation, false);
-  assert.equal(resWatcher.subagentModel, 'pro');
+  assert.equal(resWatcher.subagentModel, 'Gemini Helium (XHigh)');
 });
 
-test('5. Critical recomp/Vulkan/MVCC/WAL/security require Neon High (pro)', () => {
+test('5. Critical recomp/Vulkan/MVCC/WAL/security require Neon XHigh', () => {
   const recomp = classifyTask({
     prompt: 'Investigue e corrija o deadlock no DMA do SPU2 e sincronização de shaders Vulkan no ps2recomp.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(recomp.modelId, 'gemini-4-neon-high');
-  assert.equal(recomp.subagentModel, 'pro');
+  assert.equal(recomp.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(recomp.subagentModel, 'Gemini Neon (XHigh)');
 
   const mvcc = classifyTask({
     prompt: 'Implemente engine transacional MVCC com WAL CRC32, crash recovery e snapshot isolation.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(mvcc.modelId, 'gemini-4-neon-high');
+  assert.equal(mvcc.modelId, 'gemini-4-neon-xhigh');
 });
 
-test('6. Full repository audit scales to Neon High (Pareto cap, no Neon XHigh)', () => {
+test('6. Full repository audit scales to Neon XHigh (Pareto surgical ceiling)', () => {
   const res = classifyTask({
     prompt: 'Execute auditoria completa com ponytail-audit em todo o repositório buscando race condition e falhas de segurança.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(res.modelId, 'gemini-4-neon-high');
-  assert.equal(res.subagentModel, 'pro');
+  assert.equal(res.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(res.subagentModel, 'Gemini Neon (XHigh)');
 });
 
 test('7. Carbon is gated unless explicitly requested or third-retry escalated', () => {
@@ -196,7 +197,7 @@ test('9. PreToolUse overwrites mismatched invoke_subagent Model (including legac
     },
     cfgNoLog,
   );
-  assert.equal(upgrade.overwrite?.Model, 'pro');
+  assert.equal(upgrade.overwrite?.Model, 'Gemini Neon (XHigh)');
 });
 
 test('10. Rewrites agy CLI and CreateConversation HTTP commands cleanly', () => {
@@ -215,7 +216,7 @@ test('10. Rewrites agy CLI and CreateConversation HTTP commands cleanly', () => 
     { config: cfgNoLog },
   );
   assert.equal(http.changed, true);
-  assert.match(http.commandLine, /"model":"gemini-4-neon-high"/);
+  assert.match(http.commandLine, /"model":"gemini-4-neon-xhigh"/);
 });
 
 test('11. Swarm PreToolUse sets model per worker brief', () => {
@@ -234,7 +235,7 @@ test('11. Swarm PreToolUse sets model per worker brief', () => {
     cfgNoLog,
   );
   assert.equal(out.decision, 'allow');
-  assert.equal(out.overwrite?.model, 'gemini-4-neon-high');
+  assert.equal(out.overwrite?.model, 'gemini-4-neon-xhigh');
 });
 
 test('12. Live stdin hook execution and MCP server stdio handshake pass', () => {
@@ -287,7 +288,7 @@ test('12. Live stdin hook execution and MCP server stdio handshake pass', () => 
   const modelVisible = lines[1].result.tools.filter((t) => !t._meta?.ui?.visibility?.every((v) => v === 'app'));
   assert.equal(modelVisible.length, 4);
   const routeResult = JSON.parse(lines[2].result.content[0].text);
-  assert.equal(routeResult.modelId, 'gemini-4-neon-high');
+  assert.equal(routeResult.modelId, 'gemini-4-neon-xhigh');
 });
 
 test('13. Visual inspectors & routine research subagents never over-promote to pro', () => {
@@ -321,16 +322,18 @@ test('13. Visual inspectors & routine research subagents never over-promote to p
   });
   assert.equal(waveVerifier.subagentModel, 'flash');
 
-  // Deep audit research STILL escalates to pro when explicitly requested
-  const deepAudit = classifyTask({
+  // /analise ponytail-review subagent inherits the exact master model and effort (Model="inherit")
+  const analiseReview = classifyTask({
     role: 'Pre-Merge Code Reviewer',
     typeName: 'research',
     requestedModel: 'flash',
+    parentModel: 'gemini-4-neon-high',
     prompt: 'Execute analise do diff com ponytail-review no ps2recomp buscando deadlock e race condition.',
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(deepAudit.subagentModel, 'pro');
+  assert.equal(analiseReview.subagentModel, 'inherit');
+  assert.equal(analiseReview.modelId, 'gemini-4-neon-high');
 });
 
 test('14. Regression: Portuguese write verbs, bare "analise" in research, and safe CLI/HTTP rewrites', () => {
@@ -340,7 +343,7 @@ test('14. Regression: Portuguese write verbs, bare "analise" in research, and sa
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(fixCrit.subagentModel, 'pro');
+  assert.equal(fixCrit.subagentModel, 'Gemini Neon (XHigh)');
 
   // Routine research saying "Analise esse log" must NOT promote to pro!
   const routineRes = classifyTask({
@@ -391,18 +394,18 @@ test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark 
   });
   assert.equal(enVisual.subagentModel, 'flash');
 
-  // Localization bible & narrative prose in English -> Claude Opus High (Translation Master)
+  // Localization bible & narrative prose in English -> Carbon High (Translation Master)
   const enProse = classifyTask({
     prompt: 'Create a localization bible and glossary with high prose quality to translate dialogues for chapter 1.',
     kind: 'session',
     lang: 'en',
     config: cfgNoLog,
   });
-  assert.equal(enProse.modelId, 'claude-opus-5-5-high');
+  assert.equal(enProse.modelId, 'gemini-4-carbon-high');
   assert.equal(enProse.isTranslation, true);
-  assert.equal(enProse.subagentModel, 'pro');
+  assert.equal(enProse.subagentModel, 'Gemini Carbon (High)');
 
-  // Deep pre-merge code review in English -> Neon High+ (pro)
+  // Deep pre-merge code review in English with race conditions -> Neon XHigh
   const enReview = classifyTask({
     prompt: 'Run a deep code review of the diff looking for subtle edge cases and race conditions.',
     typeName: 'research',
@@ -410,7 +413,7 @@ test('15. Full English prompt parity across tiers, visual QA cap, A/B benchmark 
     lang: 'en',
     config: cfgNoLog,
   });
-  assert.equal(enReview.subagentModel, 'pro');
+  assert.equal(enReview.subagentModel, 'Gemini Neon (XHigh)');
 
   // English A/B benchmark opt-out
   const enBench = classifyTask({
@@ -448,8 +451,9 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(analiseBrief.subagentModel, 'pro');
-  assert.equal(analiseBrief.modelId, 'gemini-4-neon-high');
+  assert.equal(analiseBrief.subagentModel, 'inherit');
+  assert.equal(analiseBrief.modelId, 'gemini-helium-xhigh');
+  assert.equal(analiseBrief.isTranslation, false);
 
   const auditBrief = classifyTask({
     role: 'Repo Auditor core',
@@ -459,8 +463,8 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(auditBrief.subagentModel, 'pro');
-  assert.equal(auditBrief.modelId, 'gemini-4-neon-high');
+  assert.equal(auditBrief.subagentModel, 'Gemini Neon (XHigh)');
+  assert.equal(auditBrief.modelId, 'gemini-4-neon-xhigh');
 
   const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
   for (const rel of [
@@ -483,7 +487,7 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
 });
 
 
-test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep systems research with TypeName="research" never get clamped to flash', () => {
+test('17. Regression: /watcher, /desempenho -> Helium XHigh; full /analise inherits master; deep systems research -> Neon High', () => {
   // Full verbatim /watcher brief (TypeName="research", Model="inherit", includes git status, build log, and UI check clause)
   const watcherFull = classifyTask({
     role: 'Objective Task Watcher',
@@ -500,8 +504,8 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(watcherFull.subagentModel, 'pro');
-  assert.equal(watcherFull.modelId, 'gemini-4-neon-high');
+  assert.equal(watcherFull.subagentModel, 'Gemini Helium (XHigh)');
+  assert.equal(watcherFull.modelId, 'gemini-helium-xhigh');
 
   const watcherHookOut = processPreToolUse(
     {
@@ -518,22 +522,51 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
     },
     cfgNoLog,
   );
-  assert.equal(watcherHookOut.overwrite, undefined, 'watcher inheriting from pro parent must not be downgraded to flash');
+  assert.equal(watcherHookOut.overwrite?.Model, 'Gemini Helium (XHigh)', 'watcher inheriting from pro parent should route to Helium XHigh');
 
-  // Full /analise brief mentioning visual QA check clause stays on Neon High (pro)
+  const watcherNoOp = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'research',
+          Model: 'Gemini Helium (XHigh)',
+          Role: 'Objective Task Watcher',
+          Prompt: 'Política do Watcher (só leitura): Verifique os arquivos alterados.',
+        },
+      },
+      modelName: 'gemini-helium-xhigh',
+    },
+    cfgNoLog,
+  );
+  assert.equal(watcherNoOp.overwrite, undefined, 'watcher already requesting Gemini Helium (XHigh) must not trigger redundant overwrite');
+
+  // Full /analise brief mentioning visual QA check clause inherits master model/effort (never clamped to flash)
   const analiseFull = classifyTask({
     role: 'Clean Code Reviewer',
     typeName: 'research',
     requestedModel: 'pro',
+    parentModel: 'gemini-helium-xhigh',
     prompt: '/analise — pre-merge review (ponytail-review). Duas partes: "Fez o que ela pediu" (se UI tocada=sim, conferir evidência de verificação visual) e "Qualidade".',
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(analiseFull.subagentModel, 'pro');
-  assert.equal(analiseFull.modelId, 'gemini-4-neon-high');
+  assert.equal(analiseFull.subagentModel, 'inherit');
+  assert.equal(analiseFull.modelId, 'gemini-helium-xhigh');
 
-  // /desempenho study research subagent stays on Neon High (pro)
+  // /desempenho study research subagent routes to Helium XHigh (not clamped to flash); Vulkan GPU study stays on Neon High
   const perfStudy = classifyTask({
+    role: 'Performance Researcher',
+    typeName: 'research',
+    requestedModel: 'pro',
+    prompt: 'Estudo de desempenho (/desempenho): meça onde o tempo vai por passe e feche a conta do atraso contra a referência.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(perfStudy.subagentModel, 'Gemini Helium (XHigh)');
+  assert.equal(perfStudy.modelId, 'gemini-helium-xhigh');
+
+  const perfVulkanStudy = classifyTask({
     role: 'Vulkan Performance Researcher',
     typeName: 'research',
     requestedModel: 'pro',
@@ -541,20 +574,32 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(perfStudy.subagentModel, 'pro');
-  assert.equal(perfStudy.modelId, 'gemini-4-neon-high');
+  assert.equal(perfVulkanStudy.subagentModel, 'Gemini Neon (XHigh)');
+  assert.equal(perfVulkanStudy.modelId, 'gemini-4-neon-xhigh');
 
-  // Deep systems research without explicit flash cap stays on pro, while explicit Model="flash" lookup respects flash
+  // Helium XHigh explicit request on critical research must NOT be downgraded to flash
+  const xhighResearch = classifyTask({
+    role: 'Architecture Researcher',
+    typeName: 'research',
+    requestedModel: 'Gemini Helium (XHigh)',
+    prompt: 'Mapeie a arquitetura e redesign do subsistema de filas e protocolo.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(xhighResearch.subagentModel, 'Gemini Helium (XHigh)');
+  assert.equal(xhighResearch.modelId, 'gemini-helium-xhigh');
+
+  // Deep systems research without explicit flash cap stays on Neon XHigh, while explicit Model="flash" lookup respects flash
   const deepSys = classifyTask({
     role: 'SPU2 DMA Analyzer',
     typeName: 'research',
     requestedModel: 'inherit',
-    parentModel: 'gemini-4-neon-high',
+    parentModel: 'gemini-4-neon-xhigh',
     prompt: 'Analise a sincronização de DMA do SPU2 e interrupções R5900 no ps2recomp.',
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(deepSys.subagentModel, 'pro');
+  assert.equal(deepSys.subagentModel, 'Gemini Neon (XHigh)');
 
   const explicitFlashSys = classifyTask({
     role: 'Quick Symbol Finder',
@@ -567,35 +612,41 @@ test('17. Regression: /watcher, /desempenho, full /analise briefs, and deep syst
   assert.equal(explicitFlashSys.subagentModel, 'flash');
 });
 
-test('18. Pareto TIERS (4 entries), legacy model-router.json migration, and VALID_MODEL_IDS manual overrides', () => {
-  assert.equal(TIERS.length, 4);
+test('18. Pareto TIERS (5 entries: Helium Mid, Hydrogen High, Helium XHigh, Neon XHigh, Carbon High), legacy migration, and VALID_MODEL_IDS', () => {
+  assert.equal(TIERS.length, 5);
   assert.deepEqual(
     TIERS.map((t) => t.modelId),
-    ['gemini-helium-medium', 'gemini-helium-high', 'gemini-4-neon-high', 'gemini-4-carbon-high'],
+    ['gemini-helium-medium', 'gemini-4-hydrogen-high', 'gemini-helium-xhigh', 'gemini-4-neon-xhigh', 'gemini-4-carbon-high'],
   );
 
-  // Helium variants & legacy Hydrogen model IDs remain valid for lockModel=true manual overrides
+  // Helium, Hydrogen & Neon variants remain valid for lockModel=true manual overrides
   for (const id of [
     'gemini-helium-low',
+    'gemini-helium-high',
     'gemini-helium-xhigh',
     'gemini-4-hydrogen-low',
     'gemini-4-hydrogen-medium',
     'gemini-4-hydrogen-high',
     'gemini-4-hydrogen-xhigh',
     'gemini-4-neon-medium',
+    'gemini-4-neon-high',
     'gemini-4-neon-xhigh',
   ]) {
     assert.ok(VALID_MODEL_IDS.has(id), `expected VALID_MODEL_IDS to retain ${id}`);
   }
 
-  // Helium + legacy hydrogen subagent tier normalization
+  // Exact invoke_subagent enum mapping without collapsing High/XHigh into Medium
   assert.equal(inferSubagentTierFromModelName('gemini-helium-low'), 'flash_lite');
   assert.equal(inferSubagentTierFromModelName('gemini-helium-medium'), 'flash');
-  assert.equal(inferSubagentTierFromModelName('gemini-helium-high'), 'flash');
-  assert.equal(inferSubagentTierFromModelName('gemini-helium-xhigh'), 'flash');
-  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-low'), 'flash_lite');
-  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-medium'), 'flash');
-  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-high'), 'flash');
+  assert.equal(inferSubagentTierFromModelName('gemini-helium-high'), 'Gemini Helium (High)');
+  assert.equal(inferSubagentTierFromModelName('gemini-helium-xhigh'), 'Gemini Helium (XHigh)');
+  assert.equal(inferSubagentTierFromModelName('Gemini Helium (XHigh)'), 'Gemini Helium (XHigh)');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-low'), 'Gemini Hydrogen (Low)');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-medium'), 'Gemini Hydrogen (Medium)');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-high'), 'Gemini Hydrogen (High)');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-neon-high'), 'Gemini Neon (High)');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-neon-xhigh'), 'Gemini Neon (XHigh)');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-carbon-high'), 'Gemini Carbon (High)');
 
   const legacyFlashRes = classifyTask({
     role: 'Quick Symbol Finder',
@@ -606,7 +657,7 @@ test('18. Pareto TIERS (4 entries), legacy model-router.json migration, and VALI
     config: cfgNoLog,
   });
   assert.equal(legacyFlashRes.subagentModel, 'flash');
-  assert.equal(legacyFlashRes.modelId, 'gemini-helium-high');
+  assert.equal(legacyFlashRes.modelId, 'gemini-helium-medium');
 
   const legacyReadRes = classifyTask({
     role: 'Repo Lister',
@@ -619,12 +670,13 @@ test('18. Pareto TIERS (4 entries), legacy model-router.json migration, and VALI
   assert.equal(legacyReadRes.subagentModel, 'flash');
   assert.equal(legacyReadRes.modelId, 'gemini-helium-medium');
 
-  // Legacy 0..6 tier normalization
-  assert.equal(normalizeRouterTier(4, 2, { role: 'max' }), 2);
-  assert.equal(normalizeRouterTier(5, 2, { role: 'max' }), 2);
-  assert.equal(normalizeRouterTier(6, 2, { role: 'max' }), 3);
-  assert.equal(normalizeRouterTier(4, 0, { role: 'min' }), 2);
-  assert.equal(normalizeRouterTier(6, 0, { role: 'min' }), 2);
+  // Legacy 0..6 tier normalization onto 0..4 Pareto scale
+  assert.equal(normalizeRouterTier(4, 3, { role: 'max' }), 4);
+  assert.equal(normalizeRouterTier(5, 3, { role: 'max' }), 3);
+  assert.equal(normalizeRouterTier(6, 3, { role: 'max' }), 4);
+  assert.equal(normalizeRouterTier(4, 0, { role: 'min' }), 4);
+  assert.equal(normalizeRouterTier(5, 0, { role: 'min' }), 3);
+  assert.equal(normalizeRouterTier(6, 0, { role: 'min' }), 3);
 
   // loadRouterConfig migrates legacy model-router.json cleanly
   const tmpCfg = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-mr-legacy-'));
@@ -632,16 +684,21 @@ test('18. Pareto TIERS (4 entries), legacy model-router.json migration, and VALI
   process.env.AGY_TOOLKIT_CONFIG_DIR = tmpCfg;
   try {
     fs.writeFileSync(path.join(tmpCfg, 'model-router.json'), JSON.stringify({ enabled: true, minTier: 4, maxTier: 5 }), 'utf8');
+    const cClamp = loadRouterConfig();
+    assert.equal(cClamp.minTier, 3);
+    assert.equal(cClamp.maxTier, 3);
+
+    fs.writeFileSync(path.join(tmpCfg, 'model-router.json'), JSON.stringify({ enabled: true, minTier: 5, maxTier: 5 }), 'utf8');
     const c1 = loadRouterConfig();
-    assert.equal(c1.minTier, 2);
-    assert.equal(c1.maxTier, 2);
+    assert.equal(c1.minTier, 3);
+    assert.equal(c1.maxTier, 3);
     assert.equal(c1.allowClaudeForTranslation, true);
     assert.equal(c1.claudeQuotaExhausted, false);
 
     fs.writeFileSync(path.join(tmpCfg, 'model-router.json'), JSON.stringify({ enabled: true, minTier: 0, maxTier: 6 }), 'utf8');
     const c2 = loadRouterConfig();
     assert.equal(c2.minTier, 0);
-    assert.equal(c2.maxTier, 3);
+    assert.equal(c2.maxTier, 4);
 
     fs.writeFileSync(
       path.join(tmpCfg, 'model-router.json'),
@@ -658,8 +715,9 @@ test('18. Pareto TIERS (4 entries), legacy model-router.json migration, and VALI
   }
 });
 
-test('19. Literary translation master tasks (Bible/Glossary/key-scenes/Passo 4/explicit Opus) route to Claude Opus', () => {
+test('19. Literary translation master & key tasks route to Carbon High (Bible/Glossary), Neon High (key scenes/puns/Step 4/cross-scene), and Claude Opus on opt-in', () => {
   assert.equal(DEFAULT_USER_CONFIG.allowClaudeForTranslation, true);
+  assert.equal(DEFAULT_USER_CONFIG.preferClaudeForTranslation, false);
   assert.equal(DEFAULT_USER_CONFIG.claudeQuotaExhausted, false);
   assert.equal(isClaudeModelName('claude-opus-5-5-high'), true);
   assert.equal(isClaudeModelName('claude-sonnet-5-5-high'), true);
@@ -670,7 +728,8 @@ test('19. Literary translation master tasks (Bible/Glossary/key-scenes/Passo 4/e
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(glossaryLock.modelId, 'claude-opus-5-5-high');
+  assert.equal(glossaryLock.modelId, 'gemini-4-carbon-high');
+  assert.equal(glossaryLock.subagentModel, 'Gemini Carbon (High)');
   assert.equal(glossaryLock.isTranslation, true);
 
   const keyScenes = classifyTask({
@@ -678,7 +737,8 @@ test('19. Literary translation master tasks (Bible/Glossary/key-scenes/Passo 4/e
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(keyScenes.modelId, 'claude-opus-5-5-high');
+  assert.equal(keyScenes.modelId, 'gemini-4-neon-high');
+  assert.equal(keyScenes.subagentModel, 'Gemini Neon (High)');
   assert.equal(keyScenes.isTranslation, true);
 
   const step4TieBreaker = classifyTask({
@@ -686,8 +746,16 @@ test('19. Literary translation master tasks (Bible/Glossary/key-scenes/Passo 4/e
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(step4TieBreaker.modelId, 'claude-opus-5-5-high');
+  assert.equal(step4TieBreaker.modelId, 'gemini-4-neon-high');
   assert.equal(step4TieBreaker.isTranslation, true);
+
+  const crossScene = classifyTask({
+    prompt: 'Revisão cross-scene de coerência de voz dos personagens principais na localização.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(crossScene.modelId, 'gemini-4-neon-high');
+  assert.equal(crossScene.isTranslation, true);
 
   const explicitOpusTranslation = classifyTask({
     prompt: 'Traduzir os diálogos da cena sc_12 (ZH -> EN) com Opus.',
@@ -698,13 +766,14 @@ test('19. Literary translation master tasks (Bible/Glossary/key-scenes/Passo 4/e
   assert.equal(explicitOpusTranslation.isTranslation, true);
 });
 
-test('20. Batch translation (Steps 1-3, gametrans, ZH->EN, JP->PT-BR, VWF budget) routes to Claude Sonnet', () => {
+test('20. Batch translation (Steps 1-3, gametrans, ZH->EN, JP->PT-BR, VWF budget, vwf_shorten_overflows) routes to Helium High (or Sonnet on [use-claude])', () => {
   const step1 = classifyTask({
     prompt: 'Passo 1: análise de fidelidade dos diálogos da cena sc_01 (ZH -> EN).',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(step1.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(step1.modelId, 'gemini-helium-high');
+  assert.equal(step1.subagentModel, 'Gemini Helium (High)');
   assert.equal(step1.isTranslation, true);
 
   const step2MixedConstraints = classifyTask({
@@ -712,7 +781,7 @@ test('20. Batch translation (Steps 1-3, gametrans, ZH->EN, JP->PT-BR, VWF budget
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(step2MixedConstraints.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(step2MixedConstraints.modelId, 'gemini-helium-high');
   assert.equal(step2MixedConstraints.isTranslation, true);
 
   const step3Editorial = classifyTask({
@@ -720,8 +789,24 @@ test('20. Batch translation (Steps 1-3, gametrans, ZH->EN, JP->PT-BR, VWF budget
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(step3Editorial.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(step3Editorial.modelId, 'gemini-helium-high');
   assert.equal(step3Editorial.isTranslation, true);
+
+  const vwfShorten = classifyTask({
+    prompt: 'Execute vwf_shorten_overflows nas falas que estouraram 184px mantendo registro.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(vwfShorten.modelId, 'gemini-helium-high');
+  assert.equal(vwfShorten.isTranslation, true);
+
+  const claudeOptIn = classifyTask({
+    prompt: 'Passo 2: traduzir cenas sc_01..sc_05 (JP -> PT-BR) [use-claude].',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(claudeOptIn.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(claudeOptIn.isTranslation, true);
 });
 
 test('21. Non-translation code/codec/review/QA tasks NEVER use Opus or Sonnet and overwrite explicit Claude flags', () => {
@@ -732,15 +817,17 @@ test('21. Non-translation code/codec/review/QA tasks NEVER use Opus or Sonnet an
   });
   assert.equal(codecHook.isTranslation, false);
   assert.equal(isClaudeModelName(codecHook.modelId), false);
-  assert.equal(codecHook.modelId, 'gemini-helium-high');
+  assert.equal(codecHook.modelId, 'gemini-4-hydrogen-high');
 
   const analiseL10n = classifyTask({
     prompt: '/analise — post-commit review (ponytail-review) das mudanças de localização e hooks.',
     typeName: 'research',
     kind: 'subagent',
+    parentModel: 'gemini-4-neon-high',
     config: cfgNoLog,
   });
   assert.equal(analiseL10n.isTranslation, false);
+  assert.equal(analiseL10n.subagentModel, 'inherit');
   assert.equal(analiseL10n.modelId, 'gemini-4-neon-high');
 
   const visualQaL10n = classifyTask({
@@ -766,7 +853,7 @@ test('21. Non-translation code/codec/review/QA tasks NEVER use Opus or Sonnet an
     config: cfgNoLog,
   });
   assert.equal(cliBlocked.changed, true);
-  assert.match(cliBlocked.commandLine, /--model gemini-4-neon-high/);
+  assert.match(cliBlocked.commandLine, /--model gemini-4-neon-xhigh/);
   assert.doesNotMatch(cliBlocked.commandLine, /claude-opus/);
 
   // CreateConversation HTTP passing claude-sonnet on a code task MUST be overwritten to Gemini
@@ -775,7 +862,7 @@ test('21. Non-translation code/codec/review/QA tasks NEVER use Opus or Sonnet an
     { config: cfgNoLog },
   );
   assert.equal(httpBlocked.changed, true);
-  assert.match(httpBlocked.commandLine, /"model":"gemini-helium-high"/);
+  assert.match(httpBlocked.commandLine, /"model":"gemini-4-hydrogen-high"/);
 
   // swarm add passing claude-sonnet-5-5-high on a code task MUST be overwritten to Gemini
   const swarmBlocked = processPreToolUse(
@@ -792,7 +879,7 @@ test('21. Non-translation code/codec/review/QA tasks NEVER use Opus or Sonnet an
     },
     cfgNoLog,
   );
-  assert.equal(swarmBlocked.overwrite?.model, 'gemini-helium-high');
+  assert.equal(swarmBlocked.overwrite?.model, 'gemini-4-hydrogen-high');
 
   // Casual user mention of "setar o modelo" must not allow code tasks to stay on Opus
   const casualBypass = rewriteAgyCliCommand('agy --model claude-opus-5-5-high -p "Refatorar parser em parser.mjs"', {
@@ -800,7 +887,7 @@ test('21. Non-translation code/codec/review/QA tasks NEVER use Opus or Sonnet an
     config: cfgNoLog,
   });
   assert.equal(casualBypass.changed, true);
-  assert.match(casualBypass.commandLine, /--model gemini-helium-high/);
+  assert.match(casualBypass.commandLine, /--model gemini-4-hydrogen-high/);
 });
 
 test('22. invoke_subagent with Claude parent preserves/forces inherit for translation and forces flash/pro outside translation', () => {
@@ -860,7 +947,7 @@ test('22. invoke_subagent with Claude parent preserves/forces inherit for transl
   );
   assert.equal(nonTransFlash.overwrite?.Model, 'flash');
 
-  // Non-translation critical code subagent with Model='inherit' inside Claude parent MUST be overwritten to 'pro' (not left on inherit!)
+  // Non-translation critical code subagent with Model='inherit' inside Claude parent MUST be overwritten to Neon XHigh (not left on inherit!)
   const nonTransPro = processPreToolUse(
     {
       toolCall: {
@@ -876,37 +963,37 @@ test('22. invoke_subagent with Claude parent preserves/forces inherit for transl
     },
     cfgNoLog,
   );
-  assert.equal(nonTransPro.overwrite?.Model, 'pro');
+  assert.equal(nonTransPro.overwrite?.Model, 'Gemini Neon (XHigh)');
 });
 
-test('23. Claude quota fallback via config or prompt tags falls back cleanly to Gemini Neon/Carbon High', () => {
-  const exhaustedCfg = { ...cfgNoLog, claudeQuotaExhausted: true };
+test('23. Claude quota fallback via config or prompt tags falls back cleanly to Gemini Pareto translation ladder', () => {
+  const exhaustedCfg = { ...cfgNoLog, preferClaudeForTranslation: true, claudeQuotaExhausted: true };
   const fbConfig = classifyTask({
     prompt: 'Crie a Bíblia de Localização e Glossário do capítulo 1.',
     kind: 'session',
     config: exhaustedCfg,
   });
-  assert.equal(fbConfig.modelId, 'gemini-4-neon-high');
+  assert.equal(fbConfig.modelId, 'gemini-4-carbon-high');
   assert.equal(fbConfig.isTranslation, true);
 
-  const disabledCfg = { ...cfgNoLog, allowClaudeForTranslation: false };
+  const disabledCfg = { ...cfgNoLog, preferClaudeForTranslation: true, allowClaudeForTranslation: false };
   const fbDisabled = classifyTask({
     prompt: 'Passo 2: traduzir diálogos da cena sc_02 (ZH -> EN).',
     kind: 'session',
     config: disabledCfg,
   });
-  assert.equal(fbDisabled.modelId, 'gemini-4-neon-high');
+  assert.equal(fbDisabled.modelId, 'gemini-helium-high');
   assert.equal(fbDisabled.isTranslation, true);
 
   const fbTag = classifyTask({
-    prompt: 'Passo 2: traduzir diálogos da cena sc_03 (ZH -> EN) [claude-quota-fallback].',
+    prompt: 'Passo 2: traduzir cenas-chave e poemas da cena sc_03 (ZH -> EN) [use-claude] [claude-quota-fallback].',
     kind: 'session',
     config: cfgNoLog,
   });
   assert.equal(fbTag.modelId, 'gemini-4-neon-high');
   assert.equal(fbTag.isTranslation, true);
 
-  // Inside a Claude parent, quota fallback on a translation subagent switches Model='inherit' -> 'pro'
+  // Inside a Claude parent, quota fallback on a general translation subagent switches Model='inherit' -> 'Gemini Helium (High)'
   const fbSubagent = processPreToolUse(
     {
       toolCall: {
@@ -922,39 +1009,39 @@ test('23. Claude quota fallback via config or prompt tags falls back cleanly to 
     },
     cfgNoLog,
   );
-  assert.equal(fbSubagent.overwrite?.Model, 'pro');
+  assert.equal(fbSubagent.overwrite?.Model, 'Gemini Helium (High)');
 });
 
 test('24. Regression: positive translation rewrites and strict gating for Passo 4/tie-breaker/opening cutscene/gametrans tools/fidelity/rewrite', () => {
-  // Positive rewrites: Gemini or omitted model -> Claude Sonnet / Opus in literary translation
-  const cliSonnet = rewriteAgyCliCommand(
+  // Positive rewrites: wrong model -> Helium High / Neon High / Carbon High in literary translation
+  const cliGeneral = rewriteAgyCliCommand(
     'agy --model gemini-helium-medium -p "Passo 2: traduzir os diálogos da cena sc_10 (ZH -> EN) via scene_submit_step"',
     { config: cfgNoLog },
   );
-  assert.equal(cliSonnet.changed, true);
-  assert.match(cliSonnet.commandLine, /--model claude-sonnet-5-5-high/);
+  assert.equal(cliGeneral.changed, true);
+  assert.match(cliGeneral.commandLine, /--model gemini-helium-high/);
 
-  const cliOpus = rewriteAgyCliCommand(
+  const cliBible = rewriteAgyCliCommand(
     'agy -p "Crie a Bíblia de Localização e Glossário garantindo tom narrativo para o capítulo 1."',
     { config: cfgNoLog },
   );
-  assert.equal(cliOpus.changed, true);
-  assert.match(cliOpus.commandLine, /--model claude-opus-5-5-high/);
+  assert.equal(cliBible.changed, true);
+  assert.match(cliBible.commandLine, /--model gemini-4-carbon-high/);
 
-  const httpSonnet = rewriteCreateConversationCommand(
+  const httpGeneral = rewriteCreateConversationCommand(
     `curl -sS http://localhost:60301/product.v1.ConversationService/CreateConversation -d '{"title":"Passo 2","model":"gemini-4-neon-high","prompt":[{"text":"Passo 2: traduzir cenas sc_01..sc_05 (JP -> PT-BR)"}]}'`,
     { config: cfgNoLog },
   );
-  assert.equal(httpSonnet.changed, true);
-  assert.match(httpSonnet.commandLine, /"model":"claude-sonnet-5-5-high"/);
+  assert.equal(httpGeneral.changed, true);
+  assert.match(httpGeneral.commandLine, /"model":"gemini-helium-high"/);
 
-  const swarmOpus = processPreToolUse(
+  const swarmTieBreak = processPreToolUse(
     {
       toolCall: {
         name: 'swarm',
         args: {
           action: 'add',
-          name: 'bible-master',
+          name: 'tie-breaker',
           model: 'gemini-helium-high',
           brief: 'Passo 4: desempate cego entre as versões literárias da cena sc_099.',
         },
@@ -962,9 +1049,9 @@ test('24. Regression: positive translation rewrites and strict gating for Passo 
     },
     cfgNoLog,
   );
-  assert.equal(swarmOpus.overwrite?.model, 'claude-opus-5-5-high');
+  assert.equal(swarmTieBreak.overwrite?.model, 'gemini-4-neon-high');
 
-  // Achado 1: non-translation Passo 4 / Step 4 / tie-breaker / opening cutscene MUST NOT leak to Claude
+  // Achado 1: non-translation Passo 4 / Step 4 / tie-breaker / opening cutscene MUST NOT leak to translation
   for (const [label, input] of [
     ['Passo 4 non-translation', { prompt: 'Passo 4: verificar se os arquivos foram atualizados e rodar smoke test.', kind: 'session' }],
     ['Step 4 tie-breaker research', { prompt: 'Step 4: check the tie-breaker rule in port selection.', typeName: 'research', kind: 'subagent' }],
@@ -976,13 +1063,13 @@ test('24. Regression: positive translation rewrites and strict gating for Passo 
     assert.equal(isClaudeModelName(res.modelId), false, `${label} leaked to Claude (${res.modelId})`);
   }
 
-  // Achado 2: literary translation using reescreva/rewrite or corrigir erro/fix error stays on Claude
+  // Achado 2: literary translation using reescreva/rewrite or corrigir erro/fix error stays on Helium High / Neon High
   const reescrevaProse = classifyTask({
     prompt: 'Reescreva os diálogos da cena sc_05 com alto valor de prosa e tom narrativo.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(reescrevaProse.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(reescrevaProse.modelId, 'gemini-helium-high');
   assert.equal(reescrevaProse.isTranslation, true);
 
   const rewriteOpening = classifyTask({
@@ -990,7 +1077,7 @@ test('24. Regression: positive translation rewrites and strict gating for Passo 
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(rewriteOpening.modelId, 'claude-opus-5-5-high');
+  assert.equal(rewriteOpening.modelId, 'gemini-4-neon-high');
   assert.equal(rewriteOpening.isTranslation, true);
 
   const corrigirErroTrad = classifyTask({
@@ -998,7 +1085,7 @@ test('24. Regression: positive translation rewrites and strict gating for Passo 
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(corrigirErroTrad.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(corrigirErroTrad.modelId, 'gemini-helium-high');
   assert.equal(corrigirErroTrad.isTranslation, true);
 
   const fixErrorTrad = classifyTask({
@@ -1006,16 +1093,16 @@ test('24. Regression: positive translation rewrites and strict gating for Passo 
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(fixErrorTrad.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(fixErrorTrad.modelId, 'gemini-helium-high');
   assert.equal(fixErrorTrad.isTranslation, true);
 
-  // Achado 3: fidelity analysis with resumir/versão/verificar se (without Passo 1-3) stays on Claude Sonnet
+  // Achado 3: fidelity analysis with resumir/versão/verificar se (without Passo 1-3) stays on Helium High
   const fidelityNoStep = classifyTask({
     prompt: 'Análise de fidelidade das falas da cena sc_05 (ZH -> EN): verificar se há omissões, resumir desvios e comparar com a versão anterior.',
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(fidelityNoStep.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(fidelityNoStep.modelId, 'gemini-helium-high');
   assert.equal(fidelityNoStep.isTranslation, true);
 
   const fidelityResearchNoStep = classifyTask({
@@ -1024,7 +1111,7 @@ test('24. Regression: positive translation rewrites and strict gating for Passo 
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(fidelityResearchNoStep.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(fidelityResearchNoStep.modelId, 'gemini-helium-high');
   assert.equal(fidelityResearchNoStep.isTranslation, true);
 
   // Achado 4: mechanical gametrans commands never route to Claude
@@ -1038,7 +1125,386 @@ test('24. Regression: positive translation rewrites and strict gating for Passo 
     assert.equal(isClaudeModelName(res.modelId), false, `mechanical gametrans got Claude: ${prompt}`);
   }
 
-  // Achado 6: TIERS[2] (Neon High) description reflects Claude fallback rather than claiming Bíblia/Glossário
-  assert.doesNotMatch(TIERS[2].purpose, /Bíblia\/Glossário/i);
-  assert.doesNotMatch(TIERS[2].purposeEn, /localization bible\/glossary/i);
+  // Achado 6: TIERS[3] (Neon High) description reflects Claude fallback rather than claiming Bíblia/Glossário
+  assert.doesNotMatch(TIERS[3].purpose, /Bíblia\/Glossário/i);
+  assert.doesNotMatch(TIERS[3].purposeEn, /localization bible\/glossary/i);
+});
+
+test('25. Helium XHigh handles architecture, inserir-iso, root-cause, and 1st retry; Helium XHigh failure escalates to Neon High', () => {
+  for (const [label, prompt] of [
+    ['architecture', 'Defina a arquitetura e redesign do subsistema de eventos.'],
+    ['inserir-iso', 'Reinserir tabela de ponteiros de texto e gerar patch xdelta via inserir-iso.'],
+    ['root-cause', 'Investigue a causa raiz e edge cases desse bug intermitente.'],
+    ['first retry', 'O ajuste falhou novamente na segunda tentativa, faça retry.'],
+  ]) {
+    const res = classifyTask({ prompt, kind: 'subagent', config: cfgNoLog });
+    assert.equal(res.modelId, 'gemini-helium-xhigh', `${label} should route to gemini-helium-xhigh`);
+    assert.equal(res.subagentModel, 'Gemini Helium (XHigh)', `${label} subagentModel mismatch`);
+  }
+
+  const security = classifyTask({
+    prompt: 'Revise vulnerabilidade OAuth/JWT e criptografia HMAC.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(security.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(security.subagentModel, 'Gemini Neon (XHigh)');
+
+  const afterXHighFail = classifyTask({
+    prompt: 'A correção com Helium XHigh falhou no parser principal, escalar agora.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(afterXHighFail.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(afterXHighFail.subagentModel, 'Gemini Neon (XHigh)');
+
+  const afterXHighFailReversed = classifyTask({
+    prompt: 'A segunda tentativa falhou mesmo usando Helium XHigh.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(afterXHighFailReversed.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(afterXHighFailReversed.subagentModel, 'Gemini Neon (XHigh)');
+
+  // Regression: Helium (XHigh) in parentheses before period/EOL (no other retry keyword) escalates to Neon XHigh
+  const parenXHighFail = classifyTask({
+    prompt: 'A correção falhou no Helium (XHigh).',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(parenXHighFail.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(parenXHighFail.subagentModel, 'Gemini Neon (XHigh)');
+
+  // Regression: Hydrogen High / Helium High failure must escalate to Helium XHigh (NOT skip to Neon XHigh)
+  const afterHighFail = classifyTask({
+    prompt: 'A correção com Hydrogen High falhou, faça retry.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(afterHighFail.modelId, 'gemini-helium-xhigh');
+  assert.equal(afterHighFail.subagentModel, 'Gemini Helium (XHigh)');
+
+  // Regression: multi-file parser + tests + workspace=share stays on Hydrogen High
+  const ordinaryMulti = classifyTask({
+    prompt: 'Refatore o parser de cache em múltiplos arquivos e adicione testes unitários.',
+    workspace: 'share',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(ordinaryMulti.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(ordinaryMulti.subagentModel, 'Gemini Hydrogen (High)');
+
+  // Regression: research subagent for inserir-iso reaches Helium XHigh
+  const isoResearch = classifyTask({
+    prompt: 'Analise a tabela de ponteiros de texto e patch xdelta do inserir-iso.',
+    typeName: 'research',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(isoResearch.modelId, 'gemini-helium-xhigh');
+  assert.equal(isoResearch.subagentModel, 'Gemini Helium (XHigh)');
+
+  // Regression: legacy { minTier: 4, maxTier: 5 } clamps minTier <= maxTier (never jumps to Carbon)
+  const clampedCfg = { ...cfgNoLog, minTier: 4, maxTier: 5 };
+  const clampedList = classifyTask({
+    prompt: 'Liste os arquivos do repo.',
+    typeName: 'research',
+    kind: 'subagent',
+    config: clampedCfg,
+  });
+  assert.equal(clampedList.modelId, 'gemini-4-neon-xhigh');
+  assert.notEqual(clampedList.modelId, 'gemini-4-carbon-high');
+});
+
+test('26. /analise inherits worker model, protects Carbon/Orchestrator from inherit burn, and agy-vision QA caps at flash without capping Rust edits', () => {
+  // resolveParentModelMeta covers Pareto tiers, synonyms, Hydrogen, Orchestrator, Claude, and empty/unknown
+  assert.equal(resolveParentModelMeta('gemini-helium-medium')?.modelId, 'gemini-helium-medium');
+  assert.equal(resolveParentModelMeta('Helium High')?.modelId, 'gemini-helium-high');
+  assert.equal(resolveParentModelMeta('Gemini Helium (XHigh)')?.modelId, 'gemini-helium-xhigh');
+  assert.equal(resolveParentModelMeta('helium x-high')?.modelId, 'gemini-helium-xhigh');
+  assert.equal(resolveParentModelMeta('Neon High')?.modelId, 'gemini-4-neon-high');
+  assert.equal(resolveParentModelMeta('Neon XHigh')?.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(resolveParentModelMeta('Carbon High')?.modelId, 'gemini-4-carbon-high');
+  assert.equal(resolveParentModelMeta('Carbon High')?.isCarbonOrOrchestrator, true);
+  assert.equal(resolveParentModelMeta('gemini-pro-orchestrator')?.isCarbonOrOrchestrator, true);
+  assert.equal(resolveParentModelMeta('Orchestrator (Carbon)')?.isCarbonOrOrchestrator, true);
+  assert.equal(resolveParentModelMeta('gemini-4-hydrogen-high')?.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(resolveParentModelMeta('claude-sonnet-5-5-high')?.isClaude, true);
+  assert.equal(resolveParentModelMeta('claude-opus-5-5-high')?.isClaude, true);
+  assert.equal(resolveParentModelMeta('pro')?.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(resolveParentModelMeta('flash')?.modelId, 'gemini-helium-medium');
+  assert.equal(resolveParentModelMeta('flash_lite')?.modelId, 'gemini-helium-low');
+  assert.equal(resolveParentModelMeta('flash-lite')?.modelId, 'gemini-helium-low');
+  assert.equal(resolveParentModelMeta('flash lite')?.modelId, 'gemini-helium-low');
+  assert.equal(resolveParentModelMeta(''), null);
+  assert.equal(resolveParentModelMeta('unknown-model-xyz'), null);
+  assert.equal(inferSubagentTierFromModelName('helium x-high'), 'Gemini Helium (XHigh)');
+  assert.equal(inferSubagentTierFromModelName('helium-x-high'), 'Gemini Helium (XHigh)');
+  assert.equal(inferSubagentTierFromModelName('gemini-4-hydrogen-xhigh'), 'Gemini Hydrogen (XHigh)');
+  assert.equal(inferSubagentTierFromModelName('gemini-helium (x-high)'), 'Gemini Helium (XHigh)');
+
+  // Generic deep code review without /analise follows normal domain scoring
+  const genericReview = classifyTask({
+    prompt: 'Run a deep code review of README wording typos.',
+    typeName: 'research',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(genericReview.modelId, 'gemini-helium-medium');
+  assert.equal(genericReview.subagentModel, 'flash');
+
+  // Broad Portuguese "analise completa/profunda" on critical domains is not hijacked into /analise inherit
+  const spu2Deadlock = classifyTask({
+    prompt: 'Faca uma analise completa do deadlock no SPU2.',
+    typeName: 'research',
+    parentModel: 'gemini-helium-medium',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(spu2Deadlock.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(spu2Deadlock.subagentModel, 'Gemini Neon (XHigh)');
+
+  const vulkanClaude = classifyTask({
+    prompt: 'Faca uma analise profunda do bug no shader Vulkan.',
+    typeName: 'research',
+    parentModel: 'claude-sonnet-5-5-high',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(vulkanClaude.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(vulkanClaude.subagentModel, 'Gemini Neon (XHigh)');
+
+  // Hyphenated/underscored gemini-helium-xhigh failure escalates to Neon XHigh
+  const hyphenRetry = classifyTask({
+    prompt: 'A correcao com gemini-helium-xhigh falhou.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(hyphenRetry.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(hyphenRetry.subagentModel, 'Gemini Neon (XHigh)');
+
+  assert.match(TIERS[3].purpose, /\/auditoria/i);
+
+  // Worker inheritance across non-Carbon worker models + omitted parentModel
+  for (const [parentModel, expectedId, expectedLabel] of [
+    ['gemini-helium-medium', 'gemini-helium-medium', 'Helium Medium (inherit)'],
+    ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-high', 'Hydrogen High (inherit)'],
+    ['gemini-helium-high', 'gemini-helium-high', 'Helium High (inherit)'],
+    ['gemini-helium-xhigh', 'gemini-helium-xhigh', 'Helium XHigh (inherit)'],
+    ['gemini-4-neon-high', 'gemini-4-neon-high', 'Neon High (inherit)'],
+    ['gemini-4-neon-xhigh', 'gemini-4-neon-xhigh', 'Neon XHigh (inherit)'],
+    ['claude-sonnet-5-5-high', 'claude-sonnet-5-5-high', 'Claude Sonnet High (inherit)'],
+    ['', 'gemini-helium-xhigh', 'Same as Master (inherit)'],
+  ]) {
+    const res = classifyTask({
+      role: 'Clean Code Reviewer',
+      typeName: 'research',
+      requestedModel: 'pro',
+      parentModel,
+      prompt: '/analise — post-session review (ponytail-review).',
+      kind: 'subagent',
+      config: cfgNoLog,
+    });
+    assert.equal(res.isTranslation, false);
+    assert.equal(res.subagentModel, 'inherit', `parent=${parentModel || '(empty)'} must return inherit`);
+    assert.equal(res.modelId, expectedId, `parent=${parentModel || '(empty)'} modelId mismatch`);
+    assert.equal(res.label, expectedLabel);
+  }
+
+  // Carbon / Orchestrator parent guard: /analise NEVER inherits Carbon (routes to Helium XHigh, or Neon XHigh on critical systems)
+  for (const carbonParent of ['gemini-4-carbon-high', 'Gemini Carbon (High)', 'gemini-pro-orchestrator', 'Orchestrator (Carbon)']) {
+    const stdOut = processPreToolUse(
+      {
+        toolCall: {
+          name: 'invoke_subagent',
+          args: {
+            TypeName: 'research',
+            Role: 'Clean Code Reviewer',
+            Prompt: '/analise — post-session review (ponytail-review) das mudanças no CLI e parser.',
+            Model: 'inherit',
+          },
+        },
+        modelName: carbonParent,
+      },
+      cfgNoLog,
+    );
+    assert.equal(stdOut.overwrite?.Model, 'Gemini Helium (XHigh)', `parent=${carbonParent} must overwrite inherit to Gemini Helium (XHigh)`);
+
+    const critOut = processPreToolUse(
+      {
+        toolCall: {
+          name: 'invoke_subagent',
+          args: {
+            TypeName: 'research',
+            Role: 'Clean Code Reviewer',
+            Prompt: '/analise — post-session review (ponytail-review) do deadlock SPU2 e shader Vulkan no ps2recomp.',
+            Model: 'inherit',
+          },
+        },
+        modelName: carbonParent,
+      },
+      cfgNoLog,
+    );
+    assert.equal(critOut.overwrite?.Model, 'Gemini Neon (XHigh)', `parent=${carbonParent} critical /analise must overwrite inherit to Gemini Neon (XHigh)`);
+  }
+
+  // Deterministic agy-vision QA tools stay on Helium Medium (flash), while editing agy-vision Rust code scales to Hydrogen High
+  for (const qaPrompt of [
+    'Rode av_check_dump e av_run_scene nos dumps Vulkan/SPU2 do ps2recomp.',
+    'Execute av_check_l10n e av_ocr_status para validar OCR ONNX do agy-vision.',
+    'Rode insert_qa_vision sobre as cenas traduzidas.',
+  ]) {
+    const qaRes = classifyTask({ prompt: qaPrompt, kind: 'subagent', config: cfgNoLog });
+    assert.equal(qaRes.modelId, 'gemini-helium-medium', `agy-vision QA should cap at Helium Medium: ${qaPrompt}`);
+    assert.equal(qaRes.subagentModel, 'flash');
+  }
+  const agyVisionCode = classifyTask({
+    prompt: 'Implemente recommended_model em audit.rs e mcp.rs para av_check_dump no agy-vision e rode cargo test.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(agyVisionCode.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(agyVisionCode.subagentModel, 'Gemini Hydrogen (High)');
+
+  // PreToolUse overwrites 'pro' and 'flash' -> 'inherit' for worker /analise
+  for (const wrongModel of ['pro', 'flash']) {
+    const out = processPreToolUse(
+      {
+        toolCall: {
+          name: 'invoke_subagent',
+          args: {
+            TypeName: 'research',
+            Role: 'Clean Code Reviewer',
+            Prompt: '/analise — worktree review (ponytail-review).',
+            Model: wrongModel,
+          },
+        },
+        modelName: 'gemini-4-hydrogen-high',
+      },
+      cfgNoLog,
+    );
+    assert.equal(out.decision, 'allow');
+    assert.equal(out.overwrite?.Model, 'inherit', `Model=${wrongModel} must be overwritten to inherit`);
+  }
+
+  // PreToolUse is a no-op when worker /analise already passes Model='inherit'
+  const noOp = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'research',
+          Role: 'Clean Code Reviewer',
+          Prompt: '/analise — post-session review (ponytail-review).',
+          Model: 'inherit',
+        },
+      },
+      modelName: 'gemini-helium-xhigh',
+    },
+    cfgNoLog,
+  );
+  assert.equal(noOp.decision, 'allow');
+  assert.equal(noOp.overwrite, undefined);
+
+  // Swarm /analise worker matches valid worker master model
+  const swarmAnalise = processPreToolUse(
+    {
+      toolCall: {
+        name: 'swarm',
+        args: {
+          action: 'add',
+          name: 'analise-review',
+          model: 'gemini-4-neon-xhigh',
+          brief: '/analise — pre-merge review (ponytail-review).',
+        },
+      },
+      modelName: 'gemini-4-hydrogen-high',
+    },
+    cfgNoLog,
+  );
+  assert.equal(swarmAnalise.overwrite?.model, 'gemini-4-hydrogen-high');
+
+  // Claude parent with exhausted quota falls back safely to Helium XHigh instead of inheriting exhausted Claude quota
+  const exhaustedOut = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'research',
+          Role: 'Clean Code Reviewer',
+          Prompt: '/analise — post-session review (ponytail-review).',
+          Model: 'inherit',
+        },
+      },
+      modelName: 'claude-sonnet-5-5-high',
+    },
+    { ...cfgNoLog, claudeQuotaExhausted: true },
+  );
+  assert.equal(exhaustedOut.decision, 'allow');
+  assert.equal(exhaustedOut.overwrite?.Model, 'Gemini Helium (XHigh)');
+
+  // Also test allowClaudeForTranslation: false on Claude parent
+  const disabledClaude = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    parentModel: 'claude-opus-5-5-high',
+    prompt: '/analise — post-session review (ponytail-review).',
+    kind: 'subagent',
+    config: { ...cfgNoLog, allowClaudeForTranslation: false },
+  });
+  assert.equal(disabledClaude.subagentModel, 'Gemini Helium (XHigh)');
+  assert.equal(disabledClaude.modelId, 'gemini-helium-xhigh');
+
+  // Regression: real /auditoria brief referencing skills/analise/references/guias/AVISOS.md must NOT be hijacked into /analise
+  const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
+  const auditoriaSkill = fs.readFileSync(path.join(repoRoot, 'skills', 'auditoria', 'SKILL.md'), 'utf8');
+  const auditoriaBrief = auditoriaSkill.split('```text')[1]?.split('```')[0] || '';
+  assert.match(auditoriaBrief, /skills\/analise\/references\/guias\/AVISOS\.md/);
+  const realAuditoria = classifyTask({
+    role: 'Repo Auditor src',
+    typeName: 'research',
+    requestedModel: 'pro',
+    parentModel: 'gemini-helium-medium',
+    prompt: auditoriaBrief,
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(realAuditoria.subagentModel, 'Gemini Neon (XHigh)');
+  assert.equal(realAuditoria.modelId, 'gemini-4-neon-xhigh');
+
+  // Regression: routine doc reader referencing skills/analise/SKILL.md stays on flash
+  const docReader = classifyTask({
+    role: 'Docs Helper',
+    typeName: 'research',
+    requestedModel: 'flash',
+    parentModel: 'gemini-4-neon-xhigh',
+    prompt: 'Leia ~/.gemini/config/plugins/agy-toolkit/skills/analise/SKILL.md e resuma as seções.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(docReader.subagentModel, 'flash');
+  assert.equal(docReader.modelId, 'gemini-helium-medium');
+
+  // Regression: /analise brief whose diff quotes /auditoria still inherits worker model/effort
+  const analiseMentionsAuditoria = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'pro',
+    parentModel: 'gemini-4-hydrogen-high',
+    prompt: '/analise — worktree review. Pedido original: mantenha /auditoria em Neon XHigh.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(analiseMentionsAuditoria.subagentModel, 'inherit');
+  assert.equal(analiseMentionsAuditoria.modelId, 'gemini-4-hydrogen-high');
+
+  // Regression: English reversed failure phrasing escalates Helium (XHigh) -> Neon XHigh
+  const enReversedXHighFail = classifyTask({
+    prompt: 'The fix failed using Helium (XHigh).',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(enReversedXHighFail.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(enReversedXHighFail.subagentModel, 'Gemini Neon (XHigh)');
 });
