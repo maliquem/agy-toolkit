@@ -3,7 +3,7 @@ import readline from 'node:readline';
 import { binInspect } from '../lib/binary.mjs';
 import { dataQuery } from '../lib/data.mjs';
 import { imgContactSheet, imgInspect } from '../lib/images.mjs';
-import { quickOutline } from '../lib/outline.mjs';
+import { quickOutline, readSlices } from '../lib/outline.mjs';
 import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
 import { logActivity } from '../../shared/activity.mjs';
@@ -21,6 +21,10 @@ function summarizeToolActivity(name, args, data) {
   if (name === 'quick_outline') {
     const n = data?.filesCount ?? (Array.isArray(args.paths) ? args.paths.length : 1);
     return `${n} ${isEn ? 'file(s)' : 'arquivo(s)'} (${data?.mode || 'outline'})${data?.truncated ? ' (spill)' : ''}`;
+  }
+  if (name === 'read_slices') {
+    const n = Array.isArray(data?.slices) ? data.slices.length : 0;
+    return `${n} slice(s) · ${data?.totalBytes ?? 0} B${data?.truncated ? ' (cap)' : ''}`;
   }
   if (name === 'fast_find') {
     const count = data?.totalReturned ?? data?.files?.length ?? 0;
@@ -108,6 +112,33 @@ const TOOLS = [
         mode: { type: 'string', enum: ['outline', 'skeleton'], description: 'outline (default, with kinds) or skeleton (compact signatures).' },
         maxChars: { type: 'integer', description: 'UTF-8 budget cap (500..8600, default 8000).' },
       },
+    },
+  },
+  {
+    name: 'read_slices',
+    description:
+      'Reads up to 24 targeted line-range slices across 1 or many files in a single call (each slice clamped to 250 lines, UTF-8 byte cap default 32KB), prefixing lines with L<num>: .',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Optional base directory for relative slice paths.' },
+        slices: {
+          type: 'array',
+          description: 'List of 1–24 slice descriptors.',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'File path (absolute or relative to `cwd`).' },
+              startLine: { type: 'integer', description: '1-based start line (default 1).' },
+              endLine: { type: 'integer', description: '1-based inclusive end line (clamped to startLine+249).' },
+              label: { type: 'string', description: 'Optional short label echoed in output.' },
+            },
+            required: ['path'],
+          },
+        },
+        maxBytes: { type: 'integer', description: 'Total UTF-8 content budget (128..131072, default 32768).' },
+      },
+      required: ['slices'],
     },
   },
   {
@@ -313,6 +344,7 @@ rl.on('line', async (line) => {
         if (name === 'fast_search') data = fastSearch(args);
         else if (name === 'fast_find') data = fastFind(args);
         else if (name === 'quick_outline') data = quickOutline(args);
+        else if (name === 'read_slices') data = readSlices(args);
         else if (name === 'img_inspect') data = imgInspect(args);
         else if (name === 'img_contact_sheet') data = imgContactSheet(args);
         else if (name === 'data_query') data = dataQuery(args);
@@ -340,10 +372,7 @@ rl.on('line', async (line) => {
         durationMs: Date.now() - started,
       });
 
-      const text =
-        name === 'fast_search' || name === 'data_query' || name === 'quick_outline'
-          ? JSON.stringify(data)
-          : JSON.stringify(data, null, 2);
+      const text = JSON.stringify(data);
       writeResponse(id, {
         content: [{ type: 'text', text }],
       });

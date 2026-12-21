@@ -609,3 +609,117 @@ export function quickOutline(args = {}) {
 
   return result;
 }
+
+const MAX_SLICES = 24;
+const MAX_SLICE_LINES = 250;
+const MAX_SLICE_FILE_BYTES = 4 * 1024 * 1024;
+
+export function readSlices(args = {}) {
+  const cwd = args.cwd ? path.resolve(String(args.cwd)) : '';
+  const rawSlices = args.slices;
+  if (!Array.isArray(rawSlices) || rawSlices.length === 0) {
+    throw new Error('Informe `slices` (array com 1 a 24 itens) em `read_slices`.');
+  }
+  if (rawSlices.length > MAX_SLICES) {
+    throw new Error(`Máximo de ${MAX_SLICES} slices por chamada em \`read_slices\`.`);
+  }
+
+  const rawMax = Number(args.maxBytes);
+  const maxBytes = Math.max(128, Math.min(131072, Number.isFinite(rawMax) && rawMax > 0 ? Math.trunc(rawMax) : 32768));
+
+  const fileCache = new Map();
+  const loadLines = (abs) => {
+    if (fileCache.has(abs)) return fileCache.get(abs);
+    let entry;
+    try {
+      const st = fs.statSync(abs);
+      if (!st.isFile()) {
+        entry = { error: 'Not a file', totalLines: 0, lines: [] };
+      } else if (st.size > MAX_SLICE_FILE_BYTES) {
+        entry = { error: `File too large (${Math.round(st.size / 1024)} KB > 4096 KB)`, totalLines: 0, lines: [] };
+      } else {
+        const raw = fs.readFileSync(abs, 'utf8').replace(/^\uFEFF/, '');
+        const lines = raw === '' ? [] : raw.split(/\r?\n/);
+        entry = { error: null, totalLines: lines.length, lines };
+      }
+    } catch (err) {
+      entry = { error: String(err?.message || err), totalLines: 0, lines: [] };
+    }
+    fileCache.set(abs, entry);
+    return entry;
+  };
+
+  const outSlices = [];
+  let totalBytes = 0;
+  let truncated = false;
+
+  for (const item of rawSlices) {
+    if (truncated) break;
+    if (!item || typeof item !== 'object') {
+      throw new Error('Cada item em `slices` deve ser um objeto `{ path, startLine?, endLine?, label? }`.');
+    }
+    const abs = resolveTargetPath(item.path, cwd);
+    const displayPath = cwd && abs.toLowerCase().startsWith(cwd.toLowerCase() + path.sep)
+      ? path.relative(cwd, abs).replace(/\\/g, '/')
+      : abs;
+    const loaded = loadLines(abs);
+    const rawStart = Number(item.startLine);
+    const startLine = Number.isFinite(rawStart) && rawStart >= 1 ? Math.trunc(rawStart) : 1;
+    const hasEnd = item.endLine !== undefined && item.endLine !== null;
+    const rawEnd = Number(item.endLine);
+    const labelProp = item.label ? { label: String(item.label) } : {};
+
+    if (hasEnd && Number.isFinite(rawEnd) && Math.trunc(rawEnd) < startLine) {
+      outSlices.push({
+        path: displayPath,
+        ...labelProp,
+        startLine,
+        endLine: Math.trunc(rawEnd),
+        totalLines: loaded.totalLines,
+        content: '',
+        error: 'endLine must be >= startLine',
+      });
+      continue;
+    }
+
+    const requestedEnd = hasEnd && Number.isFinite(rawEnd) ? Math.trunc(rawEnd) : startLine + MAX_SLICE_LINES - 1;
+
+    if (loaded.error) {
+      outSlices.push({ path: displayPath, ...labelProp, startLine, endLine: startLine, totalLines: 0, content: '', error: loaded.error });
+      continue;
+    }
+
+    const totalLines = loaded.totalLines;
+    if (totalLines === 0 || startLine > totalLines) {
+      outSlices.push({ path: displayPath, ...labelProp, startLine, endLine: Math.min(startLine, totalLines), totalLines, content: '' });
+      continue;
+    }
+
+    const clampedEnd = Math.min(totalLines, requestedEnd, startLine + MAX_SLICE_LINES - 1);
+    const picked = [];
+    let actualEnd = startLine - 1;
+
+    for (let ln = startLine; ln <= clampedEnd; ln++) {
+      const formatted = `L${ln}: ${loaded.lines[ln - 1]}`;
+      const addBytes = Buffer.byteLength(picked.length ? `\n${formatted}` : formatted, 'utf8');
+      if (totalBytes + addBytes > maxBytes) {
+        truncated = true;
+        break;
+      }
+      picked.push(formatted);
+      totalBytes += addBytes;
+      actualEnd = ln;
+    }
+
+    outSlices.push({
+      path: displayPath,
+      ...labelProp,
+      startLine,
+      endLine: actualEnd >= startLine ? actualEnd : Math.max(0, startLine - 1),
+      totalLines,
+      content: picked.join('\n'),
+    });
+  }
+
+  return { slices: outSlices, totalBytes, truncated };
+}

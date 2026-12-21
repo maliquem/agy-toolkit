@@ -1,4 +1,5 @@
 import {
+  DEFAULT_USER_CONFIG,
   TIERS,
   TRANSLATION_BIBLE,
   TRANSLATION_GENERAL,
@@ -92,10 +93,10 @@ export function shouldSkipRouting({ prompt, typeName, lastUserInput, lang = reso
 
 /**
  * Classifies task complexity and selects the optimal model+effort tier:
- * - Engineering Pareto 4: Helium Medium -> Hydrogen High -> Helium XHigh -> Neon XHigh (+ gated Carbon High)
+ * - Engineering Pareto 5: Helium Medium -> Hydrogen High -> Helium XHigh -> Neon High -> Neon XHigh (+ gated Carbon High)
  * - Literary Translation 3: Helium High (general ~88%) -> Neon High (key scenes/poetry/puns/cross-scene/Step 4) -> Carbon High (Bible/Glossary)
  * - Deterministic agy-vision QA -> Helium Medium (flash)
- * - Carbon / Orchestrator parent guard: /analise never inherits Carbon (routes to Helium XHigh, or Neon XHigh on critical systems)
+ * - Carbon / Orchestrator parent guard: /analise never inherits Carbon (routes to Neon High, or Neon XHigh on critical systems/security)
  */
 export function classifyTask(input = {}) {
   const cfg = input.config || loadRouterConfig();
@@ -162,7 +163,10 @@ export function classifyTask(input = {}) {
 
   const extremeSystems = hasAny(combined, [
     /\b(psxrecomp|ps2recomp|recomp(?:ilacao|iler)?|dynarec|jit|llvm|mips|r3000a?|r5900|vu0|vu1|spu2|vulkan|spir-?v|glsl|hlsl|wgsl|shader|dma\s+channel|interrupt|vram|bin\/cue|lba|edc\/?ecc|ecc\/edc|endianness|unsafe\s+rust|assembly|inline\s+asm)\b/,
-    /\b(deadlocks?|race\s+conditions?|data\s+races?|lock-?free|atomicity|atomic\s+commit|mvcc|wal\b|write-?ahead|crash\s+recovery|crc32|snapshot\s+isolation|compaction|distributed\s+lock|memory\s+corruption|use-?after-?free|segfaults?|undefined\s+behavior|heisenbugs?)\b/,
+    /\b(deadlocks?|race\s+conditions?|data\s+races?|lock-?free|distributed\s+lock|memory\s+corruption|use-?after-?free|segfaults?|undefined\s+behavior)\b/,
+  ]);
+  const transactionalStorage = hasAny(combined, [
+    /\b(mvcc|wal\b|write-?ahead|snapshot\s+isolation|crash\s+recovery|atomic\s+commit|atomicity)\b/,
   ]);
   const securityCrypto = hasAny(combined, [
     /\b(security\s+audit|vulnerabilidade|vulnerability|oauth|jwt\b|csrf|xss|sql\s*injection|sqli|privilege\s+escalation|sandbox\s+escape|crypto|criptografia|cryptography|hmac)\b/,
@@ -179,7 +183,7 @@ export function classifyTask(input = {}) {
     // 1. Carbon / Orchestrator parent guard: NEVER inherit Carbon (4.0x) into /analise diff reviewers!
     if (parentMeta?.isCarbonOrOrchestrator || isCarbonOrOrchestratorModelName(parentModel)) {
       const criticalAnalise = extremeSystems || securityCrypto;
-      const target = criticalAnalise ? TIERS[3] : TIERS[2]; // Neon XHigh for critical systems, else Helium XHigh
+      const target = criticalAnalise ? TIERS[4] : TIERS[3]; // Neon XHigh for critical systems, else Neon High
       return {
         skipped: false,
         isTranslation: false,
@@ -189,7 +193,7 @@ export function classifyTask(input = {}) {
         effort: target.effort,
         subagentModel: target.subagentModel,
         label: target.label,
-        score: criticalAnalise ? 10 : 8,
+        score: criticalAnalise ? 11 : 9,
         floorTier: target.index,
         ceilingTier: target.index,
         effectiveRequestedSubagent,
@@ -202,16 +206,16 @@ export function classifyTask(input = {}) {
               )
             : msg(
                 lang,
-                '/analise padrão sob Orquestrador/Carbon → Helium XHigh (evita herdar cota Carbon)',
-                'Standard /analise under Orchestrator/Carbon → Helium XHigh (prevents inheriting Carbon quota)',
+                '/analise padrão sob Orquestrador/Carbon → Neon High (evita herdar cota Carbon)',
+                'Standard /analise under Orchestrator/Carbon → Neon High (prevents inheriting Carbon quota)',
               ),
         ],
       };
     }
 
-    // 2. Claude parent with exhausted/disabled quota -> fall back to Helium XHigh / Neon XHigh
+    // 2. Claude parent with exhausted/disabled quota -> fall back to Neon High / Neon XHigh
     if (parentMeta?.isClaude && claudeBlocked) {
-      const fallback = extremeSystems || securityCrypto ? TIERS[3] : TIERS[2];
+      const fallback = extremeSystems || securityCrypto ? TIERS[4] : TIERS[3];
       return {
         skipped: false,
         isTranslation: false,
@@ -221,7 +225,7 @@ export function classifyTask(input = {}) {
         effort: fallback.effort,
         subagentModel: fallback.subagentModel,
         label: fallback.label,
-        score: 9,
+        score: extremeSystems || securityCrypto ? 11 : 9,
         floorTier: fallback.index,
         ceilingTier: fallback.index,
         effectiveRequestedSubagent,
@@ -241,9 +245,9 @@ export function classifyTask(input = {}) {
         skipped: false,
         isTranslation: false,
         tierIndex: parentMeta?.tierIndex ?? null,
-        modelId: parentMeta ? parentMeta.modelId : 'gemini-helium-xhigh',
-        family: parentMeta ? parentMeta.family : 'helium',
-        effort: parentMeta ? parentMeta.effort : 'xhigh',
+        modelId: parentMeta ? parentMeta.modelId : TIERS[3].modelId,
+        family: parentMeta ? parentMeta.family : TIERS[3].family,
+        effort: parentMeta ? parentMeta.effort : TIERS[3].effort,
         subagentModel: 'inherit',
         label: parentMeta ? `${parentMeta.label} (inherit)` : 'Same as Master (inherit)',
         score: 0,
@@ -282,15 +286,20 @@ export function classifyTask(input = {}) {
   }
 
   let score = 0; // Baseline -> Helium Medium (TIERS[0])
+  let tier1Boost = 0;
   let floorTier = 0;
-  let ceilingTier = 4;
-  let hardCeilingTier = 4;
+  let ceilingTier = 5;
+  let hardCeilingTier = 5;
   const reasons = [];
 
+  const perfOrHardAlgo = hasAny(combined, [
+    /(?:\/desempenho\b|\b(?:desempenho|estudo\s+de\s+desempenho|conta\s+do\s+atraso|ficha\s+de\s+ataque|performance\s+(?:study|profiling|optimization|analysis)|cpu\/gpu|frametime|frame\s*pacing|profiling|bottleneck|hitches|branch-and-bound|dynamic\s+programming|hot-?path|simd|lock-?contention\s+profiling|algorithmic\s+speedup)\b)/,
+  ]);
   const workflowReviewOrPerf =
     isAnaliseReview ||
+    perfOrHardAlgo ||
     hasAny(combined, [
-      /(?:\/(?:auditoria|watcher|desempenho)\b|\b(?:auditoria|ponytail-audit|full\s+repo(?:sitory)?\s+audit|watcher|objective\s+(?:task\s+)?watcher|politica\s+do\s+watcher|desempenho|estudo\s+de\s+desempenho|conta\s+do\s+atraso|ficha\s+de\s+ataque|performance\s+(?:study|profiling|optimization|analysis))\b)/,
+      /(?:\/(?:auditoria|watcher)\b|\b(?:auditoria|ponytail-audit|full\s+repo(?:sitory)?\s+audit|watcher|objective\s+(?:task\s+)?watcher|politica\s+do\s+watcher)\b)/,
     ]);
   const archOrRedesign = hasAny(combined, [
     /\b(arquitetura|architecture|redesign|redesenh\w*|migrar\s+sistema|system\s+migration|rewrite\s+from\s+scratch|protocol\s+design)\b/,
@@ -299,7 +308,7 @@ export function classifyTask(input = {}) {
     workflowReviewOrPerf ||
     securityCrypto ||
     hasAny(combined, [
-      /\b(?:frametime|frame\s*pacing|profiling|bottleneck|hitches|security\s+audit|deadlocks?|race\s+conditions?|data\s+races?|memory\s+corruption|use-?after-?free|undefined\s+behavior|segfaults?|root\s+cause|causa\s+raiz|heisenbugs?)\b/,
+      /\b(?:security\s+audit|deadlocks?|race\s+conditions?|data\s+races?|memory\s+corruption|use-?after-?free|undefined\s+behavior|segfaults?|root\s+cause|causa\s+raiz|heisenbugs?|subtle\s+bugs?|edge[- ]cases?|intermittent|intermitente)\b/,
     ]);
 
   const readOnlyLookup = hasAny(combined, [
@@ -310,7 +319,7 @@ export function classifyTask(input = {}) {
     ' ',
   );
   const writeIntent = hasAny(sanitizedForWriteIntent, [
-    /\b(?:(?:implement|corrig|refator|otimiz|optimiz|arquitet|architect|revis|audit|migr|integr|reescrev|redesenh)\w*|criar|crie|create|build|construir|fix|debug|review|rewrite|escrever\s+(?:codigo|testes|script)|write\s+(?:code|tests?|script)|edit|editar|patch)\b/,
+    /\b(?:(?:implement|corrig|refator|otimiz|optimiz|arquitet|architect|revis|audit|migr|integr|reescrev|redesenh)\w*|criar|crie|create|add|update|build|construir|fix|debug|review|rewrite|escrever\s+(?:codigo|testes|script)|write\s+(?:code|tests?|script)|edit|editar|patch)\b/,
   ]);
 
   const codeRewriteIntent = hasAny(combined, [
@@ -357,7 +366,7 @@ export function classifyTask(input = {}) {
     score -= 1;
     reasons.push(msg(lang, 'type=research (somente leitura)', 'type=research (read-only)'));
     const criticalSystemsResearch =
-      (extremeSystems || ((archOrRedesign || isoReinsert) && !uiVisualCheck)) &&
+      (extremeSystems || transactionalStorage || ((archOrRedesign || isoReinsert) && !uiVisualCheck)) &&
       !readOnlyLookup &&
       !uiVisualCheck &&
       !explicitFlashRequest;
@@ -366,7 +375,7 @@ export function classifyTask(input = {}) {
     }
   }
   if (workspace === 'share' || workspace === 'branch') {
-    score += 1;
+    tier1Boost += 1;
     reasons.push(
       msg(
         lang,
@@ -411,7 +420,7 @@ export function classifyTask(input = {}) {
       /\b(unit\s+tests?|teste\s+unitario|testes\s+unitarios|integration\s+tests?|teste\s+de\s+integracao|playwright|smoke\s+test|e2e|cargo\s+test|ctest|pytest|node\s+--test|npm\s+test|vitest|jest)\b/,
     ])
   ) {
-    score += 1;
+    tier1Boost += 1;
     floorTier = Math.max(floorTier, 1);
     reasons.push(msg(lang, 'criação/execução de testes', 'test authoring / execution'));
   }
@@ -420,32 +429,42 @@ export function classifyTask(input = {}) {
     combined.match(/\b[\w-]+\.(?:cpp|cc|cxx|c|h|hpp|hh|rs|py|mjs|cjs|js|ts|tsx|jsx|ps1|cmake|glsl|hlsl|wgsl)\b/g) || [],
   ).size;
   if (distinctCodeFiles >= 2 && writeIntent && !trivialFix && !uiVisualCheck) {
-    score += 1;
+    tier1Boost += 1;
     floorTier = Math.max(floorTier, 1);
     reasons.push(msg(lang, `implementação em ${distinctCodeFiles} arquivos de código`, `implementation across ${distinctCodeFiles} code files`));
   }
 
-  if (hasAny(combined, [/\b(algoritmo|algorithm|parser|tokenizer|binary\s+search|busca\s+binaria|index|indice|cache|pipeline|state\s+machine|webhook|plugin|mcp\s+server|cli\s+tool|ocr|ete\s+textur|texturas\s+ete|outpaint|colab)\b/])) {
-    score += 2;
+  if (hasAny(combined, [/\b(algoritmo|algorithm|parser|tokenizer|binary\s+search|busca\s+binaria|index|indice|cache|pipeline|state\s+machine|webhook|plugin|mcp\s+servers?|cli\s+tool|ocr|ete\s+textur|texturas\s+ete|outpaint|colab|crc32|compaction|atomic\s+write|fsync|checksum)\b/])) {
+    tier1Boost += 2;
     floorTier = Math.max(floorTier, 1); // Hydrogen High
     reasons.push(msg(lang, 'lógica/pipeline não trivial', 'non-trivial logic / pipeline'));
   }
 
   if (hasAny(combined, [/\b(multi-?arquivo|multi-?file|varios\s+arquivos|multiple\s+files|across\s+modules|refator\w*|refactor|api\s+design|cross-?module|entre\s+modulos)\b/])) {
-    score += 2;
+    tier1Boost += 2;
     floorTier = Math.max(floorTier, 1); // Hydrogen High
     reasons.push(msg(lang, 'escopo multi-arquivo/módulos', 'multi-file / cross-module scope'));
   }
 
-  // 5. High-Criticality Domains -> Floor Neon XHigh (TIERS[3]) unless capped by agy-vision / UI visual QA
+  // 5. High-Criticality Domains -> Neon XHigh (TIERS[4]) & Transactional Storage -> Neon High (TIERS[3])
   if (extremeSystems && !(agyVisionQa && !codeRewriteIntent)) {
-    score += 6;
-    floorTier = Math.max(floorTier, 3); // Neon XHigh
+    score += 7;
+    floorTier = Math.max(floorTier, 4); // Neon XHigh
     reasons.push(
       msg(
         lang,
-        'domínio crítico (recomp/GPU/concorrência/persistência/segfault) → Neon XHigh',
-        'critical systems domain (recomp/GPU/concurrency/storage/UB) → Neon XHigh',
+        'domínio crítico (recomp/GPU/concorrência/memória) → Neon XHigh',
+        'critical systems domain (recomp/GPU/concurrency/UB) → Neon XHigh',
+      ),
+    );
+  } else if (transactionalStorage && !(agyVisionQa && !codeRewriteIntent)) {
+    score += 5;
+    floorTier = Math.max(floorTier, 3); // Neon High
+    reasons.push(
+      msg(
+        lang,
+        'storage transacional (MVCC/WAL/snapshot isolation) → Neon High',
+        'transactional storage (MVCC/WAL/snapshot isolation) → Neon High',
       ),
     );
   }
@@ -463,7 +482,7 @@ export function classifyTask(input = {}) {
   ]);
   const hasSoftwareEngineeringSignal =
     hasAny(combined, [
-      /\b(?:cmake|cargo|ctest|ninja|gcc|clang|msvc|rustc|pytest|unittest|jest|vitest|playwright|node\s+--test|npm\s+test|pip\s+install|x86|x64|arm64|hook\s+(?:de\s+)?fonte|font\s+hook|pointer\s+patch|patch\s+(?:vwf|x86|binario)|codec|parser|tokenizer|ast\b|refactor|refator\w*|stack\s*trace|compil(?:ar|e|acao)|debug(?:ar|ging)?|depurar|depuracao|unit\s+tests?|testes?\s+unitarios?|integration\s+tests?|teste\s+de\s+integracao|mcp\s+server|cli\s+tool|api\s+endpoint|sql\b|database|schema|migration|docker|kubernetes)\b/,
+      /\b(?:cmake|cargo|ctest|ninja|gcc|clang|msvc|rustc|pytest|unittest|jest|vitest|playwright|node\s+--test|npm\s+test|pip\s+install|x86|x64|arm64|hook\s+(?:de\s+)?fonte|font\s+hook|pointer\s+patch|patch\s+(?:vwf|x86|binario)|codec|parser|tokenizer|ast\b|refactor|refator\w*|stack\s*trace|compil(?:ar|e|acao)|debug(?:ar|ging)?|depurar|depuracao|unit\s+tests?|testes?\s+unitarios?|integration\s+tests?|teste\s+de\s+integracao|mcp\s+servers?|cli\s+tool|api\s+endpoint|sql\b|database|schema|migration|docker|kubernetes)\b/,
       /\b(?:implement(?:ar|e)?|corrig(?:ir|a)\s+(?:os?\s+)?(?:bugs?|crash(?:es)?|deadlocks?|hooks?|codecs?|parsers?|scripts?|codigo)|fix\s+(?:the\s+)?(?:bugs?|crash(?:es)?|deadlocks?|hooks?|codecs?|parsers?|scripts?|code)|escrever\s+(?:codigo|script|testes?)|write\s+(?:code|script|tests?)|programar|codar)\b/,
       /\b(?:ocr|ete\s+textur|texturas?\s+ete|outpaint(?:ing)?|colab|sdxl|flux|nf4|upscale|4x\s+hd|despill|atst|uv\s+iou|atlas\s+pack(?:ing)?|quantiz(?:acao|ation)|clut)\b/,
     ]) ||
@@ -528,6 +547,7 @@ export function classifyTask(input = {}) {
     hasAny(combined, [/\b(?:traduzir|translate|glossary_upsert|glossary_promote_to_series|bible_sync|scene_submit_step|vwf_shorten_overflows)\b/]);
   const hardTranslationExclusion =
     extremeSystems ||
+    transactionalStorage ||
     securityCrypto ||
     archOrRedesign ||
     isoReinsert ||
@@ -559,24 +579,34 @@ export function classifyTask(input = {}) {
 
   if (isLiteraryTranslation) {
     const effectiveRequestedSubagent = inferEffectiveRequestedSubagent(kind, requestedModel, parentModel);
+    const isGlossaryReferenceOnly =
+      !hasExplicitGlossaryAuthoring &&
+      hasGlossaryTerm &&
+      hasAny(combined, [
+        /\b(?:following|using|per|with|respecting|against|according\s+to|check(?:ing)?|consult(?:ing)?|match(?:ing)?|adher(?:e|ing)\s+to)\s+(?:the\s+|our\s+|this\s+|existing\s+|locked\s+|series\s+|project\s+){0,3}glossary\b/,
+        /\b(?:seguindo|usando|utilizando|conforme|respeitando|consultando|mantendo|com\s+base\s+no|de\s+acordo\s+com)\s+(?:o\s+|a\s+|nosso\s+|este\s+|existente\s+|atual\s+|travado\s+){0,3}glossario\b/,
+      ]) &&
+      !hasAny(combined, [
+        /\b(?:create|build|author|write|draft|update|edit|expand|add|sync|promote|establish|lock|bootstrap|gerar|gere|criar|crie|construir|construa|montar|monte|atualizar|atualize|editar|edite|expandir|expanda|adicionar|adicione|sincronizar|sincronize|promover|promova|travar|trave|definir|defina)\s+(?:the\s+|a\s+|o\s+|an\s+|new\s+|living\s+|localization\s+|series\s+|novo\s+|vivo\s+){0,3}(?:glossary|glossario|bible|biblia)\b/,
+      ]);
     const isBibleOrGlossary =
       /\b(?:glossary_upsert|glossary_promote_to_series|bible_sync)\b/.test(combined) ||
-      (!step123InPrompt && !hasKeySceneOrTieBreaker && (hasExplicitGlossaryAuthoring || hasGlossaryTerm));
+      (!step123InPrompt && !hasKeySceneOrTieBreaker && (hasExplicitGlossaryAuthoring || (hasGlossaryTerm && !isGlossaryReferenceOnly)));
 
     // 1. Explicit Carbon override
     if (cfg.allowCarbonOnExplicitRequest && CARBON_OVERRIDE_RE.test(normPrompt)) {
       return {
         skipped: false,
         isTranslation: true,
-        tierIndex: 4,
+        tierIndex: 5,
         modelId: TRANSLATION_BIBLE.modelId,
         family: TRANSLATION_BIBLE.family,
         effort: TRANSLATION_BIBLE.effort,
         subagentModel: TRANSLATION_BIBLE.subagentModel,
         label: TRANSLATION_BIBLE.label,
         score: 10,
-        floorTier: 4,
-        ceilingTier: 4,
+        floorTier: 5,
+        ceilingTier: 5,
         effectiveRequestedSubagent,
         reasons: [
           msg(lang, 'tradução literária com pedido explícito de Carbon', 'literary translation with explicit Carbon request'),
@@ -627,15 +657,15 @@ export function classifyTask(input = {}) {
       return {
         skipped: false,
         isTranslation: true,
-        tierIndex: useCarbonBible ? 4 : null,
+        tierIndex: useCarbonBible ? 5 : null,
         modelId: chosen.modelId,
         family: chosen.family,
         effort: chosen.effort,
         subagentModel: chosen.subagentModel,
         label: chosen.label,
         score: useCarbonBible ? 10 : 9,
-        floorTier: useCarbonBible ? 4 : null,
-        ceilingTier: useCarbonBible ? 4 : null,
+        floorTier: useCarbonBible ? 5 : null,
+        ceilingTier: useCarbonBible ? 5 : null,
         effectiveRequestedSubagent,
         reasons: [
           useCarbonBible
@@ -701,8 +731,8 @@ export function classifyTask(input = {}) {
   }
 
   if (securityCrypto) {
-    score += 5;
-    floorTier = Math.max(floorTier, 3); // Neon XHigh
+    score += 7;
+    floorTier = Math.max(floorTier, 4); // Neon XHigh
     reasons.push(msg(lang, 'segurança ou criptografia → Neon XHigh', 'security or cryptography → Neon XHigh'));
   } else if (archOrRedesign) {
     score += 3;
@@ -715,19 +745,19 @@ export function classifyTask(input = {}) {
     floorTier = Math.max(floorTier, 2); // Helium XHigh
     reasons.push(msg(lang, 'inserção binária/texto em ISO/recomp → Helium XHigh', 'binary/text reinsertion in ISO/recomp → Helium XHigh'));
   } else if (hasAny(combined, [/\b(vwf|clut)\b/]) && !uiVisualCheck) {
-    score += 1;
+    tier1Boost += 1;
     floorTier = Math.max(floorTier, 1); // Hydrogen High
     reasons.push(msg(lang, 'código/quantização VWF/CLUT → Hydrogen High', 'VWF/CLUT code or quantization → Hydrogen High'));
   }
 
-  // 6. Workflow Skills & Review Calibration -> /auditoria on Neon XHigh (TIERS[3]), /watcher & /desempenho on Helium XHigh (TIERS[2])
+  // 6. Workflow Skills & Review Calibration -> /auditoria on Neon XHigh (TIERS[4]), /desempenho on Neon High (TIERS[3]), /watcher on Helium XHigh (TIERS[2])
   if (hasAny(combined, [/\b(auditoria|ponytail-audit|full\s+repo(?:sitory)?\s+audit|todo\s+o\s+repositorio|whole\s+(?:repo|codebase)|entire\s+codebase\s+audit)\b/])) {
-    score += 6;
-    floorTier = Math.max(floorTier, 3); // Neon XHigh
+    score += 7;
+    floorTier = Math.max(floorTier, 4); // Neon XHigh
     reasons.push(msg(lang, 'auditoria completa de repositório → Neon XHigh', 'full repository audit → Neon XHigh'));
   } else if (isAnaliseReview) {
     score += 5;
-    floorTier = Math.max(floorTier, extremeSystems || securityCrypto ? 3 : 2);
+    floorTier = Math.max(floorTier, extremeSystems || securityCrypto ? 4 : 3);
     reasons.push(msg(lang, 'revisão profunda (analise/ponytail-review)', 'deep pre-merge review'));
   } else if (hasAny(combined, [/(?:\/watcher\b|\b(?:watcher|objective\s+(?:task\s+)?watcher)\b)/])) {
     score += 3;
@@ -735,37 +765,99 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, 'verificação objetiva watcher → Helium XHigh', 'objective watcher verification → Helium XHigh'));
   }
 
-  if (hasAny(combined, [/(?:\/desempenho\b|\b(?:desempenho|estudo\s+de\s+desempenho|conta\s+do\s+atraso|ficha\s+de\s+ataque|performance\s+(?:study|profiling|optimization|analysis)|cpu\/gpu|frametime|frame\s*pacing|profiling|bottleneck|hitches)\b)/])) {
-    score += 4;
-    floorTier = Math.max(floorTier, 2); // Helium XHigh
-    reasons.push(msg(lang, 'estudo/otimização de desempenho → Helium XHigh', 'performance study / optimization → Helium XHigh'));
+  if (perfOrHardAlgo) {
+    score += 5;
+    floorTier = Math.max(floorTier, 3); // Neon High
+    reasons.push(msg(lang, 'estudo/otimização de desempenho ou algoritmo difícil → Neon High', 'performance optimization / hard algorithm → Neon High'));
   }
 
-  // 7. Debugging Root-Cause & Retry Escalation -> Helium XHigh (TIERS[2]), escalating to Neon XHigh (TIERS[3]) after Helium XHigh failure
-  if (hasAny(combined, [/\b(root\s+cause|causa\s+raiz|intermitente|intermittent|sem\s+pista|misterio|sutil|subtle\s+bug|edge\s+cases?)\b/])) {
-    score += 3;
-    floorTier = Math.max(floorTier, 2); // Helium XHigh
-    reasons.push(msg(lang, 'depuração de causa raiz / edge cases → Helium XHigh', 'root-cause / edge-case debugging → Helium XHigh'));
-  }
-
-  const heliumXHighFailed =
-    /\b(?:helium[\s_-]*(?:x[\s_-]*high\b|\(x[\s_-]*high\))\s+(?:falhou|failed)|(?:falh\w*|fail(?:ed|ure|ing|s)?)[\s\S]{0,40}helium[\s_-]*(?:x[\s_-]*high\b|\(x[\s_-]*high\)))/.test(
-      combined,
-    );
-  const retryEscalation =
-    heliumXHighFailed ||
-    hasAny(combined, [
-      /\b(falhou\s+novamente|failed\s+again|segunda\s+tentativa|second\s+attempt|retry|continua\s+(?:falhando|quebrado)|still\s+(?:failing|broken)|nao\s+funcionou|didn'?t\s+work|did\s+not\s+work|neon\s+falhou|neon\s+failed|escalar|escalat(?:e|ion))\b/,
+  // 7. Debugging Root-Cause & Retry Escalation
+  const activeCodeFixIntent =
+    codeRewriteIntent ||
+    hasAny(sanitizedForWriteIntent, [
+      /\b(?:(?:implement|corrig|refator|otimiz|optimiz|reescrev|redesenh)\w*|fix|patch|edit|editar|escrever\s+(?:codigo|testes|script)|write\s+(?:code|tests?|script))\b/,
     ]);
-  if (retryEscalation) {
-    if (heliumXHighFailed) {
+  const rootCauseSubtleBug = hasAny(combined, [
+    /\b(root\s+cause|causa\s+raiz|intermitente|intermittent|sem\s+pista|misterio|sutil|subtle\s+bugs?|heisenbugs?)\b/,
+  ]);
+  const edgeCaseSweep = hasAny(combined, [/\bedge[- ]cases?\b/]);
+  if (rootCauseSubtleBug || edgeCaseSweep) {
+    if (typeName === 'research' && !activeCodeFixIntent) {
+      score += 3;
+      floorTier = Math.max(floorTier, 2); // Helium XHigh for read-only parallel sweeps
+      reasons.push(
+        msg(
+          lang,
+          'varredura somente leitura de bugs sutis/edge cases → Helium XHigh',
+          'read-only subtle-bug / edge-case sweep → Helium XHigh',
+        ),
+      );
+    } else if (rootCauseSubtleBug) {
       score += 5;
-      floorTier = Math.max(floorTier, 3); // Neon XHigh
-      reasons.push(msg(lang, 'escalonamento para Neon XHigh após falha em Helium XHigh', 'escalated to Neon XHigh after Helium XHigh failure'));
+      floorTier = Math.max(floorTier, 3); // Neon High for active root-cause/heisenbug fixes
+      reasons.push(
+        msg(
+          lang,
+          'depuração de causa raiz / heisenbug / bug sutil → Neon High',
+          'root-cause / heisenbug / subtle-bug debugging → Neon High',
+        ),
+      );
     } else {
       score += 3;
-      floorTier = Math.max(floorTier, 2); // Helium XHigh
-      reasons.push(msg(lang, '1º retry / escalonamento após falha anterior → Helium XHigh', '1st retry / escalation after previous failure → Helium XHigh'));
+      floorTier = Math.max(floorTier, 2);
+      reasons.push(msg(lang, 'análise de edge cases → Helium XHigh', 'edge-case analysis → Helium XHigh'));
+    }
+  }
+
+  const neonXHighFailed =
+    /\b(?:neon[\s_-]*(?:x[\s_-]*high\b|\(x[\s_-]*high\))[\s\S]{0,40}(?:falh\w*|fail(?:ed|ure|ing|s)?)|(?:falh\w*|fail(?:ed|ure|ing|s)?)[\s\S]{0,40}neon[\s_-]*(?:x[\s_-]*high\b|\(x[\s_-]*high\)))/.test(
+      combined,
+    );
+  const neonHighFailed =
+    /\b(?:neon[\s_-]*(?:high\b|\(high\))[\s\S]{0,40}(?:falh\w*|fail(?:ed|ure|ing|s)?)|(?:falh\w*|fail(?:ed|ure|ing|s)?)[\s\S]{0,40}neon[\s_-]*(?:high\b|\(high\))(?![\s_-]*x))/.test(
+      combined,
+    );
+  const heliumXHighFailed =
+    /\b(?:helium[\s_-]*(?:x[\s_-]*high\b|\(x[\s_-]*high\))[\s\S]{0,40}(?:falh\w*|fail(?:ed|ure|ing|s)?)|(?:falh\w*|fail(?:ed|ure|ing|s)?)[\s\S]{0,40}helium[\s_-]*(?:x[\s_-]*high\b|\(x[\s_-]*high\)))/.test(
+      combined,
+    );
+  const bareNeonFailed =
+    !neonHighFailed &&
+    /\b(?:neon\s+(?:falh\w*|fail(?:ed|ure|ing|s)?)|(?:falh\w*|fail(?:ed|ure|ing|s)?)\s+(?:no\s+|com\s+|in\s+|on\s+|using\s+)?neon\b)/.test(
+      combined,
+    );
+  const carbonRetryEscalation =
+    neonXHighFailed ||
+    bareNeonFailed ||
+    hasAny(combined, [/\b(tentativa\s+3|3a\s+tentativa|attempt\s+3|third\s+attempt)\b/]);
+  const retryEscalation =
+    carbonRetryEscalation ||
+    neonHighFailed ||
+    heliumXHighFailed ||
+    hasAny(combined, [
+      /\b(falhou\s+novamente|failed\s+again|segunda\s+tentativa|second\s+attempt|retry|continua\s+(?:falhando|quebrado)|still\s+(?:failing|broken)|nao\s+funcionou|didn'?t\s+work|did\s+not\s+work|escalar|escalat(?:e|ion))\b/,
+    ]);
+  if (retryEscalation) {
+    if (neonHighFailed || heliumXHighFailed) {
+      score += 7;
+      floorTier = Math.max(floorTier, 4); // Neon XHigh
+      reasons.push(
+        msg(
+          lang,
+          '2º retry / escalonamento para Neon XHigh após falha em Helium XHigh ou Neon High',
+          '2nd retry / escalated to Neon XHigh after Helium XHigh or Neon High failure',
+        ),
+      );
+    } else if (!carbonRetryEscalation) {
+      score += 5;
+      floorTier = Math.max(floorTier, 3); // Neon High
+      reasons.push(
+        msg(
+          lang,
+          '1º retry / escalonamento após falha anterior → Neon High',
+          '1st retry / escalation after previous failure → Neon High',
+        ),
+      );
     }
   }
 
@@ -773,7 +865,7 @@ export function classifyTask(input = {}) {
   const reqBullets = countMatches(normPrompt, /^\s*(?:\d+\.|[-*]\s+\[[ x]\])/gm);
   const wordCount = strippedPrompt.trim() ? strippedPrompt.trim().split(/\s+/).length : 0;
   if (reqBullets >= 5 || wordCount >= 180) {
-    score += 1;
+    tier1Boost += 1;
     floorTier = Math.max(floorTier, 1); // Hydrogen High
     reasons.push(
       msg(
@@ -783,33 +875,34 @@ export function classifyTask(input = {}) {
       ),
     );
   } else if (reqBullets >= 2 || wordCount >= 65) {
-    score += 1;
+    tier1Boost += 1;
     reasons.push(msg(lang, `escopo detalhado (${wordCount} palavras)`, `detailed scope (${wordCount} words)`));
   }
+  score += Math.min(tier1Boost, 5);
 
-  // 9. Explicit Carbon Override/Escalation Gate (TIERS[4] — strictly opt-in)
-  let maxAllowed = normalizeRouterTier(cfg.maxTier, 3, { role: 'max' });
+  // 9. Explicit Carbon Override/Escalation Gate (TIERS[5] — strictly opt-in)
+  const scaleVersion = cfg.tierScaleVersion === 2 ? 2 : 1;
+  let maxAllowed = normalizeRouterTier(cfg.maxTier, DEFAULT_USER_CONFIG.maxTier, { role: 'max', scaleVersion });
   if (cfg.allowCarbonOnExplicitRequest && CARBON_OVERRIDE_RE.test(normPrompt)) {
-    maxAllowed = 4;
-    floorTier = 4;
+    maxAllowed = 5;
+    floorTier = 5;
     reasons.push(msg(lang, 'pedido explícito de Carbon', 'explicit Carbon request'));
-  } else if (
-    retryEscalation &&
-    hasAny(combined, [/\b(neon\s+(?:x?high\s+)?(?:falhou|failed)|tentativa\s+3|attempt\s+3|third\s+attempt)\b/])
-  ) {
-    maxAllowed = 4;
-    floorTier = Math.max(floorTier, 4);
-    reasons.push(msg(lang, 'escalonamento para Carbon após falha em Neon', 'escalated to Carbon after Neon failure'));
+  } else if (carbonRetryEscalation) {
+    maxAllowed = 5;
+    floorTier = Math.max(floorTier, 5);
+    reasons.push(msg(lang, 'escalonamento para Carbon após falha em Neon (XHigh) / 3ª tentativa', 'escalated to Carbon after Neon (XHigh) failure / 3rd attempt'));
   }
 
-  // Map aggregate score -> Pareto tier index cleanly
+  // Map aggregate score -> Pareto tier index without allowing stacked Tier 1 modifiers to spill above floorTier
   let rawTier;
   if (score <= 1) rawTier = 0; // Helium Medium
-  else if (score <= 7) rawTier = 1; // Hydrogen High
-  else if (score <= 9) rawTier = 2; // Helium XHigh
-  else rawTier = 3; // Neon XHigh (Carbon at index 4 is strictly gated above)
+  else if (score <= 6) rawTier = 1; // Hydrogen High
+  else if (score <= 8) rawTier = 2; // Helium XHigh
+  else if (score <= 10) rawTier = 3; // Neon High
+  else rawTier = 4; // Neon XHigh (Carbon at index 5 is strictly gated above)
+  rawTier = Math.min(rawTier, Math.max(1, floorTier));
 
-  const minAllowed = Math.min(normalizeRouterTier(cfg.minTier, 0, { role: 'min' }), maxAllowed);
+  const minAllowed = Math.min(normalizeRouterTier(cfg.minTier, DEFAULT_USER_CONFIG.minTier, { role: 'min', scaleVersion }), maxAllowed);
   ceilingTier = Math.min(ceilingTier, hardCeilingTier, maxAllowed);
   const effectiveFloor = Math.min(floorTier, hardCeilingTier, maxAllowed);
   const clampedTier = Math.max(minAllowed, effectiveFloor, Math.min(ceilingTier, rawTier));

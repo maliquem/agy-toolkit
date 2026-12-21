@@ -320,17 +320,13 @@ async function handleOpenSession(args) {
     content: [
       {
         type: 'text',
-        text: JSON.stringify(
-          {
-            conversationId: parsed?.conversation?.id || null,
-            modelSelected: chosenModelId,
-            tier: routing.label || null,
-            reasons: routing.reasons || [],
-            conversation: parsed?.conversation || parsed,
-          },
-          null,
-          2,
-        ),
+        text: JSON.stringify({
+          conversationId: parsed?.conversation?.id || null,
+          modelSelected: chosenModelId,
+          tier: routing.label || null,
+          reasons: routing.reasons || [],
+          conversation: parsed?.conversation || parsed,
+        }),
       },
     ],
   };
@@ -472,7 +468,7 @@ rl.on('line', async (line) => {
           });
         }
         writeResponse(id, {
-          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+          content: [{ type: 'text', text: JSON.stringify(res) }],
         });
       } else if (name === 'open_session') {
         const res = await handleOpenSession(args);
@@ -480,7 +476,7 @@ rl.on('line', async (line) => {
       } else if (name === 'routing_stats') {
         const res = handleRoutingStats(args.limit);
         writeResponse(id, {
-          content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
+          content: [{ type: 'text', text: JSON.stringify(res) }],
         });
       } else if (name === 'abrir_monitor') {
         const snap = await getDashboardSnapshot({

@@ -4,7 +4,7 @@ import path from 'node:path';
 
 /**
  * Ordered engineering capability tiers calibrated against Antigravity `agy models`
- * and empirical APEX-9 + CJK-BENCH-12 Pareto benchmarks (4 automatic tiers + opt-in Carbon).
+ * and empirical AGY-EVAL-2026 + CJK-BENCH-12 Pareto benchmarks (5 automatic tiers + opt-in Carbon).
  */
 export const TIERS = [
   {
@@ -27,9 +27,9 @@ export const TIERS = [
     subagentModel: 'Gemini Hydrogen (High)',
     label: 'Hydrogen High',
     purpose:
-      'Executor principal de engenharia: features multi-arquivo (3-8 arquivos), algoritmos/parsers, correções de bugs, testes unitários/integração, pipelines VWF/ETE, ferramentas CLI/MCP e refactors médios',
+      'Executor principal de engenharia: features multi-arquivo (3-8 arquivos), algoritmos/parsers, correções de bugs, testes unitários/integração, pipelines VWF/ETE, ferramentas CLI/MCP, refactors médios e helpers simples de checksum/persistência (crc32/compaction/fsync)',
     purposeEn:
-      'Primary engineering workhorse: multi-file features (3-8 files), algorithms/parsers, bug fixes, unit/integration tests, VWF/ETE code pipelines, CLI/MCP tools, and medium refactors',
+      'Primary engineering workhorse: multi-file features (3-8 files), algorithms/parsers, bug fixes, unit/integration tests, VWF/ETE code pipelines, CLI/MCP tools, medium refactors, and standalone checksum/persistence helpers (crc32/compaction/fsync)',
   },
   {
     index: 2,
@@ -39,33 +39,45 @@ export const TIERS = [
     subagentModel: 'Gemini Helium (XHigh)',
     label: 'Helium XHigh',
     purpose:
-      'Varredura de bugs em repo grande, arquitetura/redesign, inserção binária/texto em ISO (inserir-iso), /watcher, /desempenho, /analise padrão sob Orquestrador Carbon, causa raiz/edge cases e 1º retry',
+      'Varredura ampla em repo grande (type=research de bugs sutis/edge-cases), arquitetura/redesign, inserção binária/texto em ISO (inserir-iso) e /watcher',
     purposeEn:
-      'Large-repo bug sweeps, architecture/redesign, binary/text ISO reinsertion (inserir-iso), /watcher, /desempenho, standard /analise under Carbon Orchestrator, root-cause/edge-case debugging, and 1st retry',
+      'Large-repo/cross-module sweeps (read-only research for subtle bugs/edge-cases), architecture/redesign, binary/text ISO reinsertion (inserir-iso), and /watcher',
   },
   {
     index: 3,
+    modelId: 'gemini-4-neon-high',
+    family: 'neon',
+    effort: 'high',
+    subagentModel: 'Gemini Neon (High)',
+    label: 'Neon High',
+    purpose:
+      'Otimização de desempenho (/desempenho, hot-path, algoritmos difíceis), storage transacional (MVCC/WAL/snapshot isolation), causa raiz/bugs sutis em código, /analise padrão sob Orquestrador Carbon e 1º retry',
+    purposeEn:
+      'Performance optimization (/desempenho, hot-path, hard algorithms), transactional storage (MVCC/WAL/snapshot isolation), code-fixing root-cause/subtle-bug tasks, standard /analise under Carbon Orchestrator, and 1st retry',
+  },
+  {
+    index: 4,
     modelId: 'gemini-4-neon-xhigh',
     family: 'neon',
     effort: 'xhigh',
     subagentModel: 'Gemini Neon (XHigh)',
     label: 'Neon XHigh',
     purpose:
-      'Teto cirúrgico de alta precisão: recomp/Vulkan/GS/SPU2, concorrência/WAL/MVCC, corrupção de memória/UB, segurança/criptografia, /auditoria, /analise crítico sob Orquestrador Carbon e escalonamento após falha em Helium XHigh',
+      'Teto cirúrgico de alta precisão: recomp/Vulkan/GS/SPU2, concorrência extrema/deadlocks/race conditions/UB, segurança/criptografia, /auditoria, /analise crítico sob Orquestrador Carbon e 2º retry (após falha em Helium XHigh ou Neon High)',
     purposeEn:
-      'Surgical high-precision ceiling: recomp/Vulkan/GS/SPU2, concurrency/WAL/MVCC, memory corruption/UB, security/cryptography, /auditoria, critical /analise under Carbon Orchestrator, and escalation after Helium XHigh failure',
+      'Surgical high-precision ceiling: recomp/Vulkan/GS/SPU2, hard concurrency/deadlocks/race conditions/UB, security/cryptography, /auditoria, critical /analise under Carbon Orchestrator, and 2nd retry (after Helium XHigh or Neon High failure)',
   },
   {
-    index: 4,
+    index: 5,
     modelId: 'gemini-4-carbon-high',
     family: 'carbon',
     effort: 'high',
     subagentModel: 'Gemini Carbon (High)',
     label: 'Carbon High',
     purpose:
-      'Opt-in estrito via [use-carbon] / pedido literal, Bíblia/Glossário de localização ou 3ª tentativa após falha explícita em Neon',
+      'Opt-in estrito via [use-carbon] / pedido literal, Bíblia/Glossário de localização ou 3ª tentativa após falha explícita em Neon (XHigh)',
     purposeEn:
-      'Strict opt-in via [use-carbon] / explicit literal request, Localization Bible/Glossary, or 3rd attempt after explicit Neon failure',
+      'Strict opt-in via [use-carbon] / explicit literal request, Localization Bible/Glossary, or 3rd attempt after explicit Neon (XHigh) failure',
   },
 ];
 
@@ -154,7 +166,7 @@ export function resolveParentModelMeta(parentModel) {
       family: 'neon',
       effort: 'xhigh',
       label: 'Neon XHigh',
-      tierIndex: 3,
+      tierIndex: 4,
       isClaude: false,
       isCarbonOrOrchestrator: false,
     };
@@ -248,7 +260,7 @@ export function resolveParentModelMeta(parentModel) {
       family: 'carbon',
       effort,
       label: `Carbon ${cap}`,
-      tierIndex: effort === 'high' ? 4 : null,
+      tierIndex: effort === 'high' ? 5 : null,
       isClaude: false,
       isCarbonOrOrchestrator: true,
     };
@@ -262,7 +274,7 @@ export function resolveParentModelMeta(parentModel) {
       family: 'neon',
       effort,
       label: `Neon ${cap}`,
-      tierIndex: effort === 'xhigh' ? 3 : null,
+      tierIndex: effort === 'high' ? 3 : effort === 'xhigh' ? 4 : null,
       isClaude: false,
       isCarbonOrOrchestrator: false,
     };
@@ -329,8 +341,9 @@ export const VALID_MODEL_IDS = new Set([
 
 export const DEFAULT_USER_CONFIG = {
   enabled: true,
+  tierScaleVersion: 2,
   minTier: 0,
-  maxTier: 3, // Pareto cap at Neon XHigh; Carbon High (index 4) remains gated for opt-in / Bible / 3rd retry
+  maxTier: 4, // Pareto cap at Neon XHigh; Carbon High (index 5) remains gated for opt-in / Bible / 3rd retry
   allowCarbonOnExplicitRequest: true,
   allowCarbonForBible: true,
   preferClaudeForTranslation: false,
@@ -340,19 +353,23 @@ export const DEFAULT_USER_CONFIG = {
 };
 
 /**
- * Normalizes a persisted tier index, migrating legacy 0..6 configs into the 0..4 Pareto scale:
- * - maxTier: 5 -> 3 (Neon XHigh), 6 -> 4 (Carbon High)
- * - minTier: > 4 -> 3 (Neon XHigh)
+ * Normalizes a persisted tier index onto the 0..5 Pareto scale (`tierScaleVersion: 2`):
+ * - v2 (`scaleVersion === 2`): 0..5 directly (role='min' clamps > 5 to 4; role='max' clamps > 5 to 5)
+ * - legacy v1 (`scaleVersion !== 2`): 0->0, 1->1, 2->2, 3->4 (old Neon XHigh cap),
+ *   4->(min ? 4 : 5), 5->4 (very old v0 Neon), 6->(min ? 4 : 5) (very old v0 Carbon)
  */
-export function normalizeRouterTier(value, fallback, { role = 'max' } = {}) {
+export function normalizeRouterTier(value, fallback, { role = 'max', scaleVersion = 1 } = {}) {
+  if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+  if (typeof value === 'string' && !value.trim()) return fallback;
   const n = Number(value);
   if (!Number.isInteger(n) || n < 0 || n > 6) return fallback;
-  if (role === 'min') {
-    return n > 4 ? 3 : n;
+  if (scaleVersion === 2) {
+    if (role === 'min') return n > 5 ? 4 : n;
+    return n > 5 ? 5 : n;
   }
-  if (n === 5) return 3;
-  if (n === 6) return 4;
-  return n;
+  if (n <= 2) return n;
+  if (n === 3 || n === 5) return 4;
+  return role === 'min' ? 4 : 5;
 }
 
 export function getUserConfigPath() {
@@ -366,9 +383,10 @@ export function loadRouterConfig() {
     if (!fs.existsSync(cfgPath)) return { ...DEFAULT_USER_CONFIG };
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     if (!raw || typeof raw !== 'object') return { ...DEFAULT_USER_CONFIG };
-    const merged = { ...DEFAULT_USER_CONFIG, ...raw };
-    merged.minTier = normalizeRouterTier(merged.minTier, DEFAULT_USER_CONFIG.minTier, { role: 'min' });
-    merged.maxTier = normalizeRouterTier(merged.maxTier, DEFAULT_USER_CONFIG.maxTier, { role: 'max' });
+    const scaleVersion = raw.tierScaleVersion === 2 ? 2 : 1;
+    const merged = { ...DEFAULT_USER_CONFIG, ...raw, tierScaleVersion: 2 };
+    merged.minTier = normalizeRouterTier(raw.minTier, DEFAULT_USER_CONFIG.minTier, { role: 'min', scaleVersion });
+    merged.maxTier = normalizeRouterTier(raw.maxTier, DEFAULT_USER_CONFIG.maxTier, { role: 'max', scaleVersion });
     if (merged.minTier > merged.maxTier) merged.minTier = merged.maxTier;
     merged.allowCarbonForBible = merged.allowCarbonForBible !== false;
     merged.preferClaudeForTranslation = Boolean(merged.preferClaudeForTranslation);

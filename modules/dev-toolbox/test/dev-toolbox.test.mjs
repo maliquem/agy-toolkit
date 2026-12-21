@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { binInspect } from '../lib/binary.mjs';
 import { dataQuery, parseDelimited } from '../lib/data.mjs';
 import { imgContactSheet, imgInspect } from '../lib/images.mjs';
-import { quickOutline } from '../lib/outline.mjs';
+import { quickOutline, readSlices } from '../lib/outline.mjs';
 import { fastFind, fastSearch, validateReadOnlyGitArgs } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
 import { writeSpill } from '../lib/spill.mjs';
@@ -198,8 +198,10 @@ test('5. MCP stdio server handshake, tools/list, and live tool call pass', () =>
     .split(/\r?\n/)
     .map((l) => JSON.parse(l));
   assert.equal(msgs[0].result.serverInfo.name, 'dev-toolbox');
-  assert.equal(msgs[1].result.tools.length, 8);
+  assert.equal(msgs[1].result.tools.length, 9);
   assert.ok(msgs[1].result.tools.some((t) => t.name === 'quick_outline'));
+  assert.ok(msgs[1].result.tools.some((t) => t.name === 'read_slices'));
+  assert.ok(!msgs[2].result.content[0].text.includes('\n  '), 'MCP JSON output must be compact');
   const findRes = JSON.parse(msgs[2].result.content[0].text);
   assert.ok(findRes.files.some((f) => f.includes('img_helper.py')));
 });
@@ -425,6 +427,78 @@ test('8. quick_outline extracts symbol ranges across languages, supports skeleto
   } finally {
     if (prevCache === undefined) delete process.env.AGY_TOOLKIT_CACHE_DIR;
     else process.env.AGY_TOOLKIT_CACHE_DIR = prevCache;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('9. read_slices reads multi-file ranges, clamps 250 lines, enforces UTF-8 maxBytes, handles BOM/CJK/errors, and works via MCP stdio', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-slices-'));
+  try {
+    const fileA = path.join(tmp, 'a.txt');
+    const fileB = path.join(tmp, 'b.txt');
+    fs.writeFileSync(fileA, '\uFEFF' + Array.from({ length: 300 }, (_, i) => `line-${i + 1}`).join('\n'), 'utf8');
+    fs.writeFileSync(fileB, 'alpha\n日本語テストação\ngamma', 'utf8');
+
+    const res = readSlices({
+      cwd: tmp,
+      slices: [
+        { path: 'a.txt', startLine: 1, endLine: 400, label: 'clamped' },
+        { path: 'b.txt', startLine: 2, endLine: 3 },
+        { path: 'missing.txt', startLine: 1, endLine: 5 },
+      ],
+    });
+    assert.equal(res.truncated, false);
+    assert.equal(res.slices.length, 3);
+    assert.equal(res.slices[0].label, 'clamped');
+    assert.equal(res.slices[0].startLine, 1);
+    assert.equal(res.slices[0].endLine, 250);
+    assert.equal(res.slices[0].totalLines, 300);
+    assert.ok(res.slices[0].content.startsWith('L1: line-1\n'));
+    assert.ok(res.slices[0].content.endsWith('L250: line-250'));
+    assert.equal(res.slices[1].content, 'L2: 日本語テストação\nL3: gamma');
+    assert.ok(res.slices[2].error);
+
+    // Budget truncation respects maxBytes (UTF-8 multi-byte safe)
+    const capped = readSlices({
+      cwd: tmp,
+      maxBytes: 128,
+      slices: [
+        { path: 'b.txt', startLine: 1, endLine: 3 },
+        { path: 'a.txt', startLine: 1, endLine: 50 },
+      ],
+    });
+    assert.equal(capped.truncated, true);
+    assert.ok(capped.totalBytes <= 128);
+
+    // Boundary validation
+    assert.throws(() => readSlices({ slices: [] }), /1 a 24/);
+    assert.throws(() => readSlices({ slices: Array.from({ length: 25 }, () => ({ path: fileB })) }), /24/);
+
+    // Out-of-range startLine returns empty content gracefully; inverted range reports error; oversized first line returns endLine=startLine-1
+    const emptyRange = readSlices({ cwd: tmp, slices: [{ path: 'b.txt', startLine: 99, endLine: 120 }] });
+    assert.equal(emptyRange.slices[0].content, '');
+    assert.equal(emptyRange.slices[0].totalLines, 3);
+    const inverted = readSlices({ cwd: tmp, slices: [{ path: 'b.txt', startLine: 3, endLine: 1 }] });
+    assert.match(inverted.slices[0].error || '', /endLine/);
+    const bigLine = path.join(tmp, 'big.txt');
+    fs.writeFileSync(bigLine, 'x'.repeat(200) + '\nshort', 'utf8');
+    const firstOver = readSlices({ cwd: tmp, maxBytes: 128, slices: [{ path: 'big.txt', startLine: 1, endLine: 2 }, { path: 'missing-after-cap.txt', startLine: 1, endLine: 1 }] });
+    assert.equal(firstOver.truncated, true);
+    assert.equal(firstOver.slices.length, 1);
+    assert.equal(firstOver.slices[0].content, '');
+    assert.equal(firstOver.slices[0].endLine, 0);
+
+    // MCP stdio compact output for read_slices
+    const serverPath = path.join(PLUGIN_ROOT, 'bin', 'server.mjs');
+    const raw = execFileSync(process.execPath, ['--no-warnings', serverPath], {
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_slices', arguments: { cwd: tmp, slices: [{ path: 'b.txt', startLine: 1, endLine: 2 }] } } }) + '\n',
+      encoding: 'utf8',
+      env: { ...process.env, AGY_TOOLKIT_DISABLE_ACTIVITY: '1', AGY_TOOLKIT_TOOLS: '' },
+    });
+    const text = JSON.parse(raw.trim()).result.content[0].text;
+    assert.ok(!text.includes('\n  '), 'read_slices MCP JSON must be compact');
+    assert.equal(JSON.parse(text).slices[0].content, 'L1: alpha\nL2: 日本語テストação');
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
