@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { logActivity } from '../../shared/activity.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
@@ -10,20 +10,257 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const UI_HTML_PATH = path.resolve(__dirname, '..', 'ui', 'app.html');
 const APP_URI = 'ui://abrir-windows/app.html';
+const OPEN_TIMEOUT_MS = 15000;
 
-function normalizePath(raw) {
-  let s = String(raw || '').trim();
+const stripOuterQuotes = (v) =>
+  (v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")) || (v.startsWith('`') && v.endsWith('`'))
+    ? v.slice(1, -1).trim()
+    : v;
+
+export function normalizePath(raw) {
+  let s = stripOuterQuotes(String(raw || '').trim());
   if (!s) return '';
-  if (s.startsWith('file:///')) {
+  // Remove #L10-L20 fragment before file:// conversion or path.resolve, then unwrap quotes around the path
+  s = stripOuterQuotes(s.replace(/#L\d+(?:-L?\d+)?$/i, '').trim());
+  if (!s) return '';
+  if (/^file:\/\//i.test(s)) {
+    const fixedUrl = s.replace(/^file:\/\/([A-Za-z]:[\\/])/i, 'file:///$1');
     try {
-      s = fileURLToPath(s);
+      s = fileURLToPath(fixedUrl);
     } catch {
-      s = decodeURIComponent(s.replace(/^file:\/\/\//, ''));
+      const stripped = fixedUrl.replace(/^file:\/\/(?:localhost)?\//i, '');
+      try {
+        s = decodeURIComponent(stripped);
+      } catch {
+        s = stripped;
+      }
     }
   }
-  // Remove #L10-L20 fragment if copied from markdown link
-  s = s.replace(/#L\d+(?:-L?\d+)?$/i, '');
   return path.resolve(s);
+}
+
+const PS_OPEN_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+$target = $env:AGY_OPEN_TARGET
+$mode = $env:AGY_OPEN_MODE
+$isDir = $env:AGY_OPEN_ISDIR -eq '1'
+
+try {
+Add-Type -TypeDefinition @"
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+public static class AgyWinOpen {
+  [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int dwProcessId);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr ILCreateFromPathW(string pszPath);
+  [DllImport("shell32.dll")] public static extern IntPtr ILFindLastID(IntPtr pidl);
+  [DllImport("shell32.dll")] public static extern void ILFree(IntPtr pidl);
+  [DllImport("shell32.dll")] public static extern int SHOpenFolderAndSelectItems(IntPtr pidlFolder, uint cidl, IntPtr[] apidl, uint dwFlags);
+
+  public static void ForceForeground(IntPtr hwnd) {
+    if (hwnd == IntPtr.Zero) return;
+    AllowSetForegroundWindow(-1);
+    if (IsIconic(hwnd)) ShowWindow(hwnd, 9);
+    IntPtr fg = GetForegroundWindow();
+    if (fg != IntPtr.Zero && fg != hwnd) {
+      uint pid;
+      uint fgTid = GetWindowThreadProcessId(fg, out pid);
+      uint curTid = GetCurrentThreadId();
+      bool attached = false;
+      try {
+        if (fgTid != 0 && fgTid != curTid) attached = AttachThreadInput(curTid, fgTid, true);
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+      } finally {
+        if (attached) AttachThreadInput(curTid, fgTid, false);
+      }
+    } else {
+      BringWindowToTop(hwnd);
+      SetForegroundWindow(hwnd);
+    }
+  }
+
+  public static Process ShellOpen(string path) {
+    AllowSetForegroundWindow(-1);
+    var psi = new ProcessStartInfo {
+      FileName = path,
+      UseShellExecute = true,
+      WindowStyle = ProcessWindowStyle.Normal
+    };
+    return Process.Start(psi);
+  }
+}
+"@
+
+function Find-ExplorerHwnd([string]$folderPath) {
+  $want = $folderPath.TrimEnd('\\')
+  try {
+    $shell = New-Object -ComObject Shell.Application
+    foreach ($w in @($shell.Windows())) {
+      $url = [string]$w.LocationURL
+      if (-not $url -or -not $url.StartsWith('file:', [StringComparison]::OrdinalIgnoreCase)) { continue }
+      try {
+        $local = ([Uri]$url).LocalPath.TrimEnd('\\')
+        if ([string]::Equals($local, $want, [StringComparison]::OrdinalIgnoreCase)) {
+          return [IntPtr][int64]$w.HWND
+        }
+      } catch {}
+    }
+  } catch {}
+  return [IntPtr]::Zero
+}
+
+[void][AgyWinOpen]::AllowSetForegroundWindow(-1)
+
+if ($mode -eq 'explorer') {
+  $folder = if ($isDir) { $target } else { Split-Path -LiteralPath $target -Parent }
+  if ($isDir) {
+    [void][AgyWinOpen]::ShellOpen($target)
+  } else {
+    $pidlDir = [AgyWinOpen]::ILCreateFromPathW($folder)
+    $pidlFull = [AgyWinOpen]::ILCreateFromPathW($target)
+    try {
+      if ($pidlDir -ne [IntPtr]::Zero -and $pidlFull -ne [IntPtr]::Zero) {
+        $child = [AgyWinOpen]::ILFindLastID($pidlFull)
+        $hr = [AgyWinOpen]::SHOpenFolderAndSelectItems($pidlDir, 1, @($child), 0)
+        if ($hr -ne 0) {
+          throw [System.Runtime.InteropServices.Marshal]::GetExceptionForHR($hr)
+        }
+      } else {
+        Start-Process -FilePath 'explorer.exe' -ArgumentList ('/select,"' + $target + '"') -WindowStyle Normal
+      }
+    } finally {
+      if ($pidlFull -ne [IntPtr]::Zero) { [AgyWinOpen]::ILFree($pidlFull) }
+      if ($pidlDir -ne [IntPtr]::Zero) { [AgyWinOpen]::ILFree($pidlDir) }
+    }
+  }
+  for ($i = 0; $i -lt 8; $i++) {
+    $hwnd = Find-ExplorerHwnd $folder
+    if ($hwnd -ne [IntPtr]::Zero) {
+      [AgyWinOpen]::ForceForeground($hwnd)
+      break
+    }
+    Start-Sleep -Milliseconds 60
+  }
+  exit 0
+}
+
+$fgBefore = [AgyWinOpen]::GetForegroundWindow()
+$proc = [AgyWinOpen]::ShellOpen($target)
+if ($null -ne $proc) {
+  $procName = $null
+  try { $procName = $proc.ProcessName } catch {}
+  for ($i = 0; $i -lt 10; $i++) {
+    try {
+      $proc.Refresh()
+      if ($proc.MainWindowHandle -ne [IntPtr]::Zero) {
+        [AgyWinOpen]::ForceForeground($proc.MainWindowHandle)
+        break
+      }
+      if ($proc.HasExited) { break }
+    } catch { break }
+    Start-Sleep -Milliseconds 60
+  }
+  # Existing-instance handoff (e.g. Chrome/Edge): spawned process exits immediately while existing window stays behind IDE
+  if ($procName -and [AgyWinOpen]::GetForegroundWindow() -eq $fgBefore) {
+    $existing = Get-Process -Name $procName -ErrorAction SilentlyContinue |
+      Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } |
+      Select-Object -First 1
+    if ($null -ne $existing) {
+      [AgyWinOpen]::ForceForeground($existing.MainWindowHandle)
+    }
+  }
+}
+} catch {
+  [Console]::Error.WriteLine($_.Exception.Message)
+  exit 1
+}
+`;
+
+const PS_OPEN_ENCODED = Buffer.from(PS_OPEN_SCRIPT, 'utf16le').toString('base64');
+
+export function cleanPsError(raw) {
+  let s = String(raw || '').replace(/^#< CLIXML\s*/i, '');
+  if (/<Objs\b/i.test(s)) {
+    const decodeXml = (t) =>
+      t
+        .replace(/&apos;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&');
+    const msgs = [...s.matchAll(/<S N="Message">([\s\S]*?)<\/S>|<ToString>([\s\S]*?)<\/ToString>/g)]
+      .map((m) => decodeXml((m[1] || m[2] || '').replace(/_x000[AD]_/g, ' ')))
+      .filter(Boolean);
+    s = msgs.length ? msgs.join(' ') : s.replace(/<[^>]+>/g, ' ');
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+export function runPowerShellOpen(fullPath, modoNorm, isDir, encodedScript = PS_OPEN_ENCODED) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript],
+      {
+        windowsHide: true,
+        stdio: ['ignore', 'ignore', 'pipe'],
+        env: {
+          ...process.env,
+          AGY_OPEN_TARGET: fullPath,
+          AGY_OPEN_MODE: modoNorm,
+          AGY_OPEN_ISDIR: isDir ? '1' : '0',
+        },
+      },
+    );
+
+    let settled = false;
+    let stderr = '';
+    let drainTimer = null;
+    child.stderr?.on('data', (chunk) => {
+      if (stderr.length < 4096) stderr += chunk.toString('utf8');
+    });
+
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (drainTimer) clearTimeout(drainTimer);
+      // Destroy stderr so GUI children inheriting pipe handles cannot hang us
+      try { child.stderr?.destroy(); } catch {}
+      if (err) reject(err);
+      else resolve();
+    };
+
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      finish(new Error(`Timed out after ${OPEN_TIMEOUT_MS}ms opening ${path.basename(fullPath) || fullPath}`));
+    }, OPEN_TIMEOUT_MS);
+
+    child.on('error', (err) => finish(err));
+    child.on('exit', (code) => {
+      if (code === 0) return finish();
+      const emitErr = () => {
+        const msg = cleanPsError(stderr);
+        finish(new Error(msg || `PowerShell exited with code ${code}`));
+      };
+      // Brief drain window so stderr flushes without waiting forever on inherited GUI handles
+      if (!child.stderr || child.stderr.readableEnded) return emitErr();
+      child.stderr.once('end', emitErr);
+      drainTimer = setTimeout(emitErr, 60);
+    });
+  });
 }
 
 function inspectItem(rawPath, rotulo) {
@@ -48,39 +285,15 @@ function inspectItem(rawPath, rotulo) {
   };
 }
 
-function openInWindows(targetPath, rawModo = 'padrao') {
+export async function openInWindows(targetPath, rawModo = 'padrao') {
   const fullPath = normalizePath(targetPath);
   if (!fullPath || !fs.existsSync(fullPath)) {
     throw new Error(`Path not found: ${fullPath || targetPath}`);
   }
   const isDir = fs.statSync(fullPath).isDirectory();
-  const modoNorm = String(rawModo || 'padrao').toLowerCase() === 'explorer' ? 'explorer' : 'padrao';
-
-  if (modoNorm === 'explorer' || isDir) {
-    // windowsVerbatimArguments avoids Node quoting `/select,C:\a b\f` into `"/select,C:\a b\f"` (which makes Explorer open Documents)
-    const arg = isDir ? `"${fullPath}"` : `/select,"${fullPath}"`;
-    const child = spawn('explorer.exe', [arg], {
-      detached: true,
-      stdio: 'ignore',
-      windowsVerbatimArguments: true,
-    });
-    child.on('error', () => {});
-    child.unref();
-    return { ok: true, modo: 'explorer', caminho: fullPath };
-  }
-
-  // Pass path via env var + -FilePath (Start-Process has no -LiteralPath) to avoid shell injection
-  execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', 'Start-Process -FilePath $env:AGY_OPEN_TARGET'],
-    {
-      windowsHide: true,
-      timeout: 8000,
-      stdio: ['ignore', 'ignore', 'pipe'],
-      env: { ...process.env, AGY_OPEN_TARGET: fullPath },
-    },
-  );
-  return { ok: true, modo: 'padrao', caminho: fullPath };
+  const modoNorm = String(rawModo || 'padrao').toLowerCase() === 'explorer' || isDir ? 'explorer' : 'padrao';
+  await runPowerShellOpen(fullPath, modoNorm, isDir);
+  return { ok: true, modo: modoNorm, caminho: fullPath };
 }
 
 const TOOLS = [
@@ -153,7 +366,7 @@ const TOOLS = [
   },
 ];
 
-function handleToolCall(name, args = {}) {
+async function handleToolCall(name, args = {}) {
   const lang = resolveLanguage();
 
   if (name === 'mostrar_atalhos') {
@@ -192,18 +405,29 @@ function handleToolCall(name, args = {}) {
   if (name === 'abrir_externo') {
     const target = args.caminho || args.path;
     const mode = args.modo || args.mode || 'padrao';
-    const res = openInWindows(target, mode);
-    logActivity({
-      module: 'windows',
-      action: 'abrir_externo',
-      status: 'ok',
-      title: lang === 'en' ? `Open (${res.modo === 'explorer' ? 'explorer' : 'default'})` : `Abrir (${res.modo})`,
-      detail: path.basename(res.caminho) || res.caminho,
-    });
-    return {
-      content: [{ type: 'text', text: `${lang === 'en' ? 'Opened' : 'Aberto'} (${res.modo}): ${res.caminho}` }],
-      structuredContent: res,
-    };
+    try {
+      const res = await openInWindows(target, mode);
+      logActivity({
+        module: 'windows',
+        action: 'abrir_externo',
+        status: 'ok',
+        title: lang === 'en' ? `Open (${res.modo === 'explorer' ? 'explorer' : 'default'})` : `Abrir (${res.modo})`,
+        detail: path.basename(res.caminho) || res.caminho,
+      });
+      return {
+        content: [{ type: 'text', text: `${lang === 'en' ? 'Opened' : 'Aberto'} (${res.modo}): ${res.caminho}` }],
+        structuredContent: res,
+      };
+    } catch (err) {
+      logActivity({
+        module: 'windows',
+        action: 'abrir_externo',
+        status: 'error',
+        title: lang === 'en' ? 'Open failed' : 'Falha ao abrir',
+        detail: `${path.basename(String(target || '')) || target}: ${err?.message || err}`,
+      });
+      throw err;
+    }
   }
 
   throw new Error(`Unknown tool: ${name}`);
@@ -213,9 +437,12 @@ function send(msg) {
   process.stdout.write(`${JSON.stringify(msg)}\n`);
 }
 
-function handleRequest(req) {
-  const { id, method, params } = req;
+async function handleRequest(req) {
+  let id;
   try {
+    if (!req || typeof req !== 'object') return;
+    id = req.id;
+    const { method, params } = req;
     if (method === 'initialize') {
       return send({
         jsonrpc: '2.0',
@@ -231,7 +458,7 @@ function handleRequest(req) {
     if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
     if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
     if (method === 'tools/call') {
-      return send({ jsonrpc: '2.0', id, result: handleToolCall(params?.name, params?.arguments || {}) });
+      return send({ jsonrpc: '2.0', id, result: await handleToolCall(params?.name, params?.arguments || {}) });
     }
     if (method === 'resources/list') {
       return send({
@@ -276,13 +503,16 @@ function handleRequest(req) {
   }
 }
 
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', (line) => {
-  const t = line.trim();
-  if (!t) return;
-  try {
-    handleRequest(JSON.parse(t));
-  } catch {
-    // ignore malformed line
-  }
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isMain) {
+  const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on('line', (line) => {
+    const t = line.trim();
+    if (!t) return;
+    try {
+      void handleRequest(JSON.parse(t));
+    } catch {
+      // ignore malformed line
+    }
+  });
+}

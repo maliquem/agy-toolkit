@@ -12,6 +12,8 @@
       --tx-2: var(--color-text-secondary, #9aa3b2);
       --bg-btn: var(--color-background-tertiary, #222732);
       --bd-btn: var(--color-border-primary, #2e3440);
+      --tx-ok: #22c55e;
+      --tx-err: #f87171;
     }
     html[data-theme='light'] {
       color-scheme: light;
@@ -21,6 +23,8 @@
       --tx-2: var(--color-text-secondary, #475266);
       --bg-btn: var(--color-background-tertiary, #eef1f5);
       --bd-btn: var(--color-border-primary, #cbd5e1);
+      --tx-ok: #15803d;
+      --tx-err: #b91c1c;
     }
     * { box-sizing: border-box; }
     body {
@@ -39,12 +43,12 @@
       border-radius: 8px;
     }
     .info { min-width: 0; flex: 1 1 200px; }
-    .title { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .title { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
     .path {
       font-size: 11px; color: var(--tx-2);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .missing { color: #f87171; font-size: 11px; font-weight: 500; }
+    .missing { color: var(--tx-err); font-size: 11px; font-weight: 500; }
     .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .btn {
       appearance: none; cursor: pointer;
@@ -59,7 +63,8 @@
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
     .btn-primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
-    .toast { font-size: 11px; color: #22c55e; margin-left: 4px; font-weight: 500; }
+    .toast { font-size: 11px; color: var(--tx-ok); font-weight: 500; overflow-wrap: anywhere; }
+    .toast-err { color: var(--tx-err); }
   </style>
 </head>
 <body>
@@ -74,7 +79,9 @@
         notFound: '(não encontrado)',
         openedExplorer: 'Aberto no Explorer',
         opened: 'Aberto',
+        opening: 'Abrindo…',
         openErr: 'Erro ao abrir',
+        rpcTimeout: 'Sem resposta do servidor (copie o caminho)',
         copied: 'Copiado!',
       },
       en: {
@@ -85,7 +92,9 @@
         notFound: '(not found)',
         openedExplorer: 'Opened in Explorer',
         opened: 'Opened',
+        opening: 'Opening…',
         openErr: 'Failed to open',
+        rpcTimeout: 'No server response (copy the path)',
         copied: 'Copied!',
       },
     };
@@ -110,15 +119,26 @@
     const pending = new Map();
     let current = { itens: [] };
     const statusMap = new Map();
+    const inFlight = new Set();
+    let initPromise = null;
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
-    function sendRpc(method, params) {
+    function sendRpc(method, params, timeoutMs = 20000) {
       return new Promise((resolve, reject) => {
         const id = nextId++;
-        pending.set(id, { resolve, reject });
+        const timer = setTimeout(() => {
+          if (pending.has(id)) {
+            pending.delete(id);
+            reject(new Error(t('rpcTimeout')));
+          }
+        }, timeoutMs);
+        pending.set(id, {
+          resolve: (val) => { clearTimeout(timer); resolve(val); },
+          reject: (err) => { clearTimeout(timer); reject(err); },
+        });
         window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
       });
     }
@@ -140,15 +160,16 @@
       return t('openDefault');
     }
 
-    function flash(key, msg) {
-      statusMap.set(key, msg);
+    function flash(key, msg, isErr = false, title = '') {
+      const token = { msg, isErr, title };
+      statusMap.set(key, token);
       render(current);
       setTimeout(() => {
-        if (statusMap.get(key) === msg) {
+        if (statusMap.get(key) === token) {
           statusMap.delete(key);
           render(current);
         }
-      }, 1800);
+      }, isErr ? 4500 : 1800);
     }
 
     function render(data) {
@@ -160,17 +181,22 @@
       }
       const itens = current.itens || [];
       root.innerHTML = `<div class="list">${itens.map((it, idx) => {
-        const msg = statusMap.get(idx) || '';
+        const st = statusMap.get(idx);
+        const busy = inFlight.has(idx);
         const icon = it.ehPasta ? '📁' : (it.ext === '.html' || it.ext === '.htm' ? '🌐' : '📄');
+        const toastHtml = st
+          ? `<span class="toast${st.isErr ? ' toast-err' : ''}" title="${esc(st.title || st.msg)}">${esc(st.msg)}</span>`
+          : (busy ? `<span class="toast">${esc(t('opening'))}</span>` : '');
+        const dis = (!it.existe || busy) ? 'disabled' : '';
         return `
           <div class="item">
             <div class="info">
-              <div class="title"><span>${icon}</span><span>${esc(it.rotulo)}</span>${!it.existe ? `<span class="missing">${esc(t('notFound'))}</span>` : ''}${msg ? `<span class="toast">${esc(msg)}</span>` : ''}</div>
+              <div class="title"><span>${icon}</span><span>${esc(it.rotulo)}</span>${!it.existe ? `<span class="missing">${esc(t('notFound'))}</span>` : ''}${toastHtml}</div>
               <div class="path" title="${esc(it.caminho)}">${esc(it.caminho)}</div>
             </div>
             <div class="actions">
-              ${!it.ehPasta ? `<button class="btn btn-primary" data-open="${idx}" data-modo="padrao" ${!it.existe ? 'disabled' : ''}>${esc(labelPadrao(it))}</button>` : ''}
-              <button class="btn ${it.ehPasta ? 'btn-primary' : ''}" data-open="${idx}" data-modo="explorer" ${!it.existe ? 'disabled' : ''}>${esc(t('openExplorer'))}</button>
+              ${!it.ehPasta ? `<button class="btn btn-primary" data-open="${idx}" data-modo="padrao" ${dis}>${esc(labelPadrao(it))}</button>` : ''}
+              <button class="btn ${it.ehPasta ? 'btn-primary' : ''}" data-open="${idx}" data-modo="explorer" ${dis}>${esc(t('openExplorer'))}</button>
               <button class="btn" data-copy="${idx}">${esc(t('copy'))}</button>
             </div>
           </div>
@@ -182,16 +208,29 @@
           const idx = Number(b.dataset.open);
           const modo = b.dataset.modo;
           const it = (current.itens || [])[idx];
-          if (!it) return;
+          if (!it || inFlight.has(idx)) return;
           if (urlParams.get('demo')) {
             flash(idx, modo === 'explorer' ? t('openedExplorer') : t('opened'));
             return;
           }
+          inFlight.add(idx);
+          statusMap.delete(idx);
+          render(current);
           try {
-            await sendRpc('tools/call', { name: 'abrir_externo', arguments: { caminho: it.caminho, modo } });
+            if (initPromise) await initPromise.catch(() => {});
+            const res = await sendRpc('tools/call', { name: 'abrir_externo', arguments: { caminho: it.caminho, modo } });
+            if (res?.isError) {
+              const errText = res?.content?.find?.((c) => c?.text)?.text || t('openErr');
+              throw new Error(errText);
+            }
             flash(idx, modo === 'explorer' ? t('openedExplorer') : t('opened'));
           } catch (e) {
-            flash(idx, t('openErr'));
+            const detail = String(e?.message || '').trim();
+            const shortDetail = detail.length > 64 ? detail.slice(0, 63) + '…' : detail;
+            flash(idx, shortDetail ? `${t('openErr')}: ${shortDetail}` : t('openErr'), true, detail);
+          } finally {
+            inFlight.delete(idx);
+            render(current);
           }
         };
       });
@@ -210,7 +249,7 @@
     window.addEventListener('message', (ev) => {
       const msg = ev.data;
       if (!msg || typeof msg !== 'object') return;
-      if (msg.id && pending.has(msg.id)) {
+      if (msg.id && msg.method === undefined && pending.has(msg.id)) {
         const { resolve, reject } = pending.get(msg.id);
         pending.delete(msg.id);
         if (msg.error) reject(new Error(msg.error.message || 'RPC error'));
@@ -240,15 +279,18 @@
         });
         return;
       }
-      try {
-        const init = await sendRpc('ui/initialize', {
-          appInfo: { name: 'abrir-windows', version: '1.3.0' },
-          appCapabilities: {},
-          protocolVersion: '2026-01-26',
-        });
-        applyHostStyles(init?.hostContext);
-        window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
-      } catch {}
+      initPromise = (async () => {
+        try {
+          const init = await sendRpc('ui/initialize', {
+            appInfo: { name: 'abrir-windows', version: '1.3.0' },
+            appCapabilities: {},
+            protocolVersion: '2026-01-26',
+          }, 8000);
+          applyHostStyles(init?.hostContext);
+          window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
+        } catch {}
+      })();
+      await initPromise;
     })();
   </script>
 </body>
