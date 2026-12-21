@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const QUEUE_CAPACITY = 4;
+export const GPU_CAPACITY = 1;
+export const DEFAULT_HEAVY_MIN_FREE_RAM_MB = 1536;
 const CLAIM_LOCK_STALE_MS = 15_000;
 const DEFAULT_POLL_MS = 200;
 const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
@@ -81,11 +83,16 @@ function normalizeFicha(raw, fallbackId = '') {
   const isRunning = estadoRaw === 'rodando' || estadoRaw === 'running' || estadoRaw === 'executando' || estadoRaw === 'active';
   const pesoNum = Number(raw.peso ?? raw.Peso ?? raw.weight ?? 1);
   const peso = Number.isFinite(pesoNum) && pesoNum >= 1 ? Math.min(QUEUE_CAPACITY, Math.trunc(pesoNum)) : 1;
+  const tipo = String(raw.tipo ?? raw.Tipo ?? raw.type ?? '');
+  const gpu = Boolean(raw.gpu ?? raw.Gpu ?? raw.gpuExclusive ?? (tipo.trim().toLowerCase() === 'jogo'));
+  const ramThrottled = Boolean(raw.ramThrottled);
   return {
     id: String(raw.id ?? raw.Id ?? fallbackId),
     nome: String(raw.nome ?? raw.Nome ?? raw.name ?? 'job'),
-    tipo: String(raw.tipo ?? raw.Tipo ?? raw.type ?? ''),
+    tipo,
     peso,
+    gpu,
+    ramThrottled,
     pid: Number.isInteger(pid) && pid > 0 ? pid : null,
     childPid: Number.isInteger(childPid) && childPid > 0 ? childPid : null,
     prioridade: Boolean(raw.prioridade ?? raw.Prioridade ?? raw.priority),
@@ -122,6 +129,7 @@ export function readQueueSnapshot(args = {}) {
             nome: String(parts[1] || legacy).trim(),
             tipo: 'Lock',
             peso: 2,
+            gpu: false,
             pid: pidNum,
             prioridade: false,
             cmd: parts.slice(2).join(' | ').trim().slice(0, 120),
@@ -150,6 +158,7 @@ export function readQueueSnapshot(args = {}) {
         nome: item.nome,
         tipo: item.tipo,
         peso: item.peso,
+        gpu: Boolean(item.gpu),
         pid: item.childPid || item.pid,
         ownerPid: item.pid,
         prioridade: item.prioridade,
@@ -196,11 +205,19 @@ export function readQueueSnapshot(args = {}) {
     }
   }
 
+  const gpuUsed = running.filter((r) => Boolean(r.gpu)).length;
+  const freeRamMb = Math.round(os.freemem() / (1024 * 1024));
+  const totalRamMb = Math.round(os.totalmem() / (1024 * 1024));
+
   return {
     queueDir: dir,
     paused,
     usedPoints,
     capacity: QUEUE_CAPACITY,
+    gpuUsed,
+    gpuCapacity: GPU_CAPACITY,
+    freeRamMb,
+    totalRamMb,
     runningCount: running.length,
     waitingCount: waiting.length,
     running,
@@ -380,7 +397,11 @@ function sortWaitingQueue(items) {
 
 export function inferJobWeightAndType(commandLine, opts = {}) {
   if (opts.sozinho) {
-    return { peso: QUEUE_CAPACITY, tipo: opts.tipo ? String(opts.tipo) : 'Medição' };
+    return {
+      peso: QUEUE_CAPACITY,
+      tipo: opts.tipo ? String(opts.tipo) : 'Medição',
+      gpu: opts.gpu !== undefined ? Boolean(opts.gpu) : true,
+    };
   }
   const hasExplicitPeso = opts.peso !== undefined && opts.peso !== null && opts.peso !== '';
   let explicitPeso = null;
@@ -392,7 +413,10 @@ export function inferJobWeightAndType(commandLine, opts = {}) {
   const detected = detectHeavyBuildCommand(String(commandLine || ''));
   const peso = explicitPeso ?? detected?.peso ?? QUEUE_CAPACITY;
   const tipo = opts.tipo ? String(opts.tipo) : detected?.tipo || 'Build';
-  return { peso, tipo };
+  const gpu = opts.gpu !== undefined
+    ? Boolean(opts.gpu)
+    : Boolean(detected?.gpu || String(tipo).trim().toLowerCase() === 'jogo');
+  return { peso, tipo, gpu };
 }
 
 /**
@@ -409,7 +433,7 @@ export async function acquireQueueSlot(opts = {}) {
 
   const id = `${Date.now()}-${process.pid}-${crypto.randomUUID().slice(0, 6)}`;
   const fichaPath = path.join(fichasDir, `${id}.json`);
-  const { peso, tipo } = inferJobWeightAndType(opts.cmd || '', opts);
+  const { peso, tipo, gpu } = inferJobWeightAndType(opts.cmd || '', opts);
   const nome = String(opts.nome || 'recomp-lab').slice(0, 80);
   const prioridade = Boolean(opts.prioridade);
   const cmd = String(opts.cmd || '').slice(0, 240);
@@ -422,6 +446,7 @@ export async function acquireQueueSlot(opts = {}) {
     nome,
     tipo,
     peso,
+    gpu,
     estado: 'espera',
     pid: process.pid,
     prioridade,
@@ -435,6 +460,8 @@ export async function acquireQueueSlot(opts = {}) {
   let promoted = false;
   let released = false;
   let notifiedWaiting = false;
+  let ramThrottled = false;
+  let admittedFreeRamMb = 0;
 
   const cleanupFichaOnly = () => {
     if (released) return;
@@ -462,6 +489,8 @@ export async function acquireQueueSlot(opts = {}) {
           nome,
           tipo,
           peso,
+          gpu,
+          ramThrottled,
           codigo: Number.isFinite(Number(exitCode)) ? Number(exitCode) : 1,
           segundos,
           fim: new Date().toISOString(),
@@ -486,18 +515,55 @@ export async function acquireQueueSlot(opts = {}) {
         if (hasUnreadableRecent) return false;
         const usedPoints =
           countLegacyLockPoints(dir) + running.reduce((sum, item) => sum + item.peso, 0);
+        const gpuActive = running.some((item) => Boolean(item.gpu));
 
-        const fits = peso >= QUEUE_CAPACITY ? usedPoints === 0 : usedPoints + peso <= QUEUE_CAPACITY;
-        if (!fits) return false;
+        const cpuFits = (opts.sozinho || peso >= QUEUE_CAPACITY)
+          ? (usedPoints === 0 && !gpuActive)
+          : (usedPoints + peso <= QUEUE_CAPACITY);
+        const gpuFits = !gpu || !gpuActive;
+        if (!cpuFits || !gpuFits) return false;
 
-        // Enforce head-of-line order by priority then criado so heavy jobs never starve
-        const orderedWaiting = sortWaitingQueue([...waiting, { id, prioridade, criado, peso }]);
-        if (orderedWaiting[0]?.id !== id) return false;
+        // Enforce head-of-line order with safe non-GPU backfill behind GPU-blocked waiters
+        const orderedWaiting = sortWaitingQueue([...waiting, { id, prioridade, criado, peso, gpu }]);
+        const myIdx = orderedWaiting.findIndex((w) => w.id === id);
+        if (myIdx > 0) {
+          const ahead = orderedWaiting.slice(0, myIdx);
+          if (gpu || peso > 2 || !gpuActive || ahead.some((w) => !w.gpu || w.peso >= QUEUE_CAPACITY)) {
+            return false;
+          }
+          const runningGpuPts = running.filter((r) => Boolean(r.gpu)).reduce((s, r) => s + r.peso, 0);
+          const usedPointsAfterGpu = (usedPoints - runningGpuPts) + peso;
+          if (usedPointsAfterGpu + Math.max(...ahead.map((w) => w.peso)) > QUEUE_CAPACITY) {
+            return false;
+          }
+        }
 
+        // Deadlock-free Free-RAM guard
+        const minFreeRamMb = opts.minFreeRamMb !== undefined
+          ? Number(opts.minFreeRamMb)
+          : (process.env.FILA_MIN_FREE_RAM_MB !== undefined
+              ? Number(process.env.FILA_MIN_FREE_RAM_MB)
+              : (peso >= QUEUE_CAPACITY ? DEFAULT_HEAVY_MIN_FREE_RAM_MB : 0));
+        const freeRamBytes = typeof opts.freeRamBytesFn === 'function' ? opts.freeRamBytesFn() : os.freemem();
+        const freeRamMb = Math.round(freeRamBytes / (1024 * 1024));
+        const ramGuardGraceMs = opts.ramGuardGraceMs !== undefined
+          ? Number(opts.ramGuardGraceMs)
+          : (process.env.FILA_RAM_GUARD_GRACE_MS !== undefined ? Number(process.env.FILA_RAM_GUARD_GRACE_MS) : 4000);
+        let slotRamThrottled = false;
+        if (Number.isFinite(minFreeRamMb) && minFreeRamMb > 0 && freeRamMb < minFreeRamMb) {
+          if (usedPoints > 0 || Date.now() - waitStart < ramGuardGraceMs) {
+            return false;
+          }
+          slotRamThrottled = true;
+        }
+
+        ramThrottled = slotRamThrottled;
+        admittedFreeRamMb = freeRamMb;
         startedAtMs = Date.now();
         promoted = true;
         writeJsonAtomicSync(fichaPath, {
           ...baseFicha,
+          ramThrottled,
           estado: 'rodando',
           inicio: new Date(startedAtMs).toISOString(),
         });
@@ -514,6 +580,7 @@ export async function acquireQueueSlot(opts = {}) {
               fichaPath,
               {
                 ...baseFicha,
+                ramThrottled,
                 childPid: cp,
                 estado: 'rodando',
                 inicio: new Date(startedAtMs).toISOString(),
@@ -530,6 +597,10 @@ export async function acquireQueueSlot(opts = {}) {
           nome,
           tipo,
           peso,
+          gpu,
+          ramThrottled,
+          freeRamMb: admittedFreeRamMb,
+          recommendedJobs: ramThrottled ? 2 : null,
           waitedMs: Date.now() - waitStart,
           setChildPid,
           release,
@@ -539,7 +610,7 @@ export async function acquireQueueSlot(opts = {}) {
 
       if (!notifiedWaiting && typeof opts.onWaiting === 'function') {
         notifiedWaiting = true;
-        opts.onWaiting({ id, nome, tipo, peso });
+        opts.onWaiting({ id, nome, tipo, peso, gpu });
       }
 
       if (waitTimeoutMs > 0 && Date.now() - waitStart >= waitTimeoutMs) {
@@ -604,6 +675,7 @@ const SKIP_INSPECT_CMDS = new Set([
   'perfhelper',
   'ripwire',
   'agy-vision',
+  'agy-probe',
   'rtk',
   'ai-memory',
   'ffmpeg',
@@ -942,7 +1014,10 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
   if (binBase === 'cargo') {
     if (hasHelpOrVersionFlag(rest)) return null;
     const sub = firstSubcommand(rest, new Set(['-C', '--manifest-path', '--target', '--target-dir', '--color', '--config', '-Z', '--explain']));
-    if (['build', 'b', 'check', 'c', 'clippy', 'bench', 'doc', 'run', 'r', 'install'].includes(sub)) {
+    if (sub === 'check' || sub === 'c') {
+      return { tipo: 'Build', peso: 2, tool: `cargo ${sub}` };
+    }
+    if (['build', 'b', 'clippy', 'bench', 'doc', 'run', 'r', 'install'].includes(sub)) {
       return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `cargo ${sub}` };
     }
     if (['test', 't', 'nextest'].includes(sub)) {
@@ -1040,14 +1115,19 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
     return null;
   }
 
-  if (['pytest', 'py.test', 'vitest', 'jest', 'mocha', 'playwright', 'cypress'].includes(binBase)) {
+  if (['pytest', 'py.test', 'vitest', 'jest', 'mocha'].includes(binBase)) {
     if (hasHelpOrVersionFlag(rest)) return null;
-    return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: binBase };
+    return { tipo: 'Teste', peso: 2, tool: binBase };
+  }
+
+  if (binBase === 'playwright' || binBase === 'cypress') {
+    if (hasHelpOrVersionFlag(rest)) return null;
+    return { tipo: 'Teste', peso: 2, tool: binBase, gpu: true };
   }
 
   if (binBase === 'tsc') {
     if (hasHelpOrVersionFlag(rest)) return null;
-    return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: 'tsc' };
+    return { tipo: 'Build', peso: 2, tool: 'tsc' };
   }
 
   if (binBase === 'node') {
@@ -1056,11 +1136,14 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
     if (/\b(?:fila-exec\.mjs|pre-tool-use\.mjs|pre-invocation\.mjs|server\.mjs)\b/i.test(rest)) return null;
     const tokens = tokenizeSimpleArgs(rest);
     if (tokens.includes('--test')) {
-      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: 'node --test' };
+      return { tipo: 'Teste', peso: 1, tool: 'node --test' };
     }
     const script = tokens.find((t) => !t.startsWith('-'));
-    if (script && /(?:^|[\\/_.-])(?:test|tests|spec|run-tests|bench|suite|verify)(?:[._-]|$)/i.test(script)) {
-      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `node ${path.basename(script)}` };
+    if (script && /(?:^|[\\/_.-])bench(?:[._-]|$)/i.test(script)) {
+      return { tipo: 'Teste', peso: 2, tool: `node ${path.basename(script)}` };
+    }
+    if (script && /(?:^|[\\/_.-])(?:test|tests|spec|run-tests|suite|verify)(?:[._-]|$)/i.test(script)) {
+      return { tipo: 'Teste', peso: 1, tool: `node ${path.basename(script)}` };
     }
     if (script && /(?:^|[\\/_.-])build(?:[._-]|$)/i.test(script)) {
       return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `node ${path.basename(script)}` };
@@ -1073,15 +1156,26 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
     const tokens = tokenizeSimpleArgs(rest).filter((t) => !t.startsWith('-'));
     const sub = (tokens[0] || '').toLowerCase();
     if (sub === 'test' || sub === 't' || sub === 'bench') {
-      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} ${sub}` };
+      return { tipo: 'Teste', peso: sub === 'bench' ? QUEUE_CAPACITY : 2, tool: `${binBase} ${sub}` };
     }
     if (sub === 'build' || sub === 'typecheck' || sub === 'check') {
-      return { tipo: sub === 'build' ? 'Build' : 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} ${sub}` };
+      return {
+        tipo: sub === 'build' ? 'Build' : 'Teste',
+        peso: sub === 'build' ? QUEUE_CAPACITY : 2,
+        tool: `${binBase} ${sub}`,
+      };
     }
     if (sub === 'run' && tokens[1]) {
       const script = tokens[1].toLowerCase();
       if (/(?:test|spec|e2e|smoke|check|typecheck|bench|verify)/i.test(script)) {
-        return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} run ${script}` };
+        if (/(?:e2e|smoke)/i.test(script)) {
+          return { tipo: 'Teste', peso: 2, tool: `${binBase} run ${script}`, gpu: true };
+        }
+        return {
+          tipo: 'Teste',
+          peso: /bench/i.test(script) ? QUEUE_CAPACITY : 2,
+          tool: `${binBase} run ${script}`,
+        };
       }
       if (/(?:build|compile|bundle)/i.test(script)) {
         return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `${binBase} run ${script}` };
@@ -1094,10 +1188,16 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
     if (!rest || hasHelpOrVersionFlag(rest)) return null;
     const tokens = tokenizeSimpleArgs(rest).filter((t) => !t.startsWith('-'));
     const tool = (tokens[0] || '').toLowerCase().replace(/^@[^/]+\//, '');
-    if (['vitest', 'jest', 'mocha', 'playwright', 'cypress'].includes(tool)) {
-      return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `${binBase} ${tool}` };
+    if (['vitest', 'jest', 'mocha'].includes(tool)) {
+      return { tipo: 'Teste', peso: 2, tool: `${binBase} ${tool}` };
     }
-    if (['tsc', 'esbuild', 'webpack', 'rollup', 'turbo', 'nx'].includes(tool) || (tool === 'vite' && tokens[1] === 'build')) {
+    if (['playwright', 'cypress'].includes(tool)) {
+      return { tipo: 'Teste', peso: 2, tool: `${binBase} ${tool}`, gpu: true };
+    }
+    if (tool === 'tsc') {
+      return { tipo: 'Build', peso: 2, tool: `${binBase} tsc` };
+    }
+    if (['esbuild', 'webpack', 'rollup', 'turbo', 'nx'].includes(tool) || (tool === 'vite' && tokens[1] === 'build')) {
       return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `${binBase} ${tool}` };
     }
     return null;
@@ -1106,17 +1206,18 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
   if (binBase === 'python' || binBase === 'python3' || binBase === 'py') {
     if (!rest || hasHelpOrVersionFlag(rest)) return null;
     if (/\bmedir\.py\b/i.test(rest)) {
-      return { tipo: 'Medição', peso: QUEUE_CAPACITY, tool: 'medir.py' };
+      return { tipo: 'Medição', peso: QUEUE_CAPACITY, tool: 'medir.py', gpu: true };
     }
     if (/\bjogo\.py\b/i.test(rest) && !/\bfechar\b/i.test(rest)) {
-      return { tipo: 'Jogo', peso: 2, tool: 'jogo.py' };
+      return { tipo: 'Jogo', peso: 2, tool: 'jogo.py', gpu: true };
     }
     const tokens = tokenizeSimpleArgs(rest);
     if (tokens.includes('-c')) return null;
     const mIdx = tokens.indexOf('-m');
     if (mIdx >= 0 && tokens[mIdx + 1]) {
       const mod = tokens[mIdx + 1].toLowerCase();
-      if (mod === 'pytest' || mod === 'unittest') return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: `python -m ${mod}` };
+      if (mod === 'unittest') return { tipo: 'Teste', peso: 1, tool: 'python -m unittest' };
+      if (mod === 'pytest') return { tipo: 'Teste', peso: 2, tool: 'python -m pytest' };
       if (mod === 'build' || mod === 'compileall' || mod === 'maturin') {
         return { tipo: 'Build', peso: QUEUE_CAPACITY, tool: `python -m ${mod}` };
       }
@@ -1149,12 +1250,16 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
   // Direct compiled test/recomp/game executables (e.g. build/.../ps2x_tests.exe, target/debug/prisma.exe --test-...)
   const looksLikePath = /[\\/]/.test(binRaw) || /\.exe$/i.test(binRaw);
   if (looksLikePath && !hasHelpOrVersionFlag(rest)) {
-    if (binBase === 'agy-vision' || binBase === 'ripwire') return null;
+    if (binBase === 'agy-vision' || binBase === 'agy-probe' || binBase === 'ripwire') return null;
     const inBuildOut = /(?:^|[\\/])(?:build[^\\/]*|out|target[\\/](?:debug|release))[\\/]/i.test(binRaw);
     const isHeavyExeName = /(?:^|[_-])(?:tests?|bench|smoke|recomp)(?:$|[_-])/i.test(binBase);
     const hasTestFlags = /--test-(?:page|shot|w|h|en)\b/i.test(rest);
-    if ((inBuildOut || isHeavyExeName || hasTestFlags) && !/^(?:install|uninstall|setup)/i.test(binBase)) {
+    const hasQaDump = /--qa-dump\b/i.test(rest);
+    if ((inBuildOut || isHeavyExeName || hasTestFlags || hasQaDump) && !/^(?:install|uninstall|setup)/i.test(binBase)) {
       const tipo = /(?:game|recomp)/i.test(binBase) && !hasTestFlags && !/tests?/i.test(binBase) ? 'Jogo' : 'Teste';
+      if (tipo === 'Jogo' || hasTestFlags || hasQaDump) {
+        return { tipo, peso: 2, tool: binBase, gpu: true };
+      }
       return { tipo, peso: QUEUE_CAPACITY, tool: binBase };
     }
   }
@@ -1208,12 +1313,17 @@ export function detectHeavyBuildCommand(commandLine, lastUserInput = '') {
   const psVars = extractSimplePsVars(scanCmd);
   const segments = splitCommandSegments(scanCmd);
   let best = null;
+  let anyGpu = false;
   for (const seg of segments) {
     const hit = inspectSingleSegment(seg, psVars);
     if (!hit) continue;
+    if (hit.gpu) anyGpu = true;
     if (!best || hit.peso > best.peso || (hit.peso === best.peso && hit.tipo === 'Build')) {
       best = hit;
     }
+  }
+  if (best && anyGpu && !best.gpu) {
+    best = { ...best, gpu: true };
   }
   return best;
 }

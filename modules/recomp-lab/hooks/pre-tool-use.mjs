@@ -39,7 +39,8 @@ export function processPreToolUse(payload = {}, options = {}) {
   const filaExecPath = options.filaExecPath || DEFAULT_FILA_EXEC;
   const nome = sanitizeJobName(payload?.cwd, hit.tool);
   const cmdB64 = Buffer.from(cmdLine, 'utf8').toString('base64');
-  const wrapped = `node "${filaExecPath}" --nome ${nome} --tipo ${hit.tipo} --peso ${hit.peso} --cmd-b64 ${cmdB64}`;
+  const gpuFlag = hit.gpu ? ' --gpu' : '';
+  const wrapped = `node "${filaExecPath}" --nome ${nome} --tipo ${hit.tipo} --peso ${hit.peso}${gpuFlag} --cmd-b64 ${cmdB64}`;
 
   const isEn = resolveLanguage() === 'en';
   logActivity({

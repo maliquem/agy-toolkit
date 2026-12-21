@@ -40,6 +40,13 @@
         "--profile",
         "full"
       ]
+    },
+    "probe": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/modules/shared/agy-probe-launcher.mjs",
+        "mcp"
+      ]
     }
   }
 }

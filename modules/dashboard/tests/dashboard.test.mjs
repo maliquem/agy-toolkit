@@ -370,6 +370,10 @@ test('6. dashboard snapshot exposes running/waiting queue processes with pid and
 
     const snap = await getDashboardSnapshot({ limit: 10 });
     assert.equal(snap.queue.usedPoints, 2);
+    assert.equal(snap.queue.gpuUsed, 0);
+    assert.equal(snap.queue.gpuCapacity, 1);
+    assert.ok(Number.isFinite(snap.queue.freeRamMb) && snap.queue.freeRamMb > 0);
+    assert.ok(Number.isFinite(snap.queue.totalRamMb) && snap.queue.totalRamMb > 0);
     assert.equal(snap.queue.running.length, 1);
     assert.equal(snap.queue.waiting.length, 1);
     assert.equal(snap.queue.running[0].nome, 'ShadowHearts-build');
@@ -587,10 +591,12 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     const dis = await runDashboardAction('dismiss_onboarding', { dismissed: true });
     assert.equal(dis.snapshot.onboarding.dismissed, true);
 
-    // Health checks include Python + Pillow (7 checks total)
+    // Health checks include Python + Pillow, agy-vision, and agy-probe (9 checks total)
     const health = await getSystemHealth(true);
-    assert.equal(health.length, 7);
+    assert.equal(health.length, 9);
     assert.ok(health.some((h) => h.id === 'pillow'), 'health must check Python + Pillow');
+    assert.ok(health.some((h) => h.id === 'agy-vision'), 'health must check agy-vision');
+    assert.ok(health.some((h) => h.id === 'agy-probe'), 'health must check agy-probe');
     assert.ok(health.every((h) => typeof h.detailCode === 'string' && h.detailCode.length > 0));
 
     // Diagnostics report redacts secrets
@@ -607,7 +613,9 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     assert.match(diagRes.text, /Python \+ Pillow/);
     assert.ok(!diagRes.text.includes('SUPER_SECRET_XYZ'));
     assert.ok(!diagRes.text.includes('tok_secret_987654321'));
-    assert.ok(buildDiagnosticsText(diagRes.snapshot).includes('Quick Settings:'));
+    const diagText = buildDiagnosticsText(diagRes.snapshot);
+    assert.ok(diagText.includes('Quick Settings:'));
+    assert.match(diagText, /Queue: .*GPU \d+\/1/);
   } finally {
     if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
     else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;

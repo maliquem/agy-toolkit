@@ -33,6 +33,13 @@
         "--profile",
         "full"
       ]
+    },
+    "probe": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/modules/shared/agy-probe-launcher.mjs",
+        "mcp"
+      ]
     }
   }
 }

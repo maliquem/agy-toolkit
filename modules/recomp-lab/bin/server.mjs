@@ -36,11 +36,13 @@ function summarizeLabActivity(name, args, data) {
   if (name === 'queue_status') {
     const used = data?.usedPoints ?? 0;
     const max = data?.capacity ?? 4;
+    const gpuUsed = data?.gpuUsed ?? 0;
+    const gpuMax = data?.gpuCapacity ?? 1;
     const run = Array.isArray(data?.running) ? data.running.length : 0;
     const wait = Array.isArray(data?.waiting) ? data.waiting.length : 0;
     return isEn
-      ? `${used}/${max} pts · ${run} running, ${wait} waiting${data?.paused ? ' (paused)' : ''}`
-      : `${used}/${max} pts · ${run} rodando, ${wait} aguardando${data?.paused ? ' (pausada)' : ''}`;
+      ? `${used}/${max} pts · GPU ${gpuUsed}/${gpuMax} · ${run} running, ${wait} waiting${data?.paused ? ' (paused)' : ''}`
+      : `${used}/${max} pts · GPU ${gpuUsed}/${gpuMax} · ${run} rodando, ${wait} aguardando${data?.paused ? ' (pausada)' : ''}`;
   }
   if (name === 'build_and_test') {
     return `${args.command || 'build'} · ${data?.ok ? (isEn ? 'passed' : 'passou') : `exit ${data?.exitCode ?? '?'}`}`;
@@ -85,6 +87,7 @@ const TOOLS = [
         },
         peso: { type: 'integer', description: 'Queue weight from 1 to 4 (optional; auto-inferred).' },
         tipo: { type: 'string', description: 'Optional job type (Build, Teste, Jogo, Outro).' },
+        gpu: { type: 'boolean', description: 'If true, reserves the exclusive GPU/display channel.' },
         sozinho: { type: 'boolean', description: 'If true, reserves the full machine (4 pts).' },
         timeoutSec: { type: 'integer', description: 'Timeout in seconds (default 600).' },
       },

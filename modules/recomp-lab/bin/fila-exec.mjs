@@ -12,6 +12,7 @@ function parseCliArgs(argv) {
     peso: undefined,
     sozinho: false,
     prioridade: false,
+    gpu: false,
     cmdB64: '',
     directArgs: [],
   };
@@ -28,6 +29,7 @@ function parseCliArgs(argv) {
     if (a === '--cmd-b64' && i + 1 < argv.length) { opts.cmdB64 = argv[++i]; continue; }
     if (a === '--sozinho') { opts.sozinho = true; continue; }
     if (a === '--prioridade') { opts.prioridade = true; continue; }
+    if (a === '--gpu') { opts.gpu = true; continue; }
     opts.directArgs = argv.slice(i);
     break;
   }
@@ -106,6 +108,7 @@ async function main() {
     nome: opts.nome || cwdName,
     tipo: opts.tipo || undefined,
     peso: opts.peso,
+    gpu: opts.gpu ? true : undefined,
     sozinho: opts.sozinho,
     prioridade: opts.prioridade,
     cmd: displayCmd,
@@ -130,10 +133,23 @@ async function main() {
       ? resolveShellInvocation(shellCmd)
       : resolveDirectInvocation(opts.directArgs);
 
+    const childEnv = slot.ramThrottled
+      ? {
+          ...process.env,
+          CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || '2',
+          CMAKE_BUILD_PARALLEL_LEVEL: process.env.CMAKE_BUILD_PARALLEL_LEVEL || '2',
+        }
+      : process.env;
+    if (slot.ramThrottled) {
+      process.stderr.write(
+        `[fila-build] RAM livre baixa (${slot.freeRamMb} MB): limitando paralelismo para ${slot.recommendedJobs || 2} jobs.\n`,
+      );
+    }
+
     exitCode = await new Promise((resolve) => {
       child = spawn(inv.file, inv.args, {
         cwd: process.cwd(),
-        env: process.env,
+        env: childEnv,
         stdio: 'inherit',
         windowsHide: true,
         detached: process.platform !== 'win32',

@@ -23,6 +23,7 @@ import {
 } from '../lib/runners.mjs';
 import { acquireQueueSlot, detectHeavyBuildCommand, stripHeredocsAndHereStrings } from '../lib/queue.mjs';
 import { isWindowsAppsPwshStub, resolvePowerShellBin, resolvePwshBin } from '../../shared/ps_resolve.mjs';
+import { resolveAgyProbeBin } from '../../shared/agy-probe-launcher.mjs';
 import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
 import { spawn } from 'node:child_process';
 
@@ -1059,12 +1060,195 @@ test('17. Phase 4: MSIX-safe pwsh resolver, cmd.exe verbatim quotes, heredoc/her
     assert.equal(detectHeavyBuildCommand('python scratch/run_phase2_gates.py')?.tipo, 'Teste');
     assert.equal(detectHeavyBuildCommand('python C:\\repo\\scratch\\run_phase2_gates.py')?.tipo, 'Teste');
 
-    // 5. agy-vision & ripwire executables exempted from heavy queue hijack
+    // 5. agy-vision, agy-probe & ripwire executables exempted from heavy queue hijack
     assert.equal(detectHeavyBuildCommand('target\\release\\agy-vision.exe check --dump x'), null);
+    assert.equal(detectHeavyBuildCommand('target\\release\\agy-probe.exe mcp'), null);
+    assert.equal(detectHeavyBuildCommand('agy-probe mcp'), null);
     assert.equal(detectHeavyBuildCommand('C:\\src\\ripwire\\target\\release\\ripwire.exe find foo'), null);
     assert.equal(detectHeavyBuildCommand('target/debug/agy-vision'), null);
+    assert.equal(detectHeavyBuildCommand('target/debug/agy-probe'), null);
     assert.equal(detectHeavyBuildCommand('target/debug/ripwire'), null);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('18. fila-build v2: smart tiered weights, GPU exclusive channel + safe backfill, free-RAM guard, and agy-probe MCP wiring', async () => {
+  // 1. Smart tiered weights & gpu flag omission for non-GPU commands
+  const cmakeHit = detectHeavyBuildCommand('cmake --build out --config Release');
+  assert.deepEqual(cmakeHit, { tipo: 'Build', peso: 4, tool: 'cmake' });
+  assert.equal(Object.hasOwn(cmakeHit, 'gpu'), false);
+
+  const cargoTestHit = detectHeavyBuildCommand('cargo test --workspace');
+  assert.deepEqual(cargoTestHit, { tipo: 'Teste', peso: 4, tool: 'cargo test' });
+  assert.equal(Object.hasOwn(cargoTestHit, 'gpu'), false);
+
+  assert.deepEqual(detectHeavyBuildCommand('node --test modules/foo/foo.test.mjs'), { tipo: 'Teste', peso: 1, tool: 'node --test' });
+  assert.deepEqual(detectHeavyBuildCommand('node scripts/run-tests.mjs'), { tipo: 'Teste', peso: 1, tool: 'node run-tests.mjs' });
+  assert.deepEqual(detectHeavyBuildCommand('node scripts/bench.mjs'), { tipo: 'Teste', peso: 2, tool: 'node bench.mjs' });
+  assert.deepEqual(detectHeavyBuildCommand('python -m unittest discover'), { tipo: 'Teste', peso: 1, tool: 'python -m unittest' });
+  assert.deepEqual(detectHeavyBuildCommand('cargo check --workspace'), { tipo: 'Build', peso: 2, tool: 'cargo check' });
+  assert.deepEqual(detectHeavyBuildCommand('pytest -q'), { tipo: 'Teste', peso: 2, tool: 'pytest' });
+  assert.deepEqual(detectHeavyBuildCommand('python -m pytest tests/'), { tipo: 'Teste', peso: 2, tool: 'python -m pytest' });
+  assert.deepEqual(detectHeavyBuildCommand('vitest run'), { tipo: 'Teste', peso: 2, tool: 'vitest' });
+  assert.deepEqual(detectHeavyBuildCommand('tsc --noEmit'), { tipo: 'Build', peso: 2, tool: 'tsc' });
+  assert.deepEqual(detectHeavyBuildCommand('npm test'), { tipo: 'Teste', peso: 2, tool: 'npm test' });
+  assert.deepEqual(detectHeavyBuildCommand('playwright test'), { tipo: 'Teste', peso: 2, tool: 'playwright', gpu: true });
+  assert.deepEqual(detectHeavyBuildCommand('python jogo.py --porta 4377 roteiro game.exe esperar 10'), { tipo: 'Jogo', peso: 2, tool: 'jogo.py', gpu: true });
+  assert.deepEqual(detectHeavyBuildCommand('target\\release\\bof4_recomp.exe --qa-dump'), { tipo: 'Jogo', peso: 2, tool: 'bof4_recomp', gpu: true });
+  assert.deepEqual(detectHeavyBuildCommand('python scripts/medir.py -n 5 -- echo 1'), { tipo: 'Medição', peso: 4, tool: 'medir.py', gpu: true });
+  assert.deepEqual(detectHeavyBuildCommand('cargo check && python jogo.py --porta 4377 roteiro g.exe esperar 1'), { tipo: 'Build', peso: 2, tool: 'cargo check', gpu: true });
+
+  const gpuHook = processPreToolUse({
+    cwd: '/tmp/bof4',
+    toolCall: { name: 'run_command', args: { CommandLine: 'python jogo.py --porta 4377 roteiro game.exe esperar 10' } },
+  });
+  assert.match(gpuHook.overwrite?.CommandLine || '', /--tipo Jogo --peso 2 --gpu --cmd-b64 /);
+
+  // 2. Multi-channel concurrency: GPU channel serializes (capacity 1) while light non-GPU job runs & safely backfills
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-v2-nofila-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-v2-fila-'));
+  const tmpProbe = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-v2-probe-'));
+  const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
+  const prevFila = process.env.FILA_BUILD_DIR;
+  const prevProbeEnv = process.env.AGY_PROBE_BIN;
+  process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
+  process.env.FILA_BUILD_DIR = tmpFila;
+
+  try {
+    const gpu1 = await acquireQueueSlot({ nome: 'gpu-1', tipo: 'Jogo', peso: 2, gpu: true, pollMs: 25 });
+    assert.equal(gpu1.gpu, true);
+    const snap1 = queueStatus();
+    assert.equal(snap1.usedPoints, 2);
+    assert.equal(snap1.gpuUsed, 1);
+    assert.equal(snap1.gpuCapacity, 1);
+    assert.ok(Number.isFinite(snap1.freeRamMb) && snap1.freeRamMb > 0);
+    assert.ok(Number.isFinite(snap1.totalRamMb) && snap1.totalRamMb > 0);
+
+    // Second GPU job must wait on the exclusive GPU channel
+    let gpu2Started = false;
+    const gpu2Promise = acquireQueueSlot({ nome: 'gpu-2', tipo: 'Jogo', peso: 2, gpu: true, pollMs: 25 }).then((s) => {
+      gpu2Started = true;
+      return s;
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(gpu2Started, false, 'second GPU job must serialize on gpuCapacity=1');
+
+    // A 1-pt non-GPU job arriving AFTER gpu-2 safely backfills and runs concurrently with gpu-1!
+    const cpuLight = await acquireQueueSlot({ nome: 'cpu-1', tipo: 'Teste', peso: 1, gpu: false, pollMs: 25 });
+    assert.equal(cpuLight.gpu, false);
+    const snapMid = queueStatus();
+    assert.equal(snapMid.usedPoints, 3);
+    assert.equal(snapMid.gpuUsed, 1);
+    assert.equal(snapMid.runningCount, 2);
+    assert.equal(snapMid.waitingCount, 1);
+    assert.equal(gpu2Started, false);
+
+    // Release gpu-1 -> gpu-2 can now start even while cpu-1 (1 pt) is still running (1 + 2 <= 4)
+    gpu1.release(0);
+    const gpu2 = await gpu2Promise;
+    assert.equal(gpu2Started, true);
+    assert.equal(queueStatus().usedPoints, 3);
+    cpuLight.release(0);
+    gpu2.release(0);
+
+    // 3. Deadlock-free Free-RAM guard: waits while running job exists or during grace, then admits with ramThrottled=true
+    const holder = await acquireQueueSlot({ nome: 'ram-holder', peso: 1, pollMs: 25 });
+    let lowRamAdmitted = false;
+    const lowRamPromise = acquireQueueSlot({
+      nome: 'heavy-low-ram',
+      tipo: 'Build',
+      peso: 4,
+      pollMs: 25,
+      minFreeRamMb: 2048,
+      freeRamBytesFn: () => 512 * 1024 * 1024,
+      ramGuardGraceMs: 120,
+    }).then((s) => {
+      lowRamAdmitted = true;
+      return s;
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(lowRamAdmitted, false, 'low-RAM heavy job must wait while another job is running');
+
+    holder.release(0);
+    const lowRamSlot = await lowRamPromise;
+    assert.equal(lowRamAdmitted, true);
+    assert.equal(lowRamSlot.ramThrottled, true);
+    assert.equal(lowRamSlot.recommendedJobs, 2);
+    assert.equal(lowRamSlot.freeRamMb, 512);
+    lowRamSlot.release(0);
+
+    // build_and_test injects CARGO_BUILD_JOBS=2 & CMAKE_BUILD_PARALLEL_LEVEL=2 when FILA_MIN_FREE_RAM_MB triggers after grace
+    const prevMinRam = process.env.FILA_MIN_FREE_RAM_MB;
+    const prevRamGrace = process.env.FILA_RAM_GUARD_GRACE_MS;
+    const prevCargoJobs = process.env.CARGO_BUILD_JOBS;
+    const prevCmakePar = process.env.CMAKE_BUILD_PARALLEL_LEVEL;
+    delete process.env.CARGO_BUILD_JOBS;
+    delete process.env.CMAKE_BUILD_PARALLEL_LEVEL;
+    process.env.FILA_MIN_FREE_RAM_MB = '99999999';
+    process.env.FILA_RAM_GUARD_GRACE_MS = '50';
+    try {
+      const throttledRes = await buildAndTest({
+        cwd: PLUGIN_ROOT,
+        command: 'node',
+        args: ['-e', 'console.log(JSON.stringify({cargo:process.env.CARGO_BUILD_JOBS,cmake:process.env.CMAKE_BUILD_PARALLEL_LEVEL}))'],
+        timeoutSec: 20,
+      });
+      assert.equal(throttledRes.ok, true);
+      assert.equal(throttledRes.ramThrottled, true);
+      assert.ok(throttledRes.tail.some((l) => l.includes('"cargo":"2"') && l.includes('"cmake":"2"')));
+
+      process.env.FILA_MIN_FREE_RAM_MB = '0';
+      const normalRes = await buildAndTest({
+        cwd: PLUGIN_ROOT,
+        command: 'node',
+        args: ['-e', 'console.log("ok")'],
+        timeoutSec: 20,
+      });
+      assert.equal(normalRes.ramThrottled, false);
+    } finally {
+      if (prevMinRam === undefined) delete process.env.FILA_MIN_FREE_RAM_MB;
+      else process.env.FILA_MIN_FREE_RAM_MB = prevMinRam;
+      if (prevRamGrace === undefined) delete process.env.FILA_RAM_GUARD_GRACE_MS;
+      else process.env.FILA_RAM_GUARD_GRACE_MS = prevRamGrace;
+      if (prevCargoJobs === undefined) delete process.env.CARGO_BUILD_JOBS;
+      else process.env.CARGO_BUILD_JOBS = prevCargoJobs;
+      if (prevCmakePar === undefined) delete process.env.CMAKE_BUILD_PARALLEL_LEVEL;
+      else process.env.CMAKE_BUILD_PARALLEL_LEVEL = prevCmakePar;
+    }
+
+    // 4. resolveAgyProbeBin picks newest candidate & MCP configs register "probe"
+    delete process.env.AGY_PROBE_BIN;
+    const oldBin = path.join(tmpProbe, 'old', 'agy-probe.exe');
+    const newBin = path.join(tmpProbe, 'new', 'agy-probe.exe');
+    fs.mkdirSync(path.dirname(oldBin), { recursive: true });
+    fs.mkdirSync(path.dirname(newBin), { recursive: true });
+    fs.writeFileSync(oldBin, 'old');
+    fs.writeFileSync(newBin, 'new');
+    const tOld = new Date(Date.now() - 60_000);
+    const tNew = new Date(Date.now() - 5_000);
+    fs.utimesSync(oldBin, tOld, tOld);
+    fs.utimesSync(newBin, tNew, tNew);
+    assert.equal(resolveAgyProbeBin({ bypassCache: true, candidatesOverride: [oldBin, newBin] }), newBin);
+
+    const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
+    const rootMcp = JSON.parse(fs.readFileSync(path.join(repoRoot, 'mcp_config.json'), 'utf8'));
+    assert.equal(rootMcp.mcpServers?.probe?.command, 'node');
+    assert.deepEqual(rootMcp.mcpServers?.probe?.args, ['${PLUGIN_ROOT}/modules/shared/agy-probe-launcher.mjs', 'mcp']);
+
+    const claudeMcp = JSON.parse(fs.readFileSync(path.join(repoRoot, 'claude', 'mcp.json'), 'utf8'));
+    assert.equal(claudeMcp.mcpServers?.probe?.command, 'node');
+    assert.deepEqual(claudeMcp.mcpServers?.probe?.args, ['${CLAUDE_PLUGIN_ROOT}/modules/shared/agy-probe-launcher.mjs', 'mcp']);
+    assert.ok(claudeMcp.mcpServers?.vision, 'claude/mcp.json must preserve vision server');
+  } finally {
+    if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
+    else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
+    if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
+    else process.env.FILA_BUILD_DIR = prevFila;
+    if (prevProbeEnv === undefined) delete process.env.AGY_PROBE_BIN;
+    else process.env.AGY_PROBE_BIN = prevProbeEnv;
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+    fs.rmSync(tmpProbe, { recursive: true, force: true });
   }
 });

@@ -15,7 +15,8 @@ export function processPreToolUse(payload = {}) {
   if (!hit) return null;
 
   const name = path.basename(String(payload.cwd || '')).replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 48) || 'build';
-  const prefix = `node "${FILA_EXEC}" --nome ${name} --tipo ${hit.tipo} --peso ${hit.peso} --`;
+  const gpuFlag = hit.gpu ? ' --gpu' : '';
+  const prefix = `node "${FILA_EXEC}" --nome ${name} --tipo ${hit.tipo} --peso ${hit.peso}${gpuFlag} --`;
   const reason = resolveLanguage() === 'en'
     ? `[agy-toolkit] "${hit.tool}" must go through the build queue. Run it again with this prefix right before the heavy command only, leaving the rest as is: ${prefix} <command>. Use timeout 600000 or run in the background: it may wait for a slot. If the queue makes no sense here, put [no-queue] in a comment.`
     : `[agy-toolkit] "${hit.tool}" precisa passar pela fila de build. Rode de novo com este prefixo só antes do comando pesado, deixando o resto igual: ${prefix} <comando>. Use timeout 600000 ou segundo plano: pode esperar vaga. Se a fila não fizer sentido aqui, ponha [sem-fila] num comentário.`;

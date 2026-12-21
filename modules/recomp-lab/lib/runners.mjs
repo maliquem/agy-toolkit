@@ -246,16 +246,25 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
     nome: queueOpts.name || path.basename(cwd) || 'recomp-lab',
     tipo: queueOpts.tipo,
     peso: queueOpts.peso,
+    gpu: queueOpts.gpu,
     sozinho: Boolean(queueOpts.sozinho),
     cmd: fullCmd,
     waitTimeoutMs: timeoutMs,
     signal: runtimeOpts.signal,
   });
 
+  const throttleEnv = slot.ramThrottled
+    ? {
+        CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || '2',
+        CMAKE_BUILD_PARALLEL_LEVEL: process.env.CMAKE_BUILD_PARALLEL_LEVEL || '2',
+      }
+    : undefined;
+
   let run;
   try {
     run = await runSpawnAsync(cmd, cmdArgs, {
       cwd,
+      env: throttleEnv,
       timeout: timeoutMs,
       signal: runtimeOpts.signal,
       onSpawn: (pid) => slot.setChildPid(pid),
@@ -284,6 +293,7 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
     cwd,
     viaFila: false,
     queueMode: 'builtin',
+    ramThrottled: Boolean(slot.ramThrottled),
     totalLines: parsed.totalLines,
     logPath,
     errors,
@@ -304,6 +314,7 @@ export async function buildAndTest(args = {}, runtimeOpts = {}) {
       name: args.name || path.basename(cwd),
       peso: args.peso,
       tipo: args.tipo,
+      gpu: args.gpu,
       sozinho: Boolean(args.sozinho),
     }, runtimeOpts);
   }
@@ -311,6 +322,7 @@ export async function buildAndTest(args = {}, runtimeOpts = {}) {
   const inferred = inferJobWeightAndType([cmd, ...cmdArgs].join(' '), {
     peso: args.peso,
     tipo: args.tipo,
+    gpu: args.gpu,
     sozinho: Boolean(args.sozinho),
   });
   const pwshArgs = buildFilaCommandArgs({
@@ -410,7 +422,7 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
       name: args.name || `smoke-${porta}`,
       ambiente: 'nenhum',
       tipo: 'Jogo',
-      peso: 1,
+      peso: 2,
       resumo: false,
       command: 'python',
       args: pyArgs,
@@ -422,7 +434,8 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
     const slot = await acquireQueueSlot({
       nome: args.name || `smoke-${porta}`,
       tipo: 'Jogo',
-      peso: 1,
+      peso: 2,
+      gpu: true,
       cmd: `python ${pyArgs.join(' ')}`,
       waitTimeoutMs: timeoutMs,
       signal: runtimeOpts.signal,

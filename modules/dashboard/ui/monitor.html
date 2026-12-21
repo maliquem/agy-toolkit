@@ -1818,6 +1818,8 @@
         { id: 'rg', label: 'ripgrep (rg)', ok: true, detailCode: 'ready', detail: 'Ready' },
         { id: 'fd', label: 'fd-find (fd)', ok: true, detailCode: 'ready', detail: 'Ready' },
         { id: 'ripwire', label: 'ripwire', ok: mode !== 'missing', detailCode: mode === 'missing' ? 'missing' : 'ripwire_ready', detail: mode === 'missing' ? 'Missing' : 'Lean MCP (11 tools)' },
+        { id: 'agy-vision', label: 'agy-vision', ok: mode !== 'missing', detailCode: mode === 'missing' ? 'missing' : 'ready', detail: mode === 'missing' ? 'Missing' : 'Ready' },
+        { id: 'agy-probe', label: 'agy-probe', ok: mode !== 'missing', detailCode: mode === 'missing' ? 'missing' : 'ready', detail: mode === 'missing' ? 'Missing' : 'Ready' },
         { id: 'ffmpeg', label: 'ffmpeg', ok: mode !== 'missing', detailCode: mode === 'missing' ? 'missing' : 'ready', detail: mode === 'missing' ? 'Missing' : 'Ready' },
         { id: 'pillow', label: 'Python + Pillow', ok: mode !== 'missing', detailCode: mode === 'missing' ? 'pillow_missing' : 'pillow_ready', detail: mode === 'missing' ? 'Pillow not installed' : 'Pillow 13.0.0' },
         { id: 'ai-memory', label: 'ai-memory hooks', ok: true, detailCode: 'hooks_valid', detail: 'Valid flat format' },
@@ -1860,7 +1862,7 @@
           toggles: baseToggles,
           settings: baseSettings,
           onboarding,
-          queue: { usedPoints: 0, maxPoints: 4, paused: false, running: [], waiting: [] },
+          queue: { usedPoints: 0, maxPoints: 4, gpuUsed: 0, gpuCapacity: 1, freeRamMb: 12400, totalRamMb: 32768, paused: false, running: [], waiting: [] },
           subagents: { available: true, count: 0, items: [] },
           backgroundTasks: { available: true, count: 0, items: [] },
           power: { activePlan: 'Balanced', perfActive: false, perfState: null },
@@ -2036,19 +2038,19 @@
         onboarding,
         queue: mode === 'long'
           ? {
-              usedPoints: 4, maxPoints: 4, paused: false,
+              usedPoints: 4, maxPoints: 4, gpuUsed: 1, gpuCapacity: 1, freeRamMb: 6420, totalRamMb: 32768, paused: false,
               running: [
-                { nome: 'ShadowHearts-gs-vulkan-release-build', tipo: 'Build', peso: 2, pid: 18420, cmd: 'cmake --build build-dev --config Release --target ps2_gs_vulkan_backend', inicio: new Date(now - 95000).toISOString() },
-                { nome: 'BoF4-smoke-capture', tipo: 'Game', peso: 2, pid: 21044, cmd: 'python jogo.py --porta 4377 --exe bof4_recomp.exe roteiro', inicio: new Date(now - 24000).toISOString() },
+                { nome: 'ShadowHearts-gs-vulkan-release-build', tipo: 'Build', peso: 2, gpu: false, pid: 18420, cmd: 'cmake --build build-dev --config Release --target ps2_gs_vulkan_backend', inicio: new Date(now - 95000).toISOString() },
+                { nome: 'BoF4-smoke-capture', tipo: 'Game', peso: 2, gpu: true, pid: 21044, cmd: 'python jogo.py --porta 4377 --exe bof4_recomp.exe roteiro', inicio: new Date(now - 24000).toISOString() },
               ],
               waiting: [
-                { nome: 'Prisma-cargo-test', tipo: 'Test', peso: 2, pid: 22910, cmd: 'cargo test --workspace --release', inicio: new Date(now - 12000).toISOString() },
+                { nome: 'Prisma-cargo-test', tipo: 'Test', peso: 2, gpu: false, pid: 22910, cmd: 'cargo test --workspace --release', inicio: new Date(now - 12000).toISOString() },
               ],
             }
           : {
-              usedPoints: 2, maxPoints: 4, paused: false,
+              usedPoints: 2, maxPoints: 4, gpuUsed: 0, gpuCapacity: 1, freeRamMb: 12400, totalRamMb: 32768, paused: false,
               running: [
-                { nome: 'ShadowHearts-build', tipo: 'Build', peso: 2, pid: 14820, cmd: 'cmake --build build-dev --target shadow_hearts', inicio: new Date(now - 48000).toISOString() },
+                { nome: 'ShadowHearts-build', tipo: 'Build', peso: 2, gpu: false, pid: 14820, cmd: 'cmake --build build-dev --target shadow_hearts', inicio: new Date(now - 48000).toISOString() },
               ],
               waiting: [],
             },
@@ -2752,6 +2754,9 @@
         state.domSig.env = envSig;
         const queuePillCls = qData.paused ? 'pill-warn' : (qData.usedPoints > 0 ? 'pill-ok' : 'pill-muted');
         const queuePillTxt = qData.paused ? t.queuePaused : `${qData.usedPoints || 0}/${qData.maxPoints || 4} pts`;
+        const gpuUsed = qData.gpuUsed ?? 0;
+        const gpuCap = qData.gpuCapacity ?? 1;
+        const ramGb = Number.isFinite(qData.freeRamMb) ? `${(qData.freeRamMb / 1024).toFixed(1)} GB` : '';
         const queueSub = runningProcs.length || waitingProcs.length
           ? t.queueRunning(runningProcs.length, waitingProcs.length)
           : t.queueFree;
@@ -2761,6 +2766,7 @@
           const bits = [];
           if (p.tipo) bits.push(p.tipo);
           bits.push(`${p.peso || 1}pt`);
+          if (p.gpu) bits.push('GPU');
           if (p.pid) bits.push(`PID ${p.pid}`);
           const rel = fmtRelTime(p.inicio);
           if (rel) bits.push(rel);
@@ -2855,7 +2861,11 @@
                 <div class="status-label">${esc(t.queueLabel)}</div>
                 <div class="status-sub">${esc(queueSub)}</div>
               </div>
-              <span class="pill ${queuePillCls}">${esc(queuePillTxt)}</span>
+              <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end">
+                <span class="pill ${queuePillCls}">${esc(queuePillTxt)}</span>
+                <span class="pill ${gpuUsed > 0 ? 'pill-cyan' : 'pill-muted'}">GPU ${gpuUsed}/${gpuCap}</span>
+                ${ramGb ? `<span class="pill ${qData.freeRamMb < 1536 ? 'pill-warn' : 'pill-muted'}">RAM ${esc(ramGb)}</span>` : ''}
+              </div>
             </div>
             ${procsHtml}
           </div>

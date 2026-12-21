@@ -26,6 +26,8 @@ import {
 } from '../../shared/settings.mjs';
 import { resolvePythonBin } from '../../shared/python.mjs';
 import { resolvePwshBin as resolveSharedPwshBin } from '../../shared/ps_resolve.mjs';
+import { resolveAgyVisionBin } from '../../shared/agy-vision-launcher.mjs';
+import { resolveAgyProbeBin } from '../../shared/agy-probe-launcher.mjs';
 import { DEFAULT_CONFIG as MEDIA_DEFAULTS } from '../../media-slim/lib/media.mjs';
 import { DEFAULT_USER_CONFIG as ROUTER_DEFAULTS, normalizeRouterTier } from '../../model-router/lib/catalog.mjs';
 import { DEFAULT_CONFIG as CACHE_DEFAULTS } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
@@ -608,6 +610,8 @@ export async function getSystemHealth(force = false) {
     probeBinAsync('ripwire', win ? ['ripwire.exe', 'ripwire'] : ['ripwire'], ripwireCands, ['--version'], force),
     checkPythonPillowAsync(force),
   ]);
+  const agyVision = resolveAgyVisionBin({ bypassCache: force });
+  const agyProbe = resolveAgyProbeBin({ bypassCache: force });
   const aiMem = checkAiMemoryHooks();
   const rtk = checkRtkConfig();
 
@@ -615,6 +619,8 @@ export async function getSystemHealth(force = false) {
     { id: 'rg', label: 'ripgrep (rg)', ok: Boolean(rg), detailCode: rg ? 'ready' : 'missing', detail: rg ? 'Pronto' : 'Não encontrado' },
     { id: 'fd', label: 'fd-find (fd)', ok: Boolean(fd), detailCode: fd ? 'ready' : 'missing', detail: fd ? 'Pronto' : 'Não encontrado' },
     { id: 'ripwire', label: 'ripwire', ok: Boolean(ripwire), detailCode: ripwire ? 'ripwire_ready' : 'missing', detail: ripwire ? 'MCP enxuto (11 tools)' : 'Ausente' },
+    { id: 'agy-vision', label: 'agy-vision', ok: Boolean(agyVision), detailCode: agyVision ? 'ready' : 'missing', detail: agyVision ? 'Pronto' : 'Ausente' },
+    { id: 'agy-probe', label: 'agy-probe', ok: Boolean(agyProbe), detailCode: agyProbe ? 'ready' : 'missing', detail: agyProbe ? 'Pronto' : 'Ausente' },
     { id: 'ffmpeg', label: 'ffmpeg', ok: Boolean(ffmpeg), detailCode: ffmpeg ? 'ready' : 'missing', detail: ffmpeg ? 'Pronto' : 'Não encontrado' },
     { id: 'pillow', label: 'Python + Pillow', ok: pillow.ok, detailCode: pillow.detailCode, detail: pillow.detail },
     { id: 'ai-memory', label: 'ai-memory hooks', ok: aiMem.ok, detailCode: aiMem.detailCode, detail: aiMem.detail },
@@ -716,12 +722,15 @@ export function buildDiagnosticsText(snap) {
 
   const clSrv = snap.carbonLoop?.server || {};
   const clPublic = clSrv.publicUrl ? redactSecrets(clSrv.publicUrl) : 'none';
+  const ramPart = Number.isFinite(snap.queue?.freeRamMb)
+    ? `, freeRam=${snap.queue.freeRamMb}${Number.isFinite(snap.queue?.totalRamMb) ? `/${snap.queue.totalRamMb}` : ''} MB`
+    : '';
   const lines = [
     `AGY Toolkit Diagnostics`,
     `Version: ${version} | Node: ${process.version} | OS: ${process.platform} ${os.release()} (${os.arch()})`,
     `Language: ${snap.language} (setting: ${snap.languageSetting})`,
     `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}`,
-    `Queue: ${snap.queue?.usedPoints ?? 0}/${snap.queue?.maxPoints ?? 4} pts (paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0})`,
+    `Queue: ${snap.queue?.usedPoints ?? 0}/${snap.queue?.maxPoints ?? 4} pts, GPU ${snap.queue?.gpuUsed ?? 0}/${snap.queue?.gpuCapacity ?? 1} (paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0}${ramPart})`,
     `Power: ${snap.power?.activePlan || 'unknown'} (perfActive=${Boolean(snap.power?.perfActive)})`,
     `Carbon Loop: ${clSrv.online ? 'online' : 'offline'} (backend=${clSrv.execBackend || 'none'}, lsBridgeReady=${Boolean(clSrv.lsBridgeReady)}, allowedRepos=${clSrv.allowedReposCount ?? 0}, publicUrl=${clPublic})`,
     `Session Metrics (${snap.metrics?.sessionsAnalyzed ?? 0} recent): cacheHit=${snap.metrics?.cacheHitPct ?? 'n/a'}%, turns/10ops=${snap.metrics?.turnsPer10Actions ?? 'n/a'}, stalls>60s=${snap.metrics?.stallsOver60s ?? 0} (${snap.metrics?.stallPct ?? 0}%), avgToolOut=${snap.metrics?.avgToolReturnLabel || '0 B'}`,
@@ -816,6 +825,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     nome: String(p?.nome || p?.name || 'process').slice(0, 80),
     tipo: String(p?.tipo || '').slice(0, 24),
     peso: Number(p?.peso) || 1,
+    gpu: Boolean(p?.gpu),
     pid: Number(p?.pid) || null,
     prioridade: Boolean(p?.prioridade),
     cmd: redactSecrets(String(p?.cmd || '')).slice(0, 140),
@@ -848,6 +858,10 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     queue: {
       usedPoints: queue.usedPoints ?? 0,
       maxPoints: queue.capacity ?? 4,
+      gpuUsed: queue.gpuUsed ?? 0,
+      gpuCapacity: queue.gpuCapacity ?? 1,
+      freeRamMb: queue.freeRamMb ?? null,
+      totalRamMb: queue.totalRamMb ?? null,
       paused: Boolean(queue.paused),
       running: sanitizedRunning,
       waiting: sanitizedWaiting,
