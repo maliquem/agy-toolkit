@@ -66,7 +66,7 @@ if (-not $Yes -and [Environment]::UserInteractive) {
 
 Write-Host "[uninstall] $($T.Stopping)"
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match '\\.gemini\\config\\plugins\\agy-toolkit\\' } |
+    Where-Object { $_.CommandLine -match '[\\/]\.gemini[\\/]config[\\/]plugins[\\/]agy-toolkit[\\/]' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 350
 

@@ -19,19 +19,19 @@ Aceita opcionalmente `<base>` (commit/ref base) como argumento.
 - **Exclusões de ruído no diff:** `:(exclude)*lock*`, `:(exclude)build*`, `:(exclude)target`, `:(exclude)_deps`, `:(exclude)vendor`, `:(exclude)third_party`, código gerado e binários.
 - **Pré-check determinístico (`agy-toolkit_code` / `ripwire`):** quando o repositório for suportado, rodar `quality_delta`, `affected` (nos arquivos alterados) e `doc_drift`; anexar a saída **bruta** (sem interpretações nem desculpas da sessão).
 - **Pedido original da usuária:** copiar literal, sem resumir.
-- **Linguagens e UI no diff** (`git diff --name-only` + arquivos novos relevantes no modo worktree):
+- **Linguagens e Superfície Visual/L10N no diff** (`git diff --name-only` + arquivos novos relevantes no modo worktree):
   - `.rs` → `rust.md`; `.c`/`.h` → `c.md`; `.cpp`/`.hpp`/`.cc`/`.cxx` → `cpp.md`; `.js`/`.mjs`/`.cjs`/`.ts`/`.tsx` → `js-ts.md`; `.py` → `python.md`; `.ps1`/`.psm1` → `powershell.md`.
-  - Se o diff tocar UI/HTML/CSS/layout: marcar `UI_TOUCHED=sim` (exige evidência de conferência visual por subagente).
+  - Se o diff tocar UI/HTML/CSS/Direct2D/GPUI/HUD, renderização/shaders/GPU/FMV de recomp ou localização/VWF/fontes/scripts/texturas (`.SF2`/`.TSF`): marcar `VISUAL_L10N_TOUCHED=sim` (`UI_TOUCHED=sim` legado; exige evidência concreta de auditoria `agy-vision` + verificação multimodal pelo subagente `Visual QA Inspector`).
 
 ## 2. Revisor (subagente de contexto limpo do mesmo modelo e esforço)
 
 Toda sessão mestre que alterar arquivos abre **este único subagente** `research` de contexto limpo antes de encerrar, chamando `invoke_subagent` com `TypeName: "research"`, **`Model: "inherit"` (mesmo modelo e esforço da sessão mestre)** e `Role: "Clean Code Reviewer"` — recebe os achados de volta na própria sessão mestre, corrige todos os pontos confirmados em 1 passagem anti-loop e re-roda `build_and_test` na própria sessão mestre, evitando abrir 3 sessões separadas por tarefa.
-(Exceções de proteção de cota no `model-router`: se a sessão pai for **Carbon / Orchestrator**, `/analise` nunca herda Carbon — roteia para `Gemini Helium (XHigh)` por padrão ou `Gemini Neon (XHigh)` em sistemas críticos/segurança; se a sessão mestre for Claude com cota esgotada, faz fallback seguro para `Gemini Helium (XHigh)` / `Gemini Neon (XHigh)`.)
-O brief leva **só isto**, nunca o resumo nem as justificativas de quem implementou:
+(Exceções de proteção de cota no `model-router`: se a sessão pai for **Carbon / Orchestrator**, `/analise` nunca herda Carbon — roteia para `Gemini Neon (High)` por padrão ou `Gemini Neon (XHigh)` em sistemas críticos/segurança; se a sessão mestre for Claude com cota esgotada, faz fallback seguro para `Gemini Neon (High)` / `Gemini Neon (XHigh)`.)
+O brief leva **só isto**, nunca o resumo nem as justificativas de quem implementou (quando o pedido/orquestrador vier em inglês, enviar o brief e responder integralmente em inglês com `APPROVED — 0 findings`, `"Spec Compliance"`, `"Code Quality"`, `"Not Evaluated"` e status `fixed` / `false_positive` / `not_fixed`; em sessões interativas em português, manter `APROVADO — 0 pontos` e `corrigido` / `falso` / `não corrigido`):
 
 ```text
 /analise — post-session / pre-merge / post-commit review (ponytail-review).
-Repositório: <raiz> | Branch: <branch> | Diff: <HEAD+worktree | base..HEAD> | UI tocada: <sim|não>
+Repositório: <raiz> | Branch: <branch> | Diff: <HEAD+worktree | base..HEAD> | Superfície Visual/L10N (UI/render/L10N): <sim|não>
 Diff salvo em: <Artifact Directory Path>/scratch/analise-diff.patch
 Resumo de arquivos (--stat):
 <saída de git diff --stat + arquivos novos se worktree>
@@ -48,15 +48,15 @@ Instruções:
 3. Use o pré-check ripwire (se presente) como pista verificável no código real.
 4. Regras: só leitura (não altere arquivos/git, não rode build, não abra subagentes nem chame /analise). Comentário `shortcut:` ou `ponytail:` só dispensa um ponto se o limite declarado for real e ainda não estiver ultrapassado. Todo achado exige `arquivo::função` (ou `arquivo:linha`), severidade (`Must`/`Should`/`Nice`) e caso concreto de falha — sem gosto pessoal nem preocupações vagas.
 5. Saída:
-   - Se 0 pontos nas duas partes: responda apenas `APROVADO — 0 pontos` + 1 linha com o que foi conferido.
-   - Senão, duas partes: "Fez o que ela pediu" (falta, parcial, a mais, errado; se UI tocada=sim, conferir evidência de verificação visual) e "Qualidade" (ponytail-review por Must/Should/Nice).
-   - No fim, "Não julgado": o que ficou de fora, 1 linha por item + motivo.
+   - Se 0 pontos nas duas partes: responda apenas `APROVADO — 0 pontos` (ou `APPROVED — 0 findings` em inglês) + 1 linha com o que foi conferido.
+   - Senão, duas partes: "Fez o que ela pediu" / "Spec Compliance" (falta, parcial, a mais, errado; se Superfície Visual/L10N=sim, exigir evidência concreta de `agy-vision` + subagente `Visual QA Inspector`) e "Qualidade" / "Code Quality" (ponytail-review por Must/Should/Nice).
+   - No fim, "Não julgado" / "Not Evaluated": o que ficou de fora, 1 linha por item + motivo.
    - Se o relatório passar de ~80 linhas (diff grande ou >8 achados), grave o texto completo em <Artifact Directory Path>/scratch/analise-<branch>.md e devolva resumo compacto com todos os IDs, severidades e o caminho do arquivo.
 ```
 
 ## 3. Corrigir (esta sessão)
 
-- Se o revisor retornar `APROVADO — 0 pontos`: encerrar e reportar em 1 linha.
+- Se o revisor retornar `APROVADO — 0 pontos` ou `APPROVED — 0 findings`: encerrar e reportar em 1 linha.
 - Conferir cada ponto no código real. Corrigir **TODOS** os confirmados (não só os `Must` e sem perguntar qual); exceção apenas para refactor especulativo fora de escopo que arrisque regressão (registrar em `não corrigido` com motivo objetivo).
 - `falta` e `parcial` da parte "Fez o que ela pediu" se implementam agora — nunca viram "fica para depois" (salvo corte já aprovado pela usuária ou bloqueio real já avisado).
 - Para cada bug lógico confirmado, adicionar teste pequeno de regressão quando o projeto tiver suíte.
@@ -66,4 +66,4 @@ Instruções:
 
 ## 4. Relatório
 
-Uma linha por ponto: `corrigido (<commit ou worktree>)`, `falso (<por quê>)` ou `não corrigido (<por quê>)`, mais o que foi decidido nos itens de "Não julgado".
+Uma linha por ponto: `corrigido (<commit ou worktree>)`, `falso (<por quê>)` ou `não corrigido (<por quê>)` — em contrato inglês do Orquestrador: `fixed (<commit or worktree>)`, `false_positive (<reason>)` ou `not_fixed (<reason>)` — mais o que foi decidido nos itens de `"Não julgado"` / `"Not Evaluated"`.
