@@ -32,13 +32,23 @@ import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
 import { resolvePythonBin } from '../../shared/python.mjs';
 import { VALID_MODEL_IDS } from '../../model-router/lib/catalog.mjs';
 import {
+  controlCarbonLoop,
   enableTailscaleFunnel,
+  getCarbonLoopSnapshot,
   inspectTailscaleStatus,
   isFunnelActiveForPort,
   loadCarbonLoopConfig,
   resolvePublicUrl,
   saveCarbonLoopConfig,
 } from '../lib/carbon_loop.mjs';
+import {
+  getGithubEcosystemStatus,
+  resetGithubUpdaterCache,
+  syncToolkitToInstalledPlugin,
+  updateGithubRepos,
+} from '../lib/github_updater.mjs';
+import { buildWorkspaceSnapshot, processSessionStart } from '../../shared/hooks/session-start.mjs';
+import { acquireQueueSlot } from '../../recomp-lab/lib/queue.mjs';
 import { extractOpenBackgroundTasks, getRuntimeActivity } from '../lib/runtime.mjs';
 import { getTranscriptMetrics, parseTranscriptText } from '../lib/transcript_metrics.mjs';
 import { readLatestContextMetrics } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
@@ -1751,4 +1761,429 @@ test('18. Phase 4: inspectTailscaleStatus runs status/funnel concurrently & inst
       assert.match(ps51.stdout, /OK/);
     }
   }
+});
+
+test('19. AGY Toolkit 2.0: 12 toggles, goldQualityMode, autoCleanPolicy, cleanedHistory, apply_preset & reset_quota_fallback', async () => {
+  const tmp = makeTempDir('agy-v2-');
+  const prevCfg = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  const prevData = process.env.AGY_TOOLKIT_DATA_DIR;
+  const prevOrchData = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  const prevDisableTs = process.env.AGY_DISABLE_TAILSCALE_PROBE;
+
+  const clDir = path.join(tmp, 'carbon-loop');
+  fs.mkdirSync(clDir, { recursive: true });
+  process.env.AGY_TOOLKIT_CONFIG_DIR = tmp;
+  process.env.AGY_TOOLKIT_DATA_DIR = tmp;
+  process.env.AGY_ORCHESTRATOR_DATA_DIR = clDir;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+  process.env.AGY_DISABLE_TAILSCALE_PROBE = '1';
+
+  try {
+    // 1. All 12 toggles exist and default to true
+    const initToggles = getToggleStates();
+    const expectedIds = [
+      'gold-quality',
+      'model-router',
+      'auto-analise',
+      'evidence-gate',
+      'visual-qa',
+      'auto-clean-carbon',
+      'clean-ide-sessions',
+      'repo-brain',
+      'ram-guard',
+      'media-slim',
+      'cache-guard',
+      'inbox',
+    ];
+    for (const id of expectedIds) {
+      assert.equal(initToggles[id]?.enabled, true, `toggle ${id} must default to true`);
+    }
+
+    // 2. gold-quality syncs both agy-toolkit.json and carbon-loop/config.json
+    setToggleState('gold-quality', false);
+    assert.equal(loadToolkitSettings().goldQuality, false);
+    assert.equal(loadToolkitSettings().goldQualityMode, 'prototype');
+    assert.equal(loadCarbonLoopConfig(clDir).goldQuality, false);
+    assert.equal(loadCarbonLoopConfig(clDir).goldQualityMode, 'prototype');
+
+    // Portuguese aliases normalize properly
+    setQuickSetting('goldQualityMode', 'equilibrado');
+    assert.equal(getQuickSettings().goldQualityMode, 'balanced');
+    assert.equal(loadToolkitSettings().goldQuality, true);
+    assert.equal(loadCarbonLoopConfig(clDir).goldQualityMode, 'balanced');
+
+    setQuickSetting('goldQualityMode', 'ouro');
+    assert.equal(getQuickSettings().goldQualityMode, 'gold');
+    assert.throws(() => setQuickSetting('goldQualityMode', 'bronze'), /Invalid value for goldQualityMode/);
+
+    // Partial patches stay paired & save_carbon_config syncs goldQualityMode to agy-toolkit.json
+    saveToolkitSettings({ goldQuality: false });
+    assert.equal(loadToolkitSettings().goldQualityMode, 'prototype');
+    saveToolkitSettings({ goldQuality: true });
+    assert.equal(loadToolkitSettings().goldQualityMode, 'gold');
+    await runDashboardAction('save_carbon_config', { carbonConfig: { goldQualityMode: 'balanced' } });
+    assert.equal(loadToolkitSettings().goldQualityMode, 'balanced');
+    assert.equal(loadCarbonLoopConfig(clDir).goldQualityMode, 'balanced');
+
+    // 3. repo-brain toggles both enableRepoBrain & enablePreFlightPack
+    setToggleState('repo-brain', false);
+    assert.equal(loadCarbonLoopConfig(clDir).enableRepoBrain, false);
+    assert.equal(loadCarbonLoopConfig(clDir).enablePreFlightPack, false);
+    assert.equal(getToggleStates()['repo-brain'].enabled, false);
+
+    // 4. autoCleanPolicy syncs autoCleanCompleted
+    setQuickSetting('autoCleanPolicy', 'manual');
+    assert.equal(getQuickSettings().autoCleanPolicy, 'manual');
+    assert.equal(loadCarbonLoopConfig(clDir).autoCleanCompleted, false);
+    assert.equal(getToggleStates()['auto-clean-carbon'].enabled, false);
+
+    setToggleState('auto-clean-carbon', true);
+    assert.equal(getQuickSettings().autoCleanPolicy, 'immediate');
+    assert.throws(() => setQuickSetting('autoCleanPolicy', 'never'), /Invalid autoCleanPolicy/);
+
+    // 5. minFreeRamMb and allowCarbonOnExplicitRequest validation
+    setQuickSetting('minFreeRamMb', 2048);
+    assert.equal(getQuickSettings().minFreeRamMb, 2048);
+    assert.throws(() => setQuickSetting('minFreeRamMb', 128), /Invalid value for minFreeRamMb/);
+    setQuickSetting('allowCarbonOnExplicitRequest', false);
+    assert.equal(getQuickSettings().allowCarbonOnExplicitRequest, false);
+
+    // 6. apply_preset atomically sets all flags
+    const protoRes = await runDashboardAction('apply_preset', { preset: 'prototipo' });
+    assert.equal(protoRes.ok, true);
+    assert.equal(protoRes.toggles['gold-quality'].enabled, false);
+    assert.equal(protoRes.toggles['auto-analise'].enabled, false);
+    assert.equal(protoRes.toggles['evidence-gate'].enabled, false);
+    assert.equal(protoRes.toggles['visual-qa'].enabled, false);
+    assert.equal(protoRes.toggles['ram-guard'].enabled, false);
+    assert.equal(protoRes.settings.goldQualityMode, 'prototype');
+    assert.equal(protoRes.settings.maxTier, 3);
+
+    const recompRes = await runDashboardAction('apply_preset', { preset: 'recomp_qa' });
+    assert.equal(recompRes.toggles['gold-quality'].enabled, true);
+    assert.equal(recompRes.toggles['visual-qa'].enabled, true);
+    assert.equal(recompRes.settings.autoCleanPolicy, 'keep3');
+    assert.equal(recompRes.settings.minFreeRamMb, 2048);
+    assert.equal(recompRes.settings.maxTier, 4);
+
+    await assert.rejects(() => runDashboardAction('apply_preset', { preset: 'unknown' }), /Unknown preset/);
+    await assert.rejects(() => runDashboardAction('apply_preset', { preset: 'constructor' }), /Unknown preset/);
+
+    // Pre-validation prevents partial preset mutation if carbon-loop/config.json is corrupt
+    const tkBeforeCorrupt = fs.readFileSync(path.join(tmp, 'agy-toolkit.json'), 'utf8');
+    const clCfgPath = path.join(clDir, 'config.json');
+    const clBeforeCorrupt = fs.readFileSync(clCfgPath, 'utf8');
+    fs.writeFileSync(clCfgPath, '{bad json', 'utf8');
+    await assert.rejects(() => runDashboardAction('apply_preset', { preset: 'prototipo' }));
+    assert.equal(fs.readFileSync(path.join(tmp, 'agy-toolkit.json'), 'utf8'), tkBeforeCorrupt);
+    fs.writeFileSync(clCfgPath, clBeforeCorrupt, 'utf8');
+
+    // 7. reset_quota_fallback clears claudeQuotaExhausted
+    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, claudeQuotaExhausted: true }), 'utf8');
+    assert.equal(getQuickSettings().claudeQuotaExhausted, true);
+    const resetRes = await runDashboardAction('reset_quota_fallback');
+    assert.equal(resetRes.claudeQuotaExhausted, false);
+    assert.equal(resetRes.settings.claudeQuotaExhausted, false);
+
+    // 8. Offline clear records removed terminal cycles into cleanedHistory and increments cleanedTotal (with secret redaction)
+    fs.writeFileSync(
+      path.join(clDir, 'state.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        cleanedTotal: 2,
+        cleanedHistory: [],
+        cycles: [
+          {
+            id: 'cyc_done_1',
+            title: 'Task sk-secret1234567890abcdef',
+            repo: 'C:\\src\\demo',
+            repoName: 'demo',
+            executorModel: 'gemini-4-neon-high',
+            status: 'approved',
+            iteration: 1,
+            maxIterations: 3,
+            rounds: [{ iteration: 1, review: { summary: 'Bearer tok_secret_987654321 ok' } }],
+            updatedAt: new Date().toISOString(),
+          },
+          {
+            id: 'cyc_keep_1',
+            title: 'Active task',
+            repo: 'C:\\src\\demo',
+            repoName: 'demo',
+            status: 'paused',
+            iteration: 1,
+            maxIterations: 3,
+            rounds: [],
+          },
+        ],
+      }),
+      'utf8',
+    );
+    const clr = await controlCarbonLoop('clear');
+    assert.equal(clr.removed, 1);
+    assert.equal(clr.remaining, 1);
+    assert.equal(clr.cleanedTotal, 3);
+    const clSnap = await getCarbonLoopSnapshot();
+    assert.equal(clSnap.cleanedTotal, 3);
+    assert.equal(clSnap.cleanedHistory.length, 1);
+    assert.ok(!clSnap.cleanedHistory[0].title.includes('sk-secret1234567890abcdef'));
+    assert.ok(!clSnap.cleanedHistory[0].summary.includes('tok_secret_987654321'));
+
+    // 9. MCP server tools/list exposes all 12 toggles & new actions
+    const listProc = spawnSync(process.execPath, [ROUTER_SERVER], {
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n',
+      encoding: 'utf8',
+      timeout: 10000,
+      env: { ...process.env, AGY_TOOLKIT_CONFIG_DIR: tmp, AGY_ORCHESTRATOR_DATA_DIR: clDir },
+    });
+    assert.equal(listProc.status, 0, listProc.stderr);
+    const tools = JSON.parse(listProc.stdout.trim()).result.tools;
+    const toggleTool = tools.find((t) => t.name === 'monitor_toggle');
+    assert.equal(toggleTool.inputSchema.properties.target.enum.length, 12);
+    const actionTool = tools.find((t) => t.name === 'monitor_action');
+    for (const act of ['apply_preset', 'reset_quota_fallback', 'github_check', 'github_update', 'sync_plugin']) {
+      assert.ok(actionTool.inputSchema.properties.action.enum.includes(act), `missing action ${act}`);
+    }
+  } finally {
+    if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
+    if (prevData === undefined) delete process.env.AGY_TOOLKIT_DATA_DIR;
+    else process.env.AGY_TOOLKIT_DATA_DIR = prevData;
+    if (prevOrchData === undefined) delete process.env.AGY_ORCHESTRATOR_DATA_DIR;
+    else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevOrchData;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    if (prevDisableTs === undefined) delete process.env.AGY_DISABLE_TAILSCALE_PROBE;
+    else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevDisableTs;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('20. github_updater.mjs: mocked git fetch/pull, dirty worktree block, active cycle block & plugin sync', async () => {
+  const tmp = makeTempDir('agy-gh-');
+  const prevRepos = process.env.AGY_GITHUB_UPDATER_REPOS;
+  const prevCfg = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+
+  try {
+    resetGithubUpdaterCache();
+    const repoClean = path.join(tmp, 'agy-toolkit');
+    const repoDirty = path.join(tmp, 'Agy-gemini-orchestrator');
+    const repoBusy = path.join(tmp, 'agy-vision');
+    for (const r of [repoClean, repoDirty, repoBusy]) fs.mkdirSync(r, { recursive: true });
+    fs.mkdirSync(path.join(repoClean, 'modules', 'shared'), { recursive: true });
+    fs.writeFileSync(path.join(repoClean, 'plugin.json'), '{"name":"agy-toolkit"}', 'utf8');
+    fs.writeFileSync(path.join(repoClean, 'modules', 'shared', 'x.mjs'), 'export const x = 1;\n', 'utf8');
+
+    const destPlugin = path.join(tmp, 'installed', 'agy-toolkit');
+    fs.mkdirSync(path.join(destPlugin, 'modules', 'old'), { recursive: true });
+    fs.writeFileSync(path.join(destPlugin, 'modules', 'old', 'stale.mjs'), 'stale', 'utf8');
+
+    process.env.AGY_TOOLKIT_CONFIG_DIR = tmp;
+    process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+    process.env.AGY_GITHUB_UPDATER_REPOS = JSON.stringify([
+      { id: 'agy-toolkit', name: 'agy-toolkit', path: repoClean, isToolkit: true },
+      { id: 'agy-gemini-orchestrator', name: 'Agy-gemini-orchestrator', path: repoDirty },
+      { id: 'agy-vision', name: 'agy-vision', path: repoBusy },
+    ]);
+
+    const pulled = new Set();
+    const mockGit = async (_bin, args, opts) => {
+      const cwd = opts.cwd;
+      const cmd = args.join(' ');
+      if (cmd.startsWith('fetch')) return { stdout: '' };
+      if (cmd === 'rev-parse --abbrev-ref HEAD') return { stdout: 'main\n' };
+      if (cmd === 'rev-parse --short HEAD') return { stdout: pulled.has(cwd) ? 'new9999\n' : 'old1111\n' };
+      if (cmd === 'rev-parse --abbrev-ref @{u}') return { stdout: 'origin/main\n' };
+      if (cmd === 'rev-parse --short @{u}') return { stdout: 'new9999\n' };
+      if (cmd === 'status --porcelain') return { stdout: cwd === repoDirty ? ' M src/cli.mjs\n' : '' };
+      if (cmd === 'rev-list --left-right --count HEAD...@{u}') return { stdout: pulled.has(cwd) ? '0\t0\n' : '0\t2\n' };
+      if (cmd.startsWith('log HEAD..@{u}')) return { stdout: 'new9999 feat: update with Bearer sk-secret1234567890abcdef\n' };
+      if (cmd === 'pull --ff-only') {
+        pulled.add(cwd);
+        return { stdout: 'Updating old1111..new9999\n' };
+      }
+      return { stdout: '' };
+    };
+
+    const st = await getGithubEcosystemStatus({ fetchRemote: true, force: true, execGitFn: mockGit });
+    assert.equal(st.repos.length, 3);
+    assert.equal(st.updatesAvailableCount, 3);
+    assert.equal(st.dirtyReposCount, 1);
+    assert.ok(!st.repos[0].incomingCommits[0].includes('sk-secret1234567890abcdef'));
+
+    const upd = await updateGithubRepos({
+      target: 'all',
+      syncPlugin: true,
+      protectDirty: true,
+      activeRepoPaths: [repoBusy],
+      pluginDestDir: destPlugin,
+      execGitFn: mockGit,
+    });
+    assert.equal(upd.ok, true);
+    const byId = Object.fromEntries(upd.results.map((r) => [r.id, r]));
+    assert.equal(byId['agy-toolkit'].updated, true);
+    assert.equal(byId['agy-toolkit'].fromSha, 'old1111');
+    assert.equal(byId['agy-toolkit'].toSha, 'new9999');
+    assert.equal(byId['agy-gemini-orchestrator'].updated, false);
+    assert.equal(byId['agy-gemini-orchestrator'].skippedReason, 'dirty_worktree');
+    assert.equal(byId['agy-vision'].updated, false);
+    assert.equal(byId['agy-vision'].skippedReason, 'active_cycle');
+
+    // Sync plugin works and refuses self-sync or nested sync
+    const syncRes = syncToolkitToInstalledPlugin({ sourceDir: repoClean, destDir: destPlugin });
+    assert.equal(syncRes.ok, true);
+    assert.equal(fs.existsSync(path.join(destPlugin, 'modules', 'shared', 'x.mjs')), true);
+    assert.equal(fs.existsSync(path.join(destPlugin, 'modules', 'old', 'stale.mjs')), false);
+    assert.throws(() => syncToolkitToInstalledPlugin({ sourceDir: repoClean, destDir: repoClean }), /self-sync/i);
+    assert.throws(() => syncToolkitToInstalledPlugin({ sourceDir: repoClean, destDir: path.join(repoClean, 'nested') }), /self-sync|overlap/i);
+
+    // syncPlugin=false skips plugin sync even when agy-toolkit pulls
+    const destNoSync = path.join(tmp, 'no-sync-dest');
+    pulled.delete(repoClean);
+    const noSyncRes = await updateGithubRepos({
+      target: 'agy-toolkit',
+      syncPlugin: false,
+      pluginDestDir: destNoSync,
+      execGitFn: mockGit,
+    });
+    assert.equal(noSyncRes.syncResult, null);
+    assert.equal(fs.existsSync(destNoSync), false);
+
+    // Failing `git status --porcelain` blocks pull safely (protectDirty) & failing pull sets ok=false
+    pulled.delete(repoClean);
+    const failGit = async (_bin, args, opts) => {
+      const cmd = args.join(' ');
+      if (cmd === 'status --porcelain' && opts.cwd === repoDirty) throw new Error('status lock');
+      if (cmd === 'pull --ff-only' && opts.cwd === repoClean) throw new Error('ff-only failed');
+      return mockGit(_bin, args, opts);
+    };
+    const failUpd = await updateGithubRepos({
+      target: 'all',
+      syncPlugin: false,
+      protectDirty: true,
+      execGitFn: failGit,
+    });
+    assert.equal(failUpd.ok, false);
+    const failById = Object.fromEntries(failUpd.results.map((r) => [r.id, r]));
+    assert.equal(failById['agy-gemini-orchestrator'].skippedReason, 'dirty_check_failed');
+    assert.match(failById['agy-toolkit'].error, /ff-only failed/);
+
+    const dashFailUpd = await runDashboardAction('github_update', {
+      target: 'agy-toolkit',
+      syncPlugin: false,
+      execGitFn: failGit,
+    });
+    assert.equal(dashFailUpd.ok, false);
+
+    // Malformed AGY_GITHUB_UPDATER_REPOS JSON degrades to empty list without crashing
+    process.env.AGY_GITHUB_UPDATER_REPOS = '[malformed json';
+    const badEnvStatus = await getGithubEcosystemStatus({ fetchRemote: false, force: true, execGitFn: mockGit });
+    assert.deepEqual(badEnvStatus.repos, []);
+  } finally {
+    resetGithubUpdaterCache();
+    if (prevRepos === undefined) delete process.env.AGY_GITHUB_UPDATER_REPOS;
+    else process.env.AGY_GITHUB_UPDATER_REPOS = prevRepos;
+    if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('21. session-start.mjs emits quality line and queue.mjs respects ramGuardEnabled & minFreeRamMb settings', async () => {
+  const tmp = makeTempDir('agy-ss-q-');
+  const prevCfg = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  const prevFila = process.env.FILA_BUILD_DIR;
+  const prevMinRam = process.env.FILA_MIN_FREE_RAM_MB;
+  process.env.AGY_TOOLKIT_CONFIG_DIR = tmp;
+  process.env.FILA_BUILD_DIR = path.join(tmp, 'fila');
+  delete process.env.FILA_MIN_FREE_RAM_MB;
+
+  try {
+    const ws = path.join(tmp, 'ws');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'README.md'), '# demo\n', 'utf8');
+
+    saveToolkitSettings({ goldQuality: true, goldQualityMode: 'gold' });
+    assert.match(buildWorkspaceSnapshot(ws), /quality: Gold SOTA \(Anti-MVP active\)/);
+
+    saveToolkitSettings({ goldQuality: true, goldQualityMode: 'balanced' });
+    assert.match(buildWorkspaceSnapshot(ws), /quality: Balanced clean-code/);
+
+    saveToolkitSettings({ goldQuality: false });
+    assert.match(buildWorkspaceSnapshot(ws), /quality: Fast Prototype/);
+    assert.match(buildWorkspaceSnapshot(ws, { settings: { goldQualityMode: 'gold' } }), /quality: Gold SOTA/);
+
+    // sessionSnapshot=false suppresses injection
+    saveToolkitSettings({ sessionSnapshot: false });
+    assert.deepEqual(processSessionStart({ cwd: ws }, { env: {}, publishBridge: false, log: false }), {});
+    saveToolkitSettings({ sessionSnapshot: true });
+
+    // queue.mjs reads ramGuardEnabled=false -> skips RAM throttling even on heavy peso=4
+    saveToolkitSettings({ ramGuardEnabled: false, minFreeRamMb: 4096 });
+    const slotNoGuard = await acquireQueueSlot({
+      peso: 4,
+      cmd: 'cargo build',
+      pollMs: 40,
+      ramGuardGraceMs: 200,
+      freeRamBytesFn: () => 256 * 1024 * 1024,
+    });
+    assert.equal(slotNoGuard.ramThrottled, false);
+    slotNoGuard.release(0);
+
+    // queue.mjs reads minFreeRamMb=2048 when ramGuardEnabled=true
+    saveToolkitSettings({ ramGuardEnabled: true, minFreeRamMb: 2048 });
+    const slotGuarded = await acquireQueueSlot({
+      peso: 4,
+      cmd: 'cargo build',
+      pollMs: 40,
+      ramGuardGraceMs: 60,
+      freeRamBytesFn: () => 1800 * 1024 * 1024,
+    });
+    assert.equal(slotGuarded.ramThrottled, true);
+    slotGuarded.release(0);
+  } finally {
+    if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
+    if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
+    else process.env.FILA_BUILD_DIR = prevFila;
+    if (prevMinRam === undefined) delete process.env.FILA_MIN_FREE_RAM_MB;
+    else process.env.FILA_MIN_FREE_RAM_MB = prevMinRam;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('22. monitor.html & app.html embed NB3 icons, stay under 155 KB budget, and have zero external CDN links', () => {
+  const iconsDir = path.resolve(__dirname, '..', 'ui', 'icons');
+  assert.equal(fs.existsSync(path.join(iconsDir, 'nb3_low_profile_icons.zip')), false);
+  for (const k of ['core', 'gold', 'carbon', 'github', 'router', 'vision']) {
+    const icoPath = path.join(iconsDir, `icon_${k}.jpg`);
+    assert.equal(fs.existsSync(icoPath), true, `missing icon_${k}.jpg`);
+    assert.ok(fs.statSync(icoPath).size > 500);
+  }
+
+  const monitorPath = path.resolve(__dirname, '..', 'ui', 'monitor.html');
+  const monitorHtml = fs.readFileSync(monitorPath, 'utf8');
+  const monitorBytes = Buffer.byteLength(monitorHtml, 'utf8');
+  assert.ok(monitorBytes < 155_000, `monitor.html too large: ${monitorBytes}`);
+  assert.ok(monitorBytes < 145_000, `monitor.html should stay <145KB, got ${monitorBytes}`);
+  assert.ok(monitorHtml.includes('const NB3_ICONS ='));
+  for (const k of ['core', 'gold', 'carbon', 'github', 'router', 'vision']) {
+    assert.ok(monitorHtml.includes(`"${k}":"data:image/jpeg;base64,`) || monitorHtml.includes(`"${k}": "data:image/jpeg;base64,`));
+  }
+  assert.equal(/<(?:script|link|img)\b[^>]+(?:src|href)\s*=\s*["']https?:\/\//i.test(monitorHtml), false);
+  assert.ok(monitorHtml.includes('data-theme-lock'));
+
+  const appPath = path.resolve(__dirname, '..', '..', 'abrir-windows', 'ui', 'app.html');
+  const appHtml = fs.readFileSync(appPath, 'utf8');
+  assert.ok(appHtml.includes('NB3_CORE_ICON'));
+  assert.ok(appHtml.includes('timeoutMs = 20000'));
+  assert.ok(appHtml.includes('res?.isError'));
+  assert.ok(appHtml.includes('themeLockedByUser'));
+  assert.ok(appHtml.includes('data-theme-lock'));
+  assert.equal(/<(?:script|link|img)\b[^>]+(?:src|href)\s*=\s*["']https?:\/\//i.test(appHtml), false);
 });

@@ -8,6 +8,11 @@ const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 export const DEFAULT_TOOLKIT_SETTINGS = Object.freeze({
   language: 'auto', // 'auto' | 'pt-BR' | 'en'
   dismissedOnboarding: false,
+  goldQuality: true,
+  goldQualityMode: 'gold', // 'gold' | 'balanced' | 'prototype'
+  ramGuardEnabled: true,
+  minFreeRamMb: 1536,
+  sessionSnapshot: true,
 });
 
 export function getConfigDir() {
@@ -103,12 +108,41 @@ export function detectSystemLanguage() {
   return 'en';
 }
 
+export function normalizeGoldQualityMode(raw) {
+  const s = String(raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (!s) return null;
+  if (s === 'gold' || s === 'ouro' || s === 'sota' || s === 'max') return 'gold';
+  if (s === 'balanced' || s === 'equilibrado' || s === 'standard') return 'balanced';
+  if (s === 'prototype' || s === 'prototipo' || s === 'fast' || s === 'off') return 'prototype';
+  return null;
+}
+
 export function loadToolkitSettings() {
   const raw = readJsonObjSafe(getToolkitSettingsPath());
   const normLang = normalizeLanguageSetting(raw.language) || 'auto';
+  const goldQuality = raw.goldQuality === undefined ? DEFAULT_TOOLKIT_SETTINGS.goldQuality : Boolean(raw.goldQuality);
+  const normGoldMode = normalizeGoldQualityMode(raw.goldQualityMode);
+  const goldQualityMode = !goldQuality
+    ? 'prototype'
+    : (normGoldMode || DEFAULT_TOOLKIT_SETTINGS.goldQualityMode);
+  const ramGuardEnabled = raw.ramGuardEnabled === undefined ? DEFAULT_TOOLKIT_SETTINGS.ramGuardEnabled : Boolean(raw.ramGuardEnabled);
+  const ramNum = Number(raw.minFreeRamMb);
+  const minFreeRamMb = Number.isInteger(ramNum) && ramNum >= 512 && ramNum <= 8192
+    ? ramNum
+    : DEFAULT_TOOLKIT_SETTINGS.minFreeRamMb;
+  const sessionSnapshot = raw.sessionSnapshot === undefined ? DEFAULT_TOOLKIT_SETTINGS.sessionSnapshot : Boolean(raw.sessionSnapshot);
   return {
     language: normLang,
     dismissedOnboarding: Boolean(raw.dismissedOnboarding),
+    goldQuality,
+    goldQualityMode,
+    ramGuardEnabled,
+    minFreeRamMb,
+    sessionSnapshot,
   };
 }
 
@@ -121,6 +155,9 @@ export function resolveLanguage(preferred) {
 }
 
 export function saveToolkitSettings(patch = {}) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new Error('Toolkit settings patch must be an object.');
+  }
   const cfgPath = getToolkitSettingsPath();
   const current = readJsonObjStrictForWrite(cfgPath);
   if (Object.hasOwn(patch, 'language')) {
@@ -135,6 +172,48 @@ export function saveToolkitSettings(patch = {}) {
       throw new Error('dismissedOnboarding must be a boolean.');
     }
     current.dismissedOnboarding = patch.dismissedOnboarding;
+  }
+  if (Object.hasOwn(patch, 'goldQuality')) {
+    if (typeof patch.goldQuality !== 'boolean') {
+      throw new Error('goldQuality must be a boolean.');
+    }
+    current.goldQuality = patch.goldQuality;
+    if (!Object.hasOwn(patch, 'goldQualityMode')) {
+      if (!patch.goldQuality) {
+        current.goldQualityMode = 'prototype';
+      } else if (normalizeGoldQualityMode(current.goldQualityMode) === 'prototype' || !current.goldQualityMode) {
+        current.goldQualityMode = 'gold';
+      }
+    }
+  }
+  if (Object.hasOwn(patch, 'goldQualityMode')) {
+    const normMode = normalizeGoldQualityMode(patch.goldQualityMode);
+    if (!normMode) {
+      throw new Error(`Unsupported goldQualityMode: ${String(patch.goldQualityMode)} (expected gold, balanced, or prototype).`);
+    }
+    current.goldQualityMode = normMode;
+    if (!Object.hasOwn(patch, 'goldQuality')) {
+      current.goldQuality = normMode !== 'prototype';
+    }
+  }
+  if (Object.hasOwn(patch, 'ramGuardEnabled')) {
+    if (typeof patch.ramGuardEnabled !== 'boolean') {
+      throw new Error('ramGuardEnabled must be a boolean.');
+    }
+    current.ramGuardEnabled = patch.ramGuardEnabled;
+  }
+  if (Object.hasOwn(patch, 'minFreeRamMb')) {
+    const n = Number(patch.minFreeRamMb);
+    if (!Number.isInteger(n) || n < 512 || n > 8192) {
+      throw new Error('minFreeRamMb must be an integer between 512 and 8192.');
+    }
+    current.minFreeRamMb = n;
+  }
+  if (Object.hasOwn(patch, 'sessionSnapshot')) {
+    if (typeof patch.sessionSnapshot !== 'boolean') {
+      throw new Error('sessionSnapshot must be a boolean.');
+    }
+    current.sessionSnapshot = patch.sessionSnapshot;
   }
   writeJsonAtomic(cfgPath, current);
   return loadToolkitSettings();

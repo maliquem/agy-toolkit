@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { loadToolkitSettings } from '../../shared/settings.mjs';
 
 export const QUEUE_CAPACITY = 4;
 export const GPU_CAPACITY = 1;
@@ -539,11 +540,26 @@ export async function acquireQueueSlot(opts = {}) {
         }
 
         // Deadlock-free Free-RAM guard
-        const minFreeRamMb = opts.minFreeRamMb !== undefined
-          ? Number(opts.minFreeRamMb)
-          : (process.env.FILA_MIN_FREE_RAM_MB !== undefined
-              ? Number(process.env.FILA_MIN_FREE_RAM_MB)
-              : (peso >= QUEUE_CAPACITY ? DEFAULT_HEAVY_MIN_FREE_RAM_MB : 0));
+        let minFreeRamMb;
+        if (opts.minFreeRamMb !== undefined) {
+          minFreeRamMb = Number(opts.minFreeRamMb);
+        } else if (process.env.FILA_MIN_FREE_RAM_MB !== undefined) {
+          minFreeRamMb = Number(process.env.FILA_MIN_FREE_RAM_MB);
+        } else {
+          let tk = null;
+          try {
+            tk = loadToolkitSettings();
+          } catch {
+            tk = null;
+          }
+          if (tk && tk.ramGuardEnabled === false) {
+            minFreeRamMb = 0;
+          } else {
+            minFreeRamMb = peso >= QUEUE_CAPACITY
+              ? (tk?.minFreeRamMb || DEFAULT_HEAVY_MIN_FREE_RAM_MB)
+              : 0;
+          }
+        }
         const freeRamBytes = typeof opts.freeRamBytesFn === 'function' ? opts.freeRamBytesFn() : os.freemem();
         const freeRamMb = Math.round(freeRamBytes / (1024 * 1024));
         const ramGuardGraceMs = opts.ramGuardGraceMs !== undefined

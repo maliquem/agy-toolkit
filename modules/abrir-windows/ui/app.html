@@ -1,30 +1,54 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <style>
     :root {
       color-scheme: light dark;
-      --bg-item: var(--color-background-secondary, #181b22);
-      --bd-item: var(--color-border-primary, #2a2f3a);
-      --tx-1: var(--color-text-primary, #eceef2);
-      --tx-2: var(--color-text-secondary, #9aa3b2);
-      --bg-btn: var(--color-background-tertiary, #222732);
-      --bd-btn: var(--color-border-primary, #2e3440);
+      --bg-item: var(--color-background-secondary, rgba(22, 26, 35, 0.86));
+      --bg-card: var(--color-background-primary, #0c0e14);
+      --bd-item: var(--color-border-primary, rgba(255, 255, 255, 0.08));
+      --tx-1: var(--color-text-primary, #eef1f7);
+      --tx-2: var(--color-text-secondary, #9aa4b6);
+      --bg-btn: var(--color-background-tertiary, #1f2532);
+      --bd-btn: var(--color-border-primary, rgba(255, 255, 255, 0.12));
+      --accent: #3b82f6;
       --tx-ok: #22c55e;
       --tx-err: #f87171;
     }
     html[data-theme='light'] {
       color-scheme: light;
-      --bg-item: var(--color-background-secondary, #ffffff);
-      --bd-item: var(--color-border-primary, #dfe4ec);
+      --bg-item: var(--color-background-secondary, rgba(255, 255, 255, 0.94));
+      --bg-card: var(--color-background-primary, #f4f6fa);
+      --bd-item: var(--color-border-primary, rgba(15, 23, 42, 0.10));
       --tx-1: var(--color-text-primary, #141820);
       --tx-2: var(--color-text-secondary, #475266);
-      --bg-btn: var(--color-background-tertiary, #eef1f5);
+      --bg-btn: var(--color-background-tertiary, #eef1f6);
       --bd-btn: var(--color-border-primary, #cbd5e1);
+      --accent: #2563eb;
       --tx-ok: #15803d;
       --tx-err: #b91c1c;
+    }
+    html[data-theme-lock='user'][data-theme='dark'] {
+      color-scheme: dark;
+      --bg-item: rgba(22, 26, 35, 0.86);
+      --bg-card: #0c0e14;
+      --bd-item: rgba(255, 255, 255, 0.08);
+      --tx-1: #eef1f7;
+      --tx-2: #9aa4b6;
+      --bg-btn: #1f2532;
+      --bd-btn: rgba(255, 255, 255, 0.12);
+    }
+    html[data-theme-lock='user'][data-theme='light'] {
+      color-scheme: light;
+      --bg-item: rgba(255, 255, 255, 0.94);
+      --bg-card: #f4f6fa;
+      --bd-item: rgba(15, 23, 42, 0.10);
+      --tx-1: #141820;
+      --tx-2: #475266;
+      --bg-btn: #eef1f6;
+      --bd-btn: #cbd5e1;
     }
     * { box-sizing: border-box; }
     body {
@@ -34,14 +58,28 @@
       font-family: var(--font-sans, system-ui, -apple-system, 'Segoe UI', sans-serif);
       font-size: 12.5px; line-height: 1.4;
     }
+    .wrap { display: flex; flex-direction: column; gap: 7px; }
+    .hdr {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 9px; border-radius: 10px;
+      background: var(--bg-item); border: 1px solid var(--bd-item);
+      backdrop-filter: blur(10px);
+    }
+    .hdr-brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .hdr-icon { width: 20px; height: 20px; border-radius: 6px; object-fit: cover; border: 1px solid var(--bd-item); flex: 0 0 auto; }
+    .hdr-title { font-size: 12px; font-weight: 700; letter-spacing: -0.01em; }
+    .hdr-sub { font-size: 10.5px; color: var(--tx-2); }
     .list { display: flex; flex-direction: column; gap: 6px; }
     .item {
       display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
       padding: 8px 10px;
       background: var(--bg-item);
       border: 1px solid var(--bd-item);
-      border-radius: 8px;
+      border-radius: 10px;
+      backdrop-filter: blur(10px);
+      transition: border-color 140ms ease;
     }
+    .item:hover { border-color: rgba(96, 165, 250, 0.35); }
     .info { min-width: 0; flex: 1 1 200px; }
     .title { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
     .path {
@@ -55,14 +93,15 @@
       border: 1px solid var(--bd-btn);
       background: var(--bg-btn);
       color: var(--tx-1);
-      border-radius: 6px; padding: 4px 9px; font-size: 11.5px; font-weight: 500;
+      border-radius: 7px; padding: 4px 9px; font-size: 11.5px; font-weight: 500;
       font-family: inherit;
+      transition: border-color 120ms ease, background 120ms ease;
     }
     .btn:hover:not(:disabled) { border-color: #64748b; }
-    .btn:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
+    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
-    .btn-primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn-primary:hover:not(:disabled) { filter: brightness(0.92); }
     .toast { font-size: 11px; color: var(--tx-ok); font-weight: 500; overflow-wrap: anywhere; }
     .toast-err { color: var(--tx-err); }
   </style>
@@ -70,8 +109,12 @@
 <body>
   <div id="root"></div>
   <script>
+    const NB3_CORE_ICON = "data:image/jpeg;base64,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";
+
     const I18N = {
       'pt-BR': {
+        headerTitle: 'AGY Toolkit · Atalhos',
+        themeTitle: 'Alternar tema claro/escuro',
         openBrowser: 'Abrir no Navegador',
         openDefault: 'Abrir no App Padrão',
         openExplorer: 'Abrir no Explorer',
@@ -85,6 +128,8 @@
         copied: 'Copiado!',
       },
       en: {
+        headerTitle: 'AGY Toolkit · Shortcuts',
+        themeTitle: 'Toggle light/dark theme',
         openBrowser: 'Open in Browser',
         openDefault: 'Open in Default App',
         openExplorer: 'Open in Explorer',
@@ -143,12 +188,22 @@
       });
     }
 
+    let themeLockedByUser = Boolean(urlParams.get('theme'));
+
+    function setTheme(theme) {
+      const th = theme === 'light' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = th;
+      if (themeLockedByUser) document.documentElement.dataset.themeLock = 'user';
+      else delete document.documentElement.dataset.themeLock;
+      document.documentElement.style.colorScheme = th;
+    }
+
     function applyHostStyles(ctx) {
-      if (ctx?.theme === 'light' || ctx?.theme === 'dark') {
-        document.documentElement.dataset.theme = ctx.theme;
-        document.documentElement.style.colorScheme = ctx.theme;
+      if (!ctx) return;
+      if (!themeLockedByUser && (ctx.theme === 'light' || ctx.theme === 'dark')) {
+        setTheme(ctx.theme);
       }
-      if (ctx?.styles?.variables) {
+      if (!themeLockedByUser && ctx.styles?.variables) {
         for (const [k, v] of Object.entries(ctx.styles.variables)) {
           document.documentElement.style.setProperty(k, v);
         }
@@ -180,28 +235,48 @@
         document.documentElement.lang = currentLang;
       }
       const itens = current.itens || [];
-      root.innerHTML = `<div class="list">${itens.map((it, idx) => {
-        const st = statusMap.get(idx);
-        const busy = inFlight.has(idx);
-        const icon = it.ehPasta ? '📁' : (it.ext === '.html' || it.ext === '.htm' ? '🌐' : '📄');
-        const toastHtml = st
-          ? `<span class="toast${st.isErr ? ' toast-err' : ''}" title="${esc(st.title || st.msg)}">${esc(st.msg)}</span>`
-          : (busy ? `<span class="toast">${esc(t('opening'))}</span>` : '');
-        const dis = (!it.existe || busy) ? 'disabled' : '';
-        return `
-          <div class="item">
-            <div class="info">
-              <div class="title"><span>${icon}</span><span>${esc(it.rotulo)}</span>${!it.existe ? `<span class="missing">${esc(t('notFound'))}</span>` : ''}${toastHtml}</div>
-              <div class="path" title="${esc(it.caminho)}">${esc(it.caminho)}</div>
-            </div>
-            <div class="actions">
-              ${!it.ehPasta ? `<button class="btn btn-primary" data-open="${idx}" data-modo="padrao" ${dis}>${esc(labelPadrao(it))}</button>` : ''}
-              <button class="btn ${it.ehPasta ? 'btn-primary' : ''}" data-open="${idx}" data-modo="explorer" ${dis}>${esc(t('openExplorer'))}</button>
-              <button class="btn" data-copy="${idx}">${esc(t('copy'))}</button>
-            </div>
+      const isLight = document.documentElement.dataset.theme === 'light';
+      root.innerHTML = `<div class="wrap">
+        <div class="hdr">
+          <div class="hdr-brand">
+            <img class="hdr-icon" src="${NB3_CORE_ICON}" alt="AGY" />
+            <span class="hdr-title">${esc(t('headerTitle'))}</span>
+            <span class="hdr-sub">(${itens.length})</span>
           </div>
-        `;
-      }).join('')}</div>`;
+          <button id="btnAppTheme" class="btn" type="button" title="${esc(t('themeTitle'))}">${isLight ? '☀' : '☾'}</button>
+        </div>
+        <div class="list">${itens.map((it, idx) => {
+          const st = statusMap.get(idx);
+          const busy = inFlight.has(idx);
+          const icon = it.ehPasta ? '📁' : (it.ext === '.html' || it.ext === '.htm' ? '🌐' : '📄');
+          const toastHtml = st
+            ? `<span class="toast${st.isErr ? ' toast-err' : ''}" title="${esc(st.title || st.msg)}">${esc(st.msg)}</span>`
+            : (busy ? `<span class="toast">${esc(t('opening'))}</span>` : '');
+          const dis = (!it.existe || busy) ? 'disabled' : '';
+          return `
+            <div class="item">
+              <div class="info">
+                <div class="title"><span>${icon}</span><span>${esc(it.rotulo)}</span>${!it.existe ? `<span class="missing">${esc(t('notFound'))}</span>` : ''}${toastHtml}</div>
+                <div class="path" title="${esc(it.caminho)}">${esc(it.caminho)}</div>
+              </div>
+              <div class="actions">
+                ${!it.ehPasta ? `<button class="btn btn-primary" data-open="${idx}" data-modo="padrao" ${dis}>${esc(labelPadrao(it))}</button>` : ''}
+                <button class="btn ${it.ehPasta ? 'btn-primary' : ''}" data-open="${idx}" data-modo="explorer" ${dis}>${esc(t('openExplorer'))}</button>
+                <button class="btn" data-copy="${idx}">${esc(t('copy'))}</button>
+              </div>
+            </div>
+          `;
+        }).join('')}</div>
+      </div>`;
+
+      const themeBtn = document.getElementById('btnAppTheme');
+      if (themeBtn) {
+        themeBtn.onclick = () => {
+          themeLockedByUser = true;
+          setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+          render(current);
+        };
+      }
 
       root.querySelectorAll('[data-open]').forEach((b) => {
         b.onclick = async () => {
@@ -265,8 +340,7 @@
 
     (async () => {
       if (urlParams.get('theme') === 'light') {
-        document.documentElement.dataset.theme = 'light';
-        document.documentElement.style.colorScheme = 'light';
+        setTheme('light');
       }
       if (urlParams.get('demo') || window.parent === window) {
         render({
@@ -282,7 +356,7 @@
       initPromise = (async () => {
         try {
           const init = await sendRpc('ui/initialize', {
-            appInfo: { name: 'abrir-windows', version: '1.3.0' },
+            appInfo: { name: 'abrir-windows', version: '2.0.0' },
             appCapabilities: {},
             protocolVersion: '2026-01-26',
           }, 8000);

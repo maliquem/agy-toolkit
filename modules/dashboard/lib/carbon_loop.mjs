@@ -14,7 +14,7 @@ import {
   publishLsBridgeFromEnv,
   readLsBridge,
 } from '../../shared/ls_bridge.mjs';
-import { readJsonObjStrictForWrite, stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
+import { normalizeGoldQualityMode, readJsonObjStrictForWrite, stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -226,9 +226,32 @@ export async function resolvePublicUrl(dir, serverInfo, { tailscaleStatus = null
   return ts.funnelActive && ts.dnsName ? ts.dnsName : '';
 }
 
+export function normalizeAutoCleanPolicy(raw, { strict = false } = {}) {
+  const s = String(raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (s === 'immediate' || s === 'imediato' || s === 'on_approve') return 'immediate';
+  if (s === '15m' || s === '15min' || s === 'delayed') return '15m';
+  if (s === 'keep3' || s === 'manter3' || s === 'last3') return 'keep3';
+  if (s === 'manual' || s === 'off') return 'manual';
+  if (strict) {
+    throw new Error(`Invalid autoCleanPolicy: ${String(raw)}`);
+  }
+  return 'immediate';
+}
+
 export function loadCarbonLoopConfig(dir = getCarbonLoopDir()) {
   const raw = readJsonSafe(path.join(dir, 'config.json'), {});
   const maxIterNum = Number(raw?.maxIterations);
+  const goldQuality = raw?.goldQuality === undefined ? true : Boolean(raw.goldQuality);
+  const normGoldMode = normalizeGoldQualityMode(raw?.goldQualityMode);
+  const goldQualityMode = !goldQuality ? 'prototype' : (normGoldMode || 'gold');
+  const autoCleanCompleted = raw?.autoCleanCompleted === undefined ? true : Boolean(raw.autoCleanCompleted);
+  const autoCleanPolicy = raw?.autoCleanPolicy !== undefined
+    ? normalizeAutoCleanPolicy(raw.autoCleanPolicy, { strict: false })
+    : (autoCleanCompleted ? 'immediate' : 'manual');
   return {
     publicUrl: typeof raw?.publicUrl === 'string' ? raw.publicUrl.trim().replace(/\/+$/, '') : '',
     defaultExecutor:
@@ -240,6 +263,15 @@ export function loadCarbonLoopConfig(dir = getCarbonLoopDir()) {
     autoStartServer: Boolean(raw?.autoStartServer),
     autoAnalise: raw?.autoAnalise === undefined ? true : Boolean(raw.autoAnalise),
     autoEvidenceGate: raw?.autoEvidenceGate === undefined ? true : Boolean(raw.autoEvidenceGate),
+    goldQuality,
+    goldQualityMode,
+    enableVisualQaLoop: raw?.enableVisualQaLoop === undefined ? true : Boolean(raw.enableVisualQaLoop),
+    enableRepoBrain: raw?.enableRepoBrain === undefined ? true : Boolean(raw.enableRepoBrain),
+    enablePreFlightPack: raw?.enablePreFlightPack === undefined ? true : Boolean(raw.enablePreFlightPack),
+    autoCleanCompleted,
+    autoCleanPolicy,
+    deleteCompletedConversations:
+      raw?.deleteCompletedConversations === undefined ? true : Boolean(raw.deleteCompletedConversations),
   };
 }
 
@@ -315,6 +347,57 @@ export function saveCarbonLoopConfig(patch = {}, dir = getCarbonLoopDir()) {
       throw new Error('autoEvidenceGate must be a boolean.');
     }
     current.autoEvidenceGate = patch.autoEvidenceGate;
+  }
+
+  for (const boolKey of [
+    'goldQuality',
+    'enableVisualQaLoop',
+    'enableRepoBrain',
+    'enablePreFlightPack',
+    'autoCleanCompleted',
+    'deleteCompletedConversations',
+  ]) {
+    if (Object.hasOwn(patch, boolKey)) {
+      if (typeof patch[boolKey] !== 'boolean') {
+        throw new Error(`${boolKey} must be a boolean.`);
+      }
+      current[boolKey] = patch[boolKey];
+    }
+  }
+
+  if (Object.hasOwn(patch, 'goldQuality') && !Object.hasOwn(patch, 'goldQualityMode')) {
+    if (!patch.goldQuality) {
+      current.goldQualityMode = 'prototype';
+    } else if (normalizeGoldQualityMode(current.goldQualityMode) === 'prototype' || !current.goldQualityMode) {
+      current.goldQualityMode = 'gold';
+    }
+  }
+
+  if (Object.hasOwn(patch, 'goldQualityMode')) {
+    const normGold = normalizeGoldQualityMode(patch.goldQualityMode);
+    if (!normGold) {
+      throw new Error(`Invalid goldQualityMode: ${String(patch.goldQualityMode)}`);
+    }
+    current.goldQualityMode = normGold;
+    if (!Object.hasOwn(patch, 'goldQuality')) {
+      current.goldQuality = normGold !== 'prototype';
+    }
+  }
+
+  if (Object.hasOwn(patch, 'autoCleanCompleted') && !Object.hasOwn(patch, 'autoCleanPolicy')) {
+    if (!patch.autoCleanCompleted) {
+      current.autoCleanPolicy = 'manual';
+    } else if (normalizeAutoCleanPolicy(current.autoCleanPolicy, { strict: false }) === 'manual' || !current.autoCleanPolicy) {
+      current.autoCleanPolicy = 'immediate';
+    }
+  }
+
+  if (Object.hasOwn(patch, 'autoCleanPolicy')) {
+    const normClean = normalizeAutoCleanPolicy(patch.autoCleanPolicy, { strict: true });
+    current.autoCleanPolicy = normClean;
+    if (!Object.hasOwn(patch, 'autoCleanCompleted')) {
+      current.autoCleanCompleted = normClean !== 'manual';
+    }
   }
 
   writeJsonAtomic(cfgPath, current);
@@ -633,6 +716,45 @@ function sanitizeCycle(c) {
   };
 }
 
+function sanitizeCleanedEntry(e) {
+  return {
+    id: String(e?.id || ''),
+    title: redactSecrets(String(e?.title || 'Carbon Task')).slice(0, 120),
+    repoName: String(e?.repoName || ''),
+    executorModel: String(e?.executorModel || ''),
+    status: String(e?.status || 'approved'),
+    iteration: Number(e?.iteration) || 0,
+    maxIterations: Number(e?.maxIterations) || 3,
+    completedAt: e?.completedAt || null,
+    cleanedAt: e?.cleanedAt || null,
+    reason: String(e?.reason || 'auto').slice(0, 40),
+    ideConversationsDeleted: Boolean(e?.ideConversationsDeleted),
+    summary: redactSecrets(String(e?.summary || '')).slice(0, 220),
+  };
+}
+
+function buildCleanedHistoryEntry(cycle, { nowIso = new Date().toISOString(), reason = 'manual' } = {}) {
+  const rounds = Array.isArray(cycle?.rounds) ? cycle.rounds : [];
+  const latestRound = rounds.length > 0 ? rounds[rounds.length - 1] : null;
+  const repoName = String(cycle?.repoName || (cycle?.repo ? path.basename(cycle.repo) : ''));
+  return {
+    id: String(cycle?.id || ''),
+    title: redactSecrets(String(cycle?.title || 'Carbon Task')).slice(0, 120),
+    repoName,
+    executorModel: String(cycle?.executorModel || ''),
+    status: String(cycle?.status || 'approved'),
+    iteration: Number(cycle?.iteration) || 0,
+    maxIterations: Number(cycle?.maxIterations) || 3,
+    completedAt: cycle?.updatedAt || nowIso,
+    cleanedAt: nowIso,
+    reason: String(reason || 'manual'),
+    ideConversationsDeleted: false,
+    summary: redactSecrets(
+      String(latestRound?.review?.summary || cycle?.carbonNotes || latestRound?.diffStat || ''),
+    ).slice(0, 220),
+  };
+}
+
 export async function getCarbonLoopSnapshot({ forceTailscale = false } = {}) {
   const dir = getCarbonLoopDir();
   const serverInfo = readJsonSafe(path.join(dir, 'server.json'), null);
@@ -684,6 +806,10 @@ export async function getCarbonLoopSnapshot({ forceTailscale = false } = {}) {
   const cycles = Array.isArray(state?.cycles) ? state.cycles.slice(0, 12).map(sanitizeCycle) : [];
   const activeCycle = cycles.find((c) => ACTIVE_STATUSES.has(c.status)) || cycles[0] || null;
   const canStart = Boolean(resolveOrchestratorDir(dir, serverInfo));
+  const cleanedTotal = Math.max(0, Number(state?.cleanedTotal) || 0);
+  const cleanedHistory = Array.isArray(state?.cleanedHistory)
+    ? state.cleanedHistory.filter((e) => e && typeof e === 'object').slice(0, 15).map(sanitizeCleanedEntry)
+    : [];
 
   return {
     dataDir: dir,
@@ -707,6 +833,8 @@ export async function getCarbonLoopSnapshot({ forceTailscale = false } = {}) {
     activeCycle,
     cycles,
     activeCount: cycles.filter((c) => ACTIVE_STATUSES.has(c.status)).length,
+    cleanedTotal,
+    cleanedHistory,
   };
 }
 
@@ -749,13 +877,32 @@ export async function controlCarbonLoop(control, cycleId = '') {
   // Offline fallback: strict parse + atomic update of state.json without leaving stale queue commands
   const state = readStateStrictForWrite(statePath);
   if (action === 'clear') {
-    const kept = state.cycles.filter((c) => !TERMINAL_STATUSES.has(c.status));
+    const kept = [];
+    const removed = [];
+    for (const c of state.cycles) {
+      if (TERMINAL_STATUSES.has(c.status)) removed.push(c);
+      else kept.push(c);
+    }
+    const nowIso = new Date().toISOString();
+    const prevHistory = Array.isArray(state.cleanedHistory) ? state.cleanedHistory : [];
+    const newEntries = removed.map((c) => buildCleanedHistoryEntry(c, { nowIso, reason: 'manual' }));
+    const cleanedHistory = [...newEntries, ...prevHistory].slice(0, 25);
+    const cleanedTotal = Math.max(0, Number(state.cleanedTotal) || 0) + removed.length;
     writeJsonAtomic(statePath, {
       ...state,
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
       cycles: kept,
+      cleanedTotal,
+      cleanedHistory,
     });
-    return { ok: true, control: 'clear', serverOnline: false, remaining: kept.length };
+    return {
+      ok: true,
+      control: 'clear',
+      serverOnline: false,
+      removed: removed.length,
+      remaining: kept.length,
+      cleanedTotal,
+    };
   }
 
   const c = state.cycles.find((x) => x.id === targetId);

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { logActivity } from '../activity.mjs';
 import { publishLsBridgeFromEnv } from '../ls_bridge.mjs';
-import { getToolkitSettingsPath, readJsonObjSafe } from '../settings.mjs';
+import { loadToolkitSettings } from '../settings.mjs';
 
 const MAX_STDIN_BYTES = 256 * 1024;
 const DEFAULT_MAX_BYTES = 1500;
@@ -299,9 +299,17 @@ export function buildWorkspaceSnapshot(workspaceDir, options = {}) {
   const gitTimeoutMs = Number(options.gitTimeoutMs) || 800;
   if (!workspaceDir || !fs.existsSync(workspaceDir)) return '';
 
+  const settings = options.settings || loadToolkitSettings();
+  const qualityLine = settings.goldQuality === false || settings.goldQualityMode === 'prototype'
+    ? 'quality: Fast Prototype (Anti-MVP SOTA relaxed for rapid iteration)'
+    : settings.goldQualityMode === 'balanced'
+      ? 'quality: Balanced clean-code'
+      : 'quality: Gold SOTA (Anti-MVP active)';
+
   const lines = [`[agy-toolkit snapshot] ${path.basename(workspaceDir)} (${workspaceDir})`];
   const gitLine = readGitSummary(workspaceDir, gitTimeoutMs);
   if (gitLine) lines.push(gitLine);
+  lines.push(qualityLine);
 
   const manifestLine = readManifestSummary(workspaceDir);
   if (manifestLine) lines.push(manifestLine);
@@ -328,18 +336,19 @@ export function processSessionStart(payload = {}, options = {}) {
   if (env.AGY_TOOLKIT_SNAPSHOT === '0' || env.AGY_TOOLKIT_SNAPSHOT === 'false') {
     return {};
   }
+  let settings;
   try {
-    const rawSettings = readJsonObjSafe(getToolkitSettingsPath());
-    if (rawSettings.sessionSnapshot === false) return {};
+    settings = loadToolkitSettings();
+    if (settings.sessionSnapshot === false) return {};
   } catch {
-    // default enabled
+    settings = undefined;
   }
 
   const started = Date.now();
   const workspaceDir = options.workspaceDir || resolveSessionWorkspaceDir(payload, env);
   if (!workspaceDir) return {};
 
-  const snapshot = buildWorkspaceSnapshot(workspaceDir, options);
+  const snapshot = buildWorkspaceSnapshot(workspaceDir, { ...options, settings });
   if (!snapshot) return {};
 
   const durationMs = Date.now() - started;

@@ -15,7 +15,9 @@ import {
 } from '../../shared/activity.mjs';
 import {
   getConfigDir,
+  getToolkitSettingsPath,
   loadToolkitSettings,
+  normalizeGoldQualityMode,
   normalizeLanguageSetting,
   readJsonObjSafe,
   readJsonObjStrictForWrite,
@@ -36,10 +38,17 @@ import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
 import { getRuntimeActivity } from './runtime.mjs';
 import {
   controlCarbonLoop,
+  getCarbonLoopDir,
   getCarbonLoopSnapshot,
   loadCarbonLoopConfig,
+  normalizeAutoCleanPolicy,
   saveCarbonLoopConfig,
 } from './carbon_loop.mjs';
+import {
+  getGithubEcosystemStatus,
+  syncToolkitToInstalledPlugin,
+  updateGithubRepos,
+} from './github_updater.mjs';
 import { getTranscriptMetrics } from './transcript_metrics.mjs';
 
 export { getConfigDir };
@@ -58,34 +67,122 @@ let cachedPower = null;
 let cachedPowerAt = 0;
 
 export const TOGGLE_SPECS = Object.freeze({
+  'gold-quality': {
+    store: 'both-gold',
+    file: 'agy-toolkit.json',
+    key: 'goldQuality',
+    defaultVal: true,
+    category: 'quality',
+    label: 'Gold Quality (Anti-MVP)',
+    desc: 'Exige padrão SOTA de produção na 1ª entrega e injeta qualidade no SessionStart.',
+    descEn: 'Enforces SOTA production quality on first delivery and injects quality state on SessionStart.',
+  },
   'model-router': {
+    store: 'config',
     file: 'model-router.json',
     key: 'enabled',
     defaultVal: true,
+    category: 'routing',
     label: 'Model Router',
     desc: 'Ajusta automaticamente o modelo/esforço de subagentes, swarm e sessões.',
     descEn: 'Automatically selects optimal model & effort for subagents, swarm, and sessions.',
   },
+  'auto-analise': {
+    store: 'carbon',
+    file: 'carbon-loop/config.json',
+    key: 'autoAnalise',
+    defaultVal: true,
+    category: 'carbon',
+    label: 'Auto /analise',
+    desc: 'Roda revisão limpa pós-sessão antes da entrega ao Carbon.',
+    descEn: 'Runs clean-context post-session /analise review before Carbon review.',
+  },
+  'evidence-gate': {
+    store: 'carbon',
+    file: 'carbon-loop/config.json',
+    key: 'autoEvidenceGate',
+    defaultVal: true,
+    category: 'carbon',
+    label: 'Evidence Gate',
+    desc: 'Bloqueia revisão sem testes após a última edição ou prova visual.',
+    descEn: 'Blocks review without post-edit test execution or required visual proof.',
+  },
+  'visual-qa': {
+    store: 'carbon',
+    file: 'carbon-loop/config.json',
+    key: 'enableVisualQaLoop',
+    defaultVal: true,
+    category: 'quality',
+    label: 'Visual QA Loop',
+    desc: 'Ativa verificação visual fechada (agy-vision + inspeção PNG) em UI/gráficos.',
+    descEn: 'Enables closed-loop visual QA (agy-vision + PNG inspection) for UI/graphics.',
+  },
+  'auto-clean-carbon': {
+    store: 'carbon',
+    file: 'carbon-loop/config.json',
+    key: 'autoCleanCompleted',
+    defaultVal: true,
+    category: 'carbon',
+    label: 'Auto-Clean Carbon',
+    desc: 'Limpa ciclos concluídos conforme a política configurada e registra histórico.',
+    descEn: 'Cleans completed cycles per policy and records compact history.',
+  },
+  'clean-ide-sessions': {
+    store: 'carbon',
+    file: 'carbon-loop/config.json',
+    key: 'deleteCompletedConversations',
+    defaultVal: true,
+    category: 'carbon',
+    label: 'Clean IDE Sessions',
+    desc: 'Remove sessões efêmeras do histórico da IDE após aprovação no Carbon Loop.',
+    descEn: 'Removes ephemeral IDE sessions after Carbon Loop cycle approval.',
+  },
+  'repo-brain': {
+    store: 'carbon',
+    file: 'carbon-loop/config.json',
+    key: 'enableRepoBrain',
+    defaultVal: true,
+    category: 'carbon',
+    label: 'Repo Brain & Pre-Flight',
+    desc: 'Injeta mapa e invariantes do repositório nos prompts do Carbon Loop.',
+    descEn: 'Injects cached repo architecture and invariants into Carbon Loop prompts.',
+  },
+  'ram-guard': {
+    store: 'toolkit',
+    file: 'agy-toolkit.json',
+    key: 'ramGuardEnabled',
+    defaultVal: true,
+    category: 'guards',
+    label: 'Build RAM Guard',
+    desc: 'Protege builds pesados na fila contra falta de RAM livre.',
+    descEn: 'Guards heavy queued builds against low free system RAM.',
+  },
   'media-slim': {
+    store: 'config',
     file: 'media-slim.json',
     key: 'enabled',
     defaultVal: true,
+    category: 'guards',
     label: 'Media Slim',
     desc: 'Comprime uploads pesados e gera previews <=1280px preservando originais.',
     descEn: 'Compresses heavy uploads and creates <=1280px previews while keeping originals intact.',
   },
   'cache-guard': {
+    store: 'config',
     file: 'inbox-and-cache-guard.json',
     key: 'enabled',
     defaultVal: true,
+    category: 'guards',
     label: 'Cache Guard',
     desc: 'Avisa antes de perder o KV cache (>120K tokens / comandos >5 min).',
     descEn: 'Warns before KV cache expiration (>120K tokens / blocking commands >5 min).',
   },
   inbox: {
+    store: 'config',
     file: 'inbox-and-cache-guard.json',
     key: 'checkInbox',
     defaultVal: true,
+    category: 'guards',
     label: 'Inbox ai-memory',
     desc: 'Notifica automaticamente mensagens pendentes entre projetos.',
     descEn: 'Automatically notifies pending cross-project agent messages.',
@@ -99,11 +196,27 @@ export function getToggleStates() {
     if (!fileCache.has(name)) fileCache.set(name, readJsonObjSafe(path.join(cfgDir, name)));
     return fileCache.get(name);
   };
+  const carbonCfg = loadCarbonLoopConfig();
+  const tkData = loadFile('agy-toolkit.json');
 
   const out = {};
   for (const [id, spec] of Object.entries(TOGGLE_SPECS)) {
-    const data = loadFile(spec.file);
-    const val = typeof data[spec.key] === 'boolean' ? data[spec.key] : spec.defaultVal;
+    let val = spec.defaultVal;
+    if (spec.store === 'both-gold') {
+      if (typeof tkData.goldQuality === 'boolean') val = tkData.goldQuality;
+      else val = Boolean(carbonCfg.goldQuality);
+    } else if (spec.store === 'toolkit') {
+      val = typeof tkData[spec.key] === 'boolean' ? tkData[spec.key] : spec.defaultVal;
+    } else if (spec.store === 'carbon') {
+      if (id === 'repo-brain') {
+        val = Boolean(carbonCfg.enableRepoBrain && carbonCfg.enablePreFlightPack);
+      } else {
+        val = typeof carbonCfg[spec.key] === 'boolean' ? carbonCfg[spec.key] : spec.defaultVal;
+      }
+    } else {
+      const data = loadFile(spec.file);
+      val = typeof data[spec.key] === 'boolean' ? data[spec.key] : spec.defaultVal;
+    }
     out[id] = {
       id,
       enabled: val,
@@ -111,6 +224,7 @@ export function getToggleStates() {
       desc: spec.desc,
       descEn: spec.descEn,
       file: spec.file,
+      category: spec.category || 'general',
     };
   }
   // Inbox check only runs when the inbox-and-cache-guard hook itself is enabled
@@ -126,10 +240,30 @@ export function setToggleState(target, enabled) {
     throw new Error(`Valor inválido para ${target}: esperado boolean (expected boolean).`);
   }
   const spec = TOGGLE_SPECS[target];
-  const cfgPath = path.join(getConfigDir(), spec.file);
-  const current = readJsonObjStrictForWrite(cfgPath);
-  current[spec.key] = enabled;
-  writeJsonAtomic(cfgPath, current);
+  if (spec.store === 'both-gold') {
+    const mode = enabled ? 'gold' : 'prototype';
+    saveToolkitSettings({ goldQuality: enabled, goldQualityMode: mode });
+    saveCarbonLoopConfig({ goldQuality: enabled, goldQualityMode: mode });
+  } else if (spec.store === 'toolkit') {
+    saveToolkitSettings({ [spec.key]: enabled });
+  } else if (spec.store === 'carbon') {
+    if (target === 'repo-brain') {
+      saveCarbonLoopConfig({ enableRepoBrain: enabled, enablePreFlightPack: enabled });
+    } else if (target === 'auto-clean-carbon') {
+      const prev = loadCarbonLoopConfig();
+      const nextPolicy = enabled
+        ? (prev.autoCleanPolicy === 'manual' ? 'immediate' : prev.autoCleanPolicy)
+        : 'manual';
+      saveCarbonLoopConfig({ autoCleanCompleted: enabled, autoCleanPolicy: nextPolicy });
+    } else {
+      saveCarbonLoopConfig({ [spec.key]: enabled });
+    }
+  } else {
+    const cfgPath = path.join(getConfigDir(), spec.file);
+    const current = readJsonObjStrictForWrite(cfgPath);
+    current[spec.key] = enabled;
+    writeJsonAtomic(cfgPath, current);
+  }
 
   const lang = resolveLanguage();
   logActivity({
@@ -174,6 +308,21 @@ export const QUICK_SETTING_SPECS = Object.freeze({
     max: 5,
     defaultVal: ROUTER_DEFAULTS.maxTier,
   },
+  minFreeRamMb: {
+    store: 'toolkit',
+    file: 'agy-toolkit.json',
+    key: 'minFreeRamMb',
+    type: 'int',
+    min: 512,
+    max: 8192,
+    defaultVal: 1536,
+  },
+  allowCarbonOnExplicitRequest: {
+    file: 'model-router.json',
+    key: 'allowCarbonOnExplicitRequest',
+    type: 'bool',
+    defaultVal: ROUTER_DEFAULTS.allowCarbonOnExplicitRequest,
+  },
 });
 
 export function getQuickSettings() {
@@ -182,6 +331,7 @@ export function getQuickSettings() {
   const mediaCfg = readJsonObjSafe(path.join(cfgDir, 'media-slim.json'));
   const routerCfg = readJsonObjSafe(path.join(cfgDir, 'model-router.json'));
   const tk = loadToolkitSettings();
+  const clCfg = loadCarbonLoopConfig();
 
   const numOr = (val, def, min, max) => {
     const n = Number(val);
@@ -197,6 +347,14 @@ export function getQuickSettings() {
       role: 'max',
       scaleVersion: routerCfg.tierScaleVersion === 2 ? 2 : 1,
     }),
+    goldQualityMode: tk.goldQualityMode,
+    autoCleanPolicy: clCfg.autoCleanPolicy,
+    minFreeRamMb: tk.minFreeRamMb,
+    allowCarbonOnExplicitRequest:
+      routerCfg.allowCarbonOnExplicitRequest === undefined
+        ? ROUTER_DEFAULTS.allowCarbonOnExplicitRequest
+        : Boolean(routerCfg.allowCarbonOnExplicitRequest),
+    claudeQuotaExhausted: Boolean(routerCfg.claudeQuotaExhausted),
   };
 }
 
@@ -211,6 +369,40 @@ export function setQuickSetting(key, rawValue) {
       status: 'ok',
       title: `Language · ${norm}`,
       detail: `agy-toolkit.json (language=${norm})`,
+    });
+    return getQuickSettings();
+  }
+
+  if (key === 'goldQualityMode') {
+    const norm = normalizeGoldQualityMode(rawValue);
+    if (!norm) {
+      throw new Error(`Invalid value for goldQualityMode: ${String(rawValue)} (expected gold, balanced, or prototype).`);
+    }
+    const enabled = norm !== 'prototype';
+    saveToolkitSettings({ goldQualityMode: norm, goldQuality: enabled });
+    saveCarbonLoopConfig({ goldQualityMode: norm, goldQuality: enabled });
+    logActivity({
+      module: 'toolkit',
+      action: 'setting',
+      status: 'ok',
+      title: `Gold Quality Mode · ${norm}`,
+      detail: `agy-toolkit.json & carbon-loop/config.json (goldQualityMode=${norm})`,
+    });
+    return getQuickSettings();
+  }
+
+  if (key === 'autoCleanPolicy') {
+    const norm = normalizeAutoCleanPolicy(rawValue, { strict: true });
+    saveCarbonLoopConfig({
+      autoCleanPolicy: norm,
+      autoCleanCompleted: norm !== 'manual',
+    });
+    logActivity({
+      module: 'toolkit',
+      action: 'setting',
+      status: 'ok',
+      title: `Auto-Clean Policy · ${norm}`,
+      detail: `carbon-loop/config.json (autoCleanPolicy=${norm})`,
     });
     return getQuickSettings();
   }
@@ -233,20 +425,24 @@ export function setQuickSetting(key, rawValue) {
     cleanVal = rawValue;
   }
 
-  const cfgPath = path.join(getConfigDir(), spec.file);
-  const current = readJsonObjStrictForWrite(cfgPath);
-  const prevVal = current[spec.key];
-  current[spec.key] = cleanVal;
-  if (key === 'maxTier') {
-    current.tierScaleVersion = 2;
-  }
-  // Keep longCmdMinTokens aligned with cacheWarnTokens when it wasn't customized independently
-  if (key === 'cacheWarnTokens') {
-    if (current.longCmdMinTokens === undefined || current.longCmdMinTokens === prevVal || current.longCmdMinTokens === CACHE_DEFAULTS.longCmdMinTokens) {
-      current.longCmdMinTokens = cleanVal;
+  if (spec.store === 'toolkit') {
+    saveToolkitSettings({ [spec.key]: cleanVal });
+  } else {
+    const cfgPath = path.join(getConfigDir(), spec.file);
+    const current = readJsonObjStrictForWrite(cfgPath);
+    const prevVal = current[spec.key];
+    current[spec.key] = cleanVal;
+    if (key === 'maxTier') {
+      current.tierScaleVersion = 2;
     }
+    // Keep longCmdMinTokens aligned with cacheWarnTokens when it wasn't customized independently
+    if (key === 'cacheWarnTokens') {
+      if (current.longCmdMinTokens === undefined || current.longCmdMinTokens === prevVal || current.longCmdMinTokens === CACHE_DEFAULTS.longCmdMinTokens) {
+        current.longCmdMinTokens = cleanVal;
+      }
+    }
+    writeJsonAtomic(cfgPath, current);
   }
-  writeJsonAtomic(cfgPath, current);
 
   logActivity({
     module: 'toolkit',
@@ -729,11 +925,12 @@ export function buildDiagnosticsText(snap) {
     `AGY Toolkit Diagnostics`,
     `Version: ${version} | Node: ${process.version} | OS: ${process.platform} ${os.release()} (${os.arch()})`,
     `Language: ${snap.language} (setting: ${snap.languageSetting})`,
-    `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}`,
+    `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}, goldQualityMode=${snap.settings?.goldQualityMode || 'gold'}, autoCleanPolicy=${snap.settings?.autoCleanPolicy || 'immediate'}, minFreeRamMb=${snap.settings?.minFreeRamMb ?? 1536}`,
     `Queue: ${snap.queue?.usedPoints ?? 0}/${snap.queue?.maxPoints ?? 4} pts, GPU ${snap.queue?.gpuUsed ?? 0}/${snap.queue?.gpuCapacity ?? 1} (paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0}${ramPart})`,
     `Power: ${snap.power?.activePlan || 'unknown'} (perfActive=${Boolean(snap.power?.perfActive)})`,
     `Carbon Loop: ${clSrv.online ? 'online' : 'offline'} (backend=${clSrv.execBackend || 'none'}, lsBridgeReady=${Boolean(clSrv.lsBridgeReady)}, allowedRepos=${clSrv.allowedReposCount ?? 0}, publicUrl=${clPublic})`,
     `Session Metrics (${snap.metrics?.sessionsAnalyzed ?? 0} recent): cacheHit=${snap.metrics?.cacheHitPct ?? 'n/a'}%, turns/10ops=${snap.metrics?.turnsPer10Actions ?? 'n/a'}, stalls>60s=${snap.metrics?.stallsOver60s ?? 0} (${snap.metrics?.stallPct ?? 0}%), avgToolOut=${snap.metrics?.avgToolReturnLabel || '0 B'}`,
+    `GitHub Ecosystem: ${(snap.github?.repos || []).length} repo(s), updates=${snap.github?.updatesAvailableCount ?? 0}`,
     `Toggles:`,
     ...toggleLines,
     `Health:`,
@@ -800,12 +997,21 @@ export function summarizeEvents(allEvents = []) {
   };
 }
 
-export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, forceHealth = false, togglesOverride = null } = {}) {
+export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, forceHealth = false, togglesOverride = null, githubOverride = null } = {}) {
   const normFilter = String(moduleFilter || 'all').trim().toLowerCase() || 'all';
   // Launch subprocess & HTTP probes first so they overlap with synchronous disk/SQLite reads below
   const powerPromise = getPowerAndPerfStatus(forceHealth);
   const healthPromise = getSystemHealth(forceHealth);
   const carbonPromise = getCarbonLoopSnapshot();
+  const githubPromise = githubOverride
+    ? Promise.resolve(githubOverride)
+    : getGithubEcosystemStatus({ fetchRemote: false, force: false }).catch(() => ({
+        checkedAt: new Date().toISOString(),
+        fetchRemote: false,
+        repos: [],
+        updatesAvailableCount: 0,
+        dirtyReposCount: 0,
+      }));
 
   const { events, allEvents, total, filteredTotal, fromLegacy } = readActivityEvents({
     limit,
@@ -840,7 +1046,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
   const toolkitSettings = loadToolkitSettings();
   const resolvedLang = resolveLanguage();
 
-  const [power, health, carbonLoop] = await Promise.all([powerPromise, healthPromise, carbonPromise]);
+  const [power, health, carbonLoop, github] = await Promise.all([powerPromise, healthPromise, carbonPromise, githubPromise]);
 
   return {
     updatedAt: new Date().toISOString(),
@@ -872,6 +1078,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     inbox,
     metrics,
     carbonLoop,
+    github,
     health,
   };
 }
@@ -949,6 +1156,184 @@ export async function runDashboardAction(action, opts = {}) {
     const snap = await getDashboardSnapshot({ moduleFilter: 'all', limit: 120, forceHealth: true });
     return { ok: true, action, text: buildDiagnosticsText(snap), snapshot: snap };
   }
+  if (action === 'apply_preset') {
+    const preset = String(opts.preset || '').trim().toLowerCase();
+    const PRESETS = {
+      campanha10x: {
+        goldQuality: true,
+        goldQualityMode: 'gold',
+        autoAnalise: true,
+        autoEvidenceGate: true,
+        enableVisualQaLoop: true,
+        enableRepoBrain: true,
+        enablePreFlightPack: true,
+        autoCleanCompleted: true,
+        autoCleanPolicy: 'immediate',
+        deleteCompletedConversations: true,
+        ramGuardEnabled: true,
+        minFreeRamMb: 1536,
+        maxTier: 4,
+      },
+      recomp_qa: {
+        goldQuality: true,
+        goldQualityMode: 'gold',
+        autoAnalise: true,
+        autoEvidenceGate: true,
+        enableVisualQaLoop: true,
+        enableRepoBrain: true,
+        enablePreFlightPack: true,
+        autoCleanCompleted: true,
+        autoCleanPolicy: 'keep3',
+        deleteCompletedConversations: true,
+        ramGuardEnabled: true,
+        minFreeRamMb: 2048,
+        maxTier: 4,
+      },
+      prototipo: {
+        goldQuality: false,
+        goldQualityMode: 'prototype',
+        autoAnalise: false,
+        autoEvidenceGate: false,
+        enableVisualQaLoop: false,
+        enableRepoBrain: true,
+        enablePreFlightPack: true,
+        autoCleanCompleted: true,
+        autoCleanPolicy: 'immediate',
+        deleteCompletedConversations: true,
+        ramGuardEnabled: false,
+        minFreeRamMb: 1536,
+        maxTier: 3,
+      },
+    };
+    const p = Object.hasOwn(PRESETS, preset) ? PRESETS[preset] : null;
+    if (!p) {
+      throw new Error(`Unknown preset: ${String(opts.preset)} (expected campanha10x, recomp_qa, or prototipo).`);
+    }
+    // Pre-validate all three config files before mutating any to avoid partial preset writes
+    readJsonObjStrictForWrite(getToolkitSettingsPath());
+    readJsonObjStrictForWrite(path.join(getCarbonLoopDir(), 'config.json'));
+    const routerPath = path.join(getConfigDir(), 'model-router.json');
+    const routerCur = readJsonObjStrictForWrite(routerPath);
+    routerCur.enabled = true;
+    routerCur.maxTier = p.maxTier;
+    routerCur.tierScaleVersion = 2;
+
+    saveToolkitSettings({
+      goldQuality: p.goldQuality,
+      goldQualityMode: p.goldQualityMode,
+      ramGuardEnabled: p.ramGuardEnabled,
+      minFreeRamMb: p.minFreeRamMb,
+    });
+    saveCarbonLoopConfig({
+      goldQuality: p.goldQuality,
+      goldQualityMode: p.goldQualityMode,
+      autoAnalise: p.autoAnalise,
+      autoEvidenceGate: p.autoEvidenceGate,
+      enableVisualQaLoop: p.enableVisualQaLoop,
+      enableRepoBrain: p.enableRepoBrain,
+      enablePreFlightPack: p.enablePreFlightPack,
+      autoCleanCompleted: p.autoCleanCompleted,
+      autoCleanPolicy: p.autoCleanPolicy,
+      deleteCompletedConversations: p.deleteCompletedConversations,
+    });
+    writeJsonAtomic(routerPath, routerCur);
+
+    logActivity({
+      module: 'toolkit',
+      action: 'apply_preset',
+      status: 'ok',
+      title: `Preset · ${preset}`,
+      detail: `gold=${p.goldQualityMode}, analise=${p.autoAnalise}, visualQa=${p.enableVisualQaLoop}, clean=${p.autoCleanPolicy}, ramGuard=${p.ramGuardEnabled}, maxTier=${p.maxTier}`,
+    });
+    return {
+      ok: true,
+      action,
+      preset,
+      toggles: getToggleStates(),
+      settings: getQuickSettings(),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+    };
+  }
+  if (action === 'reset_quota_fallback') {
+    const routerPath = path.join(getConfigDir(), 'model-router.json');
+    const routerCur = readJsonObjStrictForWrite(routerPath);
+    routerCur.claudeQuotaExhausted = false;
+    writeJsonAtomic(routerPath, routerCur);
+    logActivity({
+      module: 'model-router',
+      action: 'reset_quota_fallback',
+      status: 'ok',
+      title: resolveLanguage() === 'en' ? 'Claude quota fallback reset' : 'Fallback de cota Claude resetado',
+      detail: 'model-router.json (claudeQuotaExhausted=false)',
+    });
+    return {
+      ok: true,
+      action,
+      claudeQuotaExhausted: false,
+      settings: getQuickSettings(),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+    };
+  }
+  if (action === 'github_check') {
+    const github = await getGithubEcosystemStatus({
+      fetchRemote: true,
+      force: true,
+      execGitFn: opts.execGitFn || null,
+    });
+    return {
+      ok: true,
+      action,
+      github,
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, githubOverride: github }),
+    };
+  }
+  if (action === 'github_update') {
+    const clSnap = await getCarbonLoopSnapshot();
+    const activeRepoPaths = (clSnap.cycles || [])
+      .filter((c) => c.status === 'executing' && c.repo)
+      .map((c) => c.repo);
+    const updateResult = await updateGithubRepos({
+      target: opts.target || 'all',
+      syncPlugin: opts.syncPlugin !== false,
+      protectDirty: opts.protectDirty !== false,
+      activeRepoPaths,
+      pluginDestDir: opts.pluginDestDir || '',
+      execGitFn: opts.execGitFn || null,
+    });
+    const freshGithub = await getGithubEcosystemStatus({
+      fetchRemote: false,
+      force: true,
+      execGitFn: opts.execGitFn || null,
+    }).catch(() => null);
+    if (freshGithub && Array.isArray(updateResult.results)) {
+      const errById = new Map(updateResult.results.filter((r) => r.error).map((r) => [r.id, r.error]));
+      for (const r of freshGithub.repos) {
+        if (errById.has(r.id)) r.error = errById.get(r.id);
+      }
+    }
+    return {
+      ok: Boolean(updateResult.ok),
+      action,
+      updateResult,
+      snapshot: await getDashboardSnapshot({
+        moduleFilter,
+        forceHealth: false,
+        ...(freshGithub ? { githubOverride: freshGithub } : {}),
+      }),
+    };
+  }
+  if (action === 'sync_plugin') {
+    const syncResult = syncToolkitToInstalledPlugin({
+      sourceDir: opts.sourceDir || undefined,
+      destDir: opts.pluginDestDir || undefined,
+    });
+    return {
+      ok: true,
+      action,
+      syncResult,
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+    };
+  }
   if (action === 'carbon_loop_control') {
     const res = await controlCarbonLoop(opts.control, opts.cycleId);
     return {
@@ -965,7 +1350,17 @@ export async function runDashboardAction(action, opts = {}) {
           ? { [opts.key]: opts.value }
           : {};
     const prevCfg = loadCarbonLoopConfig();
+    const syncGoldToToolkit = Object.hasOwn(patch, 'goldQuality') || Object.hasOwn(patch, 'goldQualityMode');
+    if (syncGoldToToolkit) {
+      readJsonObjStrictForWrite(getToolkitSettingsPath());
+    }
     const config = saveCarbonLoopConfig(patch);
+    if (syncGoldToToolkit) {
+      saveToolkitSettings({
+        goldQuality: config.goldQuality,
+        goldQualityMode: config.goldQualityMode,
+      });
+    }
     let restarted = false;
     let restartDeferred = false;
     if (opts.restartIfOnline === true && Object.hasOwn(patch, 'publicUrl') && config.publicUrl !== prevCfg.publicUrl) {
