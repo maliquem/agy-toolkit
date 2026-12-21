@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { acquireQueueSlot } from '../lib/queue.mjs';
 import { publishLsBridgeFromEnv } from '../../shared/ls_bridge.mjs';
+import { resolvePowerShellBin } from '../../shared/ps_resolve.mjs';
 
 function parseCliArgs(argv) {
   const opts = {
@@ -33,22 +34,6 @@ function parseCliArgs(argv) {
   return opts;
 }
 
-function findPwshOnWindows() {
-  const pf = process.env.ProgramFiles || 'C:\\Program Files';
-  for (const cand of [
-    path.join(pf, 'PowerShell', '7', 'pwsh.exe'),
-    path.join(pf, 'PowerShell', '7-preview', 'pwsh.exe'),
-  ]) {
-    if (fs.existsSync(cand)) return cand;
-  }
-  try {
-    execFileSync('pwsh.exe', ['--version'], { stdio: 'ignore', timeout: 1500, windowsHide: true });
-    return 'pwsh.exe';
-  } catch {
-    return '';
-  }
-}
-
 function resolveShellInvocation(commandLine) {
   if (process.platform !== 'win32') {
     const sh = fs.existsSync('/bin/bash') ? '/bin/bash' : '/bin/sh';
@@ -57,23 +42,18 @@ function resolveShellInvocation(commandLine) {
 
   const isCmdSpecific = /^\s*(?:set\s+[A-Za-z_]|call\s+)/i.test(commandLine) || /%[A-Za-z_][A-Za-z0-9_]*%/.test(commandLine);
   if (isCmdSpecific) {
-    return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', commandLine], windowsVerbatimArguments: false };
+    return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${commandLine}"`], windowsVerbatimArguments: true };
   }
 
-  const pwshBin = findPwshOnWindows();
-  if (pwshBin) {
-    return { file: pwshBin, args: ['-NoProfile', '-Command', commandLine], windowsVerbatimArguments: false };
+  const psBin = resolvePowerShellBin();
+  if (psBin) {
+    return { file: psBin, args: ['-NoProfile', '-Command', commandLine], windowsVerbatimArguments: false };
   }
 
-  const isPowershellSpecific = /\$env:|\$\{|\.ps1\b|^\s*&\s+/i.test(commandLine);
-  if (isPowershellSpecific) {
-    return { file: 'powershell.exe', args: ['-NoProfile', '-Command', commandLine], windowsVerbatimArguments: false };
-  }
-
-  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', commandLine], windowsVerbatimArguments: false };
+  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${commandLine}"`], windowsVerbatimArguments: true };
 }
 
-// npm, npx, tsc etc. are .cmd/.ps1 shims that spawn() cannot start on Windows: let pwsh resolve them.
+// npm, npx, tsc etc. are .cmd/.ps1 shims that spawn() cannot start on Windows: let PowerShell resolve them.
 function resolveDirectInvocation([file, ...args]) {
   const direct = { file, args, windowsVerbatimArguments: false };
   if (process.platform !== 'win32' || /\.exe$/i.test(file)) return direct;
@@ -81,15 +61,15 @@ function resolveDirectInvocation([file, ...args]) {
   if (/\.sh$/i.test(file)) throw new Error(`Run it through bash: -- bash ${file}`);
   const dirs = /[\\/]/.test(file) ? [''] : (process.env.PATH || '').split(path.delimiter).filter(Boolean);
   if (dirs.some((d) => fs.existsSync(path.join(d, `${file}.exe`)))) return direct;
-  const pwshBin = findPwshOnWindows();
-  if (!pwshBin) return direct;
+  const psBin = resolvePowerShellBin();
+  if (!psBin) return direct;
   // -File keeps `-Release` a parameter name; quoted after `&` it would become a plain value.
-  if (/\.ps1$/i.test(file)) return { file: pwshBin, args: ['-NoProfile', '-File', file, ...args], windowsVerbatimArguments: false };
+  if (/\.ps1$/i.test(file)) return { file: psBin, args: ['-NoProfile', '-File', file, ...args], windowsVerbatimArguments: false };
   // PowerShell also accepts typographic single quotes as string delimiters.
   const quoted = [file, ...args].map((a) => `'${a.replace(/['\u2018\u2019\u201A\u201B]/g, '$&$&')}'`).join(' ');
   // Without the catch, a missing command would leave $LASTEXITCODE empty and look like success.
   const script = `try { & ${quoted} } catch { [Console]::Error.WriteLine($_); exit 1 }; exit $LASTEXITCODE`;
-  return { file: pwshBin, args: ['-NoProfile', '-Command', script], windowsVerbatimArguments: false };
+  return { file: psBin, args: ['-NoProfile', '-Command', script], windowsVerbatimArguments: false };
 }
 
 function killTree(pid) {

@@ -275,7 +275,7 @@ rl.on('line', async (line) => {
       }
 
       writeResponse(id, {
-        content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify(data) }],
       });
     } else {
       writeResponse(id, null, new Error(`Unsupported method: ${method}`));

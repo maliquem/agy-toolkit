@@ -9,15 +9,9 @@ import { resolveLanguage } from '../../modules/shared/settings.mjs';
 
 const FILA_EXEC = path.resolve(import.meta.dirname, '../../modules/recomp-lab/bin/fila-exec.mjs').replace(/\\/g, '/');
 
-// Heredoc text (a file or commit message being written) is not a command, unless a shell reads it.
-function dropHeredocText(cmd) {
-  return cmd.replace(/^(.*<<-?[ \t]*(['"]?)(\w+)\2.*)\r?\n(?:.*\r?\n)*?[ \t]*\3[ \t]*$/gm, (all, first) =>
-    /(?:^|[\s;&|/])(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?\s[^|;&]*<</i.test(first) || /\|\s*(?:bash|sh|zsh|pwsh)\b/i.test(first) ? all : first);
-}
-
 export function processPreToolUse(payload = {}) {
   if (!['Bash', 'PowerShell'].includes(payload.tool_name)) return null;
-  const hit = detectHeavyBuildCommand(dropHeredocText(String(payload.tool_input?.command || '')));
+  const hit = detectHeavyBuildCommand(String(payload.tool_input?.command || ''));
   if (!hit) return null;
 
   const name = path.basename(String(payload.cwd || '')).replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 48) || 'build';

@@ -143,7 +143,8 @@ function T([string]$Key, [object[]]$FmtArgs = @()) {
 }
 
 function Stop-PluginNodeProcesses([string[]]$names) {
-    $re = '\\.gemini\\config\\plugins\\(' + ($names -join '|') + ')\\'
+    $escaped = $names | ForEach-Object { [regex]::Escape($_) }
+    $re = '[\\/]\.gemini[\\/]config[\\/]plugins[\\/](' + ($escaped -join '|') + ')[\\/]'
     Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -match $re } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -520,7 +521,8 @@ function Install-MissingDependencies($Deps) {
     if ($missingIds -contains 'agy-vision') {
         $siblingCli = Join-Path (Split-Path -Parent $RepoRoot) 'agy-vision\crates\av-cli'
         $siblingToml = Join-Path $siblingCli 'Cargo.toml'
-        $cargoCmd = (Get-Command cargo -ErrorAction SilentlyContinue)?.Source
+        $cargoCmdObj = Get-Command cargo -ErrorAction SilentlyContinue
+        $cargoCmd = if ($cargoCmdObj) { $cargoCmdObj.Source } else { $null }
         if (-not $cargoCmd) {
             $cargoHome = Join-Path $HOME '.cargo\bin\cargo.exe'
             if (Test-Path -LiteralPath $cargoHome) { $cargoCmd = $cargoHome }
@@ -554,7 +556,10 @@ function Install-MissingDependencies($Deps) {
 
     if ($missingIds -contains 'ai-memory') {
         $aiExe = Join-Path $env:LOCALAPPDATA 'Programs\ai-memory\ai-memory.exe'
-        $aiCmd = if (Test-Path -LiteralPath $aiExe) { $aiExe } else { (Get-Command ai-memory -ErrorAction SilentlyContinue)?.Source }
+        $aiCmd = if (Test-Path -LiteralPath $aiExe) { $aiExe } else {
+            $aiCmdObj = Get-Command ai-memory -ErrorAction SilentlyContinue
+            if ($aiCmdObj) { $aiCmdObj.Source } else { $null }
+        }
         if (-not $aiCmd) {
             $null = Install-GitHubZipBinary 'akitaonrails/ai-memory' 'windows.*(x86_64|amd64|x64).*\.zip$' 'ai-memory.exe' (Join-Path $env:LOCALAPPDATA 'Programs\ai-memory') 'ai-memory'
             if (Test-Path -LiteralPath $aiExe) { $aiCmd = $aiExe }
@@ -575,7 +580,10 @@ function Install-MissingDependencies($Deps) {
 
     if ($missingIds -contains 'rtk') {
         $rtkExe = Join-Path $env:LOCALAPPDATA 'Programs\rtk\rtk.exe'
-        $rtkCmd = if (Test-Path -LiteralPath $rtkExe) { $rtkExe } else { (Get-Command rtk -ErrorAction SilentlyContinue)?.Source }
+        $rtkCmd = if (Test-Path -LiteralPath $rtkExe) { $rtkExe } else {
+            $rtkCmdObj = Get-Command rtk -ErrorAction SilentlyContinue
+            if ($rtkCmdObj) { $rtkCmdObj.Source } else { $null }
+        }
         if (-not $rtkCmd) {
             $null = Install-GitHubZipBinary 'rtk-ai/rtk' '(x86_64|amd64|x64).*windows.*\.zip$|windows.*(x86_64|amd64|x64).*\.zip$' 'rtk.exe' (Join-Path $env:LOCALAPPDATA 'Programs\rtk') 'rtk'
             if (Test-Path -LiteralPath $rtkExe) { $rtkCmd = $rtkExe }
@@ -703,6 +711,63 @@ function Prompt-YesNo([string]$Question) {
     }
 }
 
+function Remove-SafePath([System.IO.FileSystemInfo]$Entry) {
+    if ($Entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        if ($Entry.PSIsContainer) { [System.IO.Directory]::Delete($Entry.FullName) }
+        else { [System.IO.File]::Delete($Entry.FullName) }
+        return
+    }
+    if ($Entry.PSIsContainer) {
+        foreach ($child in @(Get-ChildItem -LiteralPath $Entry.FullName -Force -ErrorAction Stop)) {
+            Remove-SafePath $child
+        }
+    }
+    Remove-Item -LiteralPath $Entry.FullName -Force -ErrorAction Stop
+}
+
+function Sync-DirectoryContents([string]$SourceDir, [string]$DestDir) {
+    if ([string]::IsNullOrWhiteSpace($SourceDir) -or [string]::IsNullOrWhiteSpace($DestDir)) {
+        throw 'Sync-DirectoryContents requires non-empty paths.'
+    }
+    $srcFull = [System.IO.Path]::GetFullPath($SourceDir).TrimEnd('\', '/')
+    $destFull = [System.IO.Path]::GetFullPath($DestDir).TrimEnd('\', '/')
+    $destRoot = [System.IO.Path]::GetPathRoot($destFull).TrimEnd('\', '/')
+    if ($destFull -ieq $destRoot) {
+        throw "Refusing to sync into drive root: $DestDir"
+    }
+    if ($srcFull -ieq $destFull) {
+        throw "Refusing self-sync on $DestDir"
+    }
+
+    if (Test-Path -LiteralPath $destFull) {
+        $destItem = Get-Item -LiteralPath $destFull -Force
+        if (($destItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or -not $destItem.PSIsContainer) {
+            Remove-SafePath $destItem
+        }
+    }
+    New-Item -ItemType Directory -Force $destFull | Out-Null
+
+    $srcChildren = @(Get-ChildItem -LiteralPath $srcFull -Force)
+    $srcMap = @{}
+    foreach ($c in $srcChildren) { $srcMap[$c.Name] = $c }
+
+    foreach ($existing in @(Get-ChildItem -LiteralPath $destFull -Force -ErrorAction SilentlyContinue)) {
+        $match = $srcMap[$existing.Name]
+        if ($null -eq $match -or ($match.PSIsContainer -ne $existing.PSIsContainer)) {
+            Remove-SafePath $existing
+        }
+    }
+
+    foreach ($child in $srcChildren) {
+        $destChild = Join-Path $destFull $child.Name
+        if ($child.PSIsContainer) {
+            Sync-DirectoryContents -SourceDir $child.FullName -DestDir $destChild
+        } else {
+            Copy-Item -LiteralPath $child.FullName -Destination $destChild -Force -ErrorAction Stop
+        }
+    }
+}
+
 # --- Main flow ---
 $IsFirstInstall = -not (Test-Path -LiteralPath (Join-Path $TargetDir 'plugin.json'))
 
@@ -711,17 +776,14 @@ if (-not $InstallDepsOnly) {
     Stop-PluginNodeProcesses (@('agy-toolkit') + $(if ($RemoverLegados) { $Legados } else { @() }))
 
     New-Item -ItemType Directory -Force $TargetDir | Out-Null
-    foreach ($sub in @('rules', 'skills', 'modules', 'scripts', 'config-templates')) {
-        $subTarget = Join-Path $TargetDir $sub
-        if (Test-Path -LiteralPath $subTarget) {
-            try { Remove-Item -LiteralPath $subTarget -Recurse -Force -ErrorAction Stop } catch {}
-        }
-    }
-
     foreach ($item in @('plugin.json', 'hooks.json', 'mcp_config.json', 'rules', 'skills', 'modules', 'scripts', 'config-templates')) {
         $src = Join-Path $RepoRoot $item
-        if (Test-Path -LiteralPath $src) {
-            Copy-Item -LiteralPath $src -Destination (Join-Path $TargetDir $item) -Recurse -Force
+        $dest = Join-Path $TargetDir $item
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        if (Test-Path -LiteralPath $src -PathType Container) {
+            Sync-DirectoryContents -SourceDir $src -DestDir $dest
+        } else {
+            Copy-Item -LiteralPath $src -Destination $dest -Force
         }
     }
 

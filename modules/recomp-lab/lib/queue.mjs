@@ -1132,6 +1132,12 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
       break;
     }
     if (script && /\.py$/i.test(script)) {
+      const tmpDirNorm = os.tmpdir().replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+      const scriptNorm = script.replace(/\//g, '\\').toLowerCase();
+      const isTempOrScratch =
+        /(?:\$env:temp\b|%temp%|\\appdata\\local\\temp\\|\\tmp\\|os\.tmpdir|\\\.gemini\\antigravity\\brain\\[^\\]+\\scratch\\)/i.test(scriptNorm) ||
+        (tmpDirNorm && scriptNorm.startsWith(`${tmpDirNorm}\\`));
+      if (isTempOrScratch) return null;
       const scriptBase = path.basename(script).toLowerCase();
       if (/(?:^|[_.-])(?:test|tests|gate|gates|suite|bench|smoke|recomp|verify)(?:s)?(?:[_.-]|$)/i.test(scriptBase)) {
         return { tipo: 'Teste', peso: QUEUE_CAPACITY, tool: scriptBase };
@@ -1143,6 +1149,7 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
   // Direct compiled test/recomp/game executables (e.g. build/.../ps2x_tests.exe, target/debug/prisma.exe --test-...)
   const looksLikePath = /[\\/]/.test(binRaw) || /\.exe$/i.test(binRaw);
   if (looksLikePath && !hasHelpOrVersionFlag(rest)) {
+    if (binBase === 'agy-vision' || binBase === 'ripwire') return null;
     const inBuildOut = /(?:^|[\\/])(?:build[^\\/]*|out|target[\\/](?:debug|release))[\\/]/i.test(binRaw);
     const isHeavyExeName = /(?:^|[_-])(?:tests?|bench|smoke|recomp)(?:$|[_-])/i.test(binBase);
     const hasTestFlags = /--test-(?:page|shot|w|h|en)\b/i.test(rest);
@@ -1153,6 +1160,36 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
   }
 
   return null;
+}
+
+/**
+ * Strips heredoc (bash `<<EOF ... EOF`) and PowerShell here-string (`@'...'@` / `@"..."@`)
+ * bodies unless piped/redirected directly into a shell or Invoke-Expression, so string
+ * literals inside inline scripts never trigger false-positive queue hijacks.
+ */
+export function stripHeredocsAndHereStrings(raw) {
+  let text = String(raw || '');
+  text = text.replace(
+    /^(.*<<-?[ \t]*(['"]?)(\w+)\2.*)\r?\n(?:.*\r?\n)*?[ \t]*\3[ \t]*$/gm,
+    (all, first) =>
+      /(?:^|[\s;&|/])(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?\s[^|;&]*<</i.test(first) ||
+      /\|\s*(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?\b/i.test(first)
+        ? all
+        : first,
+  );
+  text = text.replace(
+    /(^[^\r\n]*?)(@'[\t ]*(?:\r?\n([\s\S]*?))?\r?\n'@|@"[\t ]*(?:\r?\n([\s\S]*?))?\r?\n"@)([^\r\n]*)/gm,
+    (_all, before, _body, sqInner, dqInner, after) => {
+      if (
+        /\|\s*(?:bash|sh|zsh|pwsh|powershell)(?:\.exe)?\b/i.test(after) ||
+        /(?:^|[\s;&|])(?:iex|Invoke-Expression)\b/i.test(`${before} ${after}`)
+      ) {
+        return `${before}""${after}\n${sqInner ?? dqInner ?? ''}`;
+      }
+      return `${before}""${after}`;
+    },
+  );
+  return text;
 }
 
 /**
@@ -1167,8 +1204,9 @@ export function detectHeavyBuildCommand(commandLine, lastUserInput = '') {
     return null;
   }
 
-  const psVars = extractSimplePsVars(cmd);
-  const segments = splitCommandSegments(cmd);
+  const scanCmd = stripHeredocsAndHereStrings(cmd);
+  const psVars = extractSimplePsVars(scanCmd);
+  const segments = splitCommandSegments(scanCmd);
   let best = null;
   for (const seg of segments) {
     const hit = inspectSingleSegment(seg, psVars);

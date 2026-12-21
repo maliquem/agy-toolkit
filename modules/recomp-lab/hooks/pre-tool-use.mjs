@@ -28,8 +28,12 @@ export function processPreToolUse(payload = {}, options = {}) {
   if (String(payload?.toolCall?.name || '') !== 'run_command') return allow;
 
   const cmdLine = String(payload?.toolCall?.args?.CommandLine || '');
-  const lastUserInput = String(payload?.lastUserInput || '');
-  const hit = detectHeavyBuildCommand(cmdLine, lastUserInput);
+  const contextText = [
+    payload?.lastUserInput,
+    payload?.toolCall?.args?.explanation,
+    payload?.toolCall?.args?.intent,
+  ].filter(Boolean).join('\n');
+  const hit = detectHeavyBuildCommand(cmdLine, contextText);
   if (!hit) return allow;
 
   const filaExecPath = options.filaExecPath || DEFAULT_FILA_EXEC;

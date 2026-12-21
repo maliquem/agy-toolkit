@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { acquireQueueSlot, getFilaDir, inferJobWeightAndType, readQueueSnapshot } from './queue.mjs';
+import { resolvePowerShellBin } from '../../shared/ps_resolve.mjs';
 
 export { getFilaDir };
 
@@ -323,7 +324,9 @@ export async function buildAndTest(args = {}, runtimeOpts = {}) {
     args: cmdArgs,
   });
 
-  const run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
+  const psBin = resolvePowerShellBin();
+  if (!psBin) throw new Error('PowerShell executable not found (pwsh/powershell.exe).');
+  const run = await runSpawnAsync(psBin, pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
   const combined = [run.stdout, run.stderr].filter(Boolean).join('\n');
   const parsed = parseFilaResumo(combined);
   const ok = run.ok && (parsed.reportedExit === null || parsed.reportedExit === 0);
@@ -412,7 +415,9 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
       command: 'python',
       args: pyArgs,
     });
-    run = await runSpawnAsync('pwsh', pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
+    const psBin = resolvePowerShellBin();
+    if (!psBin) throw new Error('PowerShell executable not found (pwsh/powershell.exe).');
+    run = await runSpawnAsync(psBin, pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
   } else {
     const slot = await acquireQueueSlot({
       nome: args.name || `smoke-${porta}`,
@@ -522,8 +527,9 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
     ...medirArgs,
   ];
 
+  const psBin = resolvePowerShellBin() || 'pwsh';
   if (args.skipPreflight === true) {
-    return { exe: 'pwsh', argv: filaArgs, preflightUsed: false, medirArgs };
+    return { exe: psBin, argv: filaArgs, preflightUsed: false, medirArgs };
   }
 
   const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 30, 'janelaSegundos', 5, 3600));
@@ -536,10 +542,10 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
     '-JanelaSegundos',
     String(janela),
     '--',
-    'pwsh',
+    psBin,
     ...filaArgs,
   ];
-  return { exe: 'pwsh', argv: preparoArgs, preflightUsed: true, medirArgs };
+  return { exe: psBin, argv: preparoArgs, preflightUsed: true, medirArgs };
 }
 
 export async function perfRun(args = {}, runtimeOpts = {}) {
@@ -569,7 +575,7 @@ export async function perfRun(args = {}, runtimeOpts = {}) {
       if (preflightUsed) {
         const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 30, 'janelaSegundos', 5, 3600));
         run = await runSpawnAsync(
-          'pwsh',
+          exe,
           ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'executar', '-JanelaSegundos', String(janela), '--', 'python', ...medirArgs],
           { cwd, timeout: timeoutMs, signal: runtimeOpts.signal, onSpawn: (pid) => slot.setChildPid(pid) },
         );
@@ -588,7 +594,7 @@ export async function perfRun(args = {}, runtimeOpts = {}) {
 
   // Guarantee Windows power plan / GPU clock restoration if preflighted process timed out or crashed
   if (preflightUsed && (!run.ok || run.timedOut)) {
-    await runSpawnAsync('pwsh', ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'restaurar'], { cwd, timeout: 15_000 });
+    await runSpawnAsync(exe, ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'restaurar'], { cwd, timeout: 15_000 });
   }
 
   let measured = null;

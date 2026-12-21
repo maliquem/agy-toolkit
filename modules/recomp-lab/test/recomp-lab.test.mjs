@@ -21,7 +21,8 @@ import {
   queueStatus,
   runSpawnAsync,
 } from '../lib/runners.mjs';
-import { acquireQueueSlot, detectHeavyBuildCommand } from '../lib/queue.mjs';
+import { acquireQueueSlot, detectHeavyBuildCommand, stripHeredocsAndHereStrings } from '../lib/queue.mjs';
+import { isWindowsAppsPwshStub, resolvePowerShellBin, resolvePwshBin } from '../../shared/ps_resolve.mjs';
 import { processPreToolUse } from '../hooks/pre-tool-use.mjs';
 import { spawn } from 'node:child_process';
 
@@ -1001,5 +1002,69 @@ test('16. recomp-lab prunes finished background jobs by max cap and TTL without 
     child.kill();
     fs.rmSync(emptyScripts, { recursive: true, force: true });
     fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
+
+test('17. Phase 4: MSIX-safe pwsh resolver, cmd.exe verbatim quotes, heredoc/here-string strip, [no-queue] explanation, TEMP/scratch py & agy-vision/ripwire exemptions', () => {
+  // 1. WindowsApps pwsh stub detection & AGY_PWSH_BIN fallback to powershell.exe
+  assert.equal(isWindowsAppsPwshStub('C:\\Users\\x\\AppData\\Local\\Microsoft\\WindowsApps\\pwsh.exe'), true);
+  assert.equal(isWindowsAppsPwshStub('C:\\Program Files\\PowerShell\\7\\pwsh.exe'), false);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-p4-'));
+  try {
+    const fakeStub = path.join(tmp, 'pwsh.exe');
+    fs.writeFileSync(fakeStub, ''); // 0-byte stub
+    assert.equal(resolvePwshBin({ bypassCache: true, env: { ...process.env, AGY_PWSH_BIN: fakeStub } }), '');
+    assert.equal(resolvePwshBin({ bypassCache: true, env: { ...process.env, AGY_PWSH_BIN: '' } }), '');
+    if (process.platform === 'win32') {
+      assert.equal(resolvePowerShellBin({ bypassCache: true, env: { ...process.env, AGY_PWSH_BIN: '' } }), 'powershell.exe');
+      assert.equal(resolvePowerShellBin({ bypassCache: true, env: { ...process.env, AGY_PWSH_BIN: fakeStub } }), 'powershell.exe');
+
+      // cmd.exe verbatim quoting via fila-exec.mjs preserves double/single quotes
+      const b64 = Buffer.from('set AGY_Q=1 && node -e "console.log(\'exec-ok\', process.env.AGY_Q)"', 'utf8').toString('base64');
+      const out = execFileSync(
+        process.execPath,
+        [path.join(PLUGIN_ROOT, 'bin', 'fila-exec.mjs'), '--nome', 'cmd-quote', '--tipo', 'Outro', '--peso', '1', '--cmd-b64', b64],
+        { cwd: PLUGIN_ROOT, encoding: 'utf8', env: { ...process.env, FILA_BUILD_DIR: path.join(tmp, 'fila') } },
+      );
+      assert.match(out, /exec-ok 1/);
+    }
+
+    // 2. Heredoc & PowerShell here-string stripping
+    assert.equal(detectHeavyBuildCommand("$s = @'\ncmake --build out\ncargo test\n'@\nWrite-Host $s"), null);
+    assert.equal(detectHeavyBuildCommand("cat > a.sh <<'EOF'\ncargo build\nEOF\necho done"), null);
+    assert.ok(detectHeavyBuildCommand("@'\ncargo test\n'@ | pwsh -NoProfile -Command -")?.tipo === 'Teste');
+    assert.ok(detectHeavyBuildCommand("bash <<'EOF'\ncargo build\nEOF")?.tipo === 'Build');
+    assert.match(stripHeredocsAndHereStrings("@\"\ncargo build\n\"@\nWrite-Host ok"), /Write-Host ok/);
+
+    // 3. [no-queue] / [sem-fila] in run_command explanation/intent
+    const noQueueExp = processPreToolUse({
+      cwd: PLUGIN_ROOT,
+      toolCall: { name: 'run_command', args: { CommandLine: 'cargo test', explanation: 'Quick repro [no-queue]' } },
+    });
+    assert.equal(noQueueExp.overwrite, undefined);
+    const noQueueIntent = processPreToolUse({
+      cwd: PLUGIN_ROOT,
+      toolCall: { name: 'run_command', args: { CommandLine: 'cmake --build out', intent: 'Rodar direto [sem-fila]' } },
+    });
+    assert.equal(noQueueIntent.overwrite, undefined);
+
+    // 4. Temp & brain\*\scratch\ Python scripts exempted, repo scratch/ & scratch\ gates preserved
+    assert.equal(detectHeavyBuildCommand('python $env:TEMP\\diag\\bench.py'), null);
+    assert.equal(detectHeavyBuildCommand('python %TEMP%\\test_quick.py'), null);
+    assert.equal(detectHeavyBuildCommand('python /tmp/verify_tmp.py'), null);
+    assert.equal(detectHeavyBuildCommand(`python "${path.join(os.tmpdir(), 'bench.py')}"`), null);
+    assert.equal(detectHeavyBuildCommand('python C:\\Users\\x\\.gemini\\antigravity\\brain\\u\\scratch\\bench.py'), null);
+    assert.equal(detectHeavyBuildCommand('python C:/Users/x/.gemini/antigravity/brain/u/scratch/bench.py'), null);
+    assert.equal(detectHeavyBuildCommand('python C:/Users/x/AppData/Local/Temp/bench.py'), null);
+    assert.equal(detectHeavyBuildCommand('python scratch/run_phase2_gates.py')?.tipo, 'Teste');
+    assert.equal(detectHeavyBuildCommand('python C:\\repo\\scratch\\run_phase2_gates.py')?.tipo, 'Teste');
+
+    // 5. agy-vision & ripwire executables exempted from heavy queue hijack
+    assert.equal(detectHeavyBuildCommand('target\\release\\agy-vision.exe check --dump x'), null);
+    assert.equal(detectHeavyBuildCommand('C:\\src\\ripwire\\target\\release\\ripwire.exe find foo'), null);
+    assert.equal(detectHeavyBuildCommand('target/debug/agy-vision'), null);
+    assert.equal(detectHeavyBuildCommand('target/debug/ripwire'), null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
