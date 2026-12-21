@@ -46,7 +46,7 @@ export function processPreToolUse(payload, config = loadRouterConfig()) {
 
     const targetLower = decision.subagentModel.toLowerCase();
     if (decision.subagentModel === 'inherit') {
-      // Translation subagent inside a Claude parent or /analise subagent must use Model='inherit'.
+      // Literary translation subagent (or literary /analise) inside an active Claude parent must use Model='inherit'.
       needsOverwrite = reqLower !== 'inherit';
     } else if (parentIsClaude) {
       // Non-translation (or fallback/Carbon) subagent inside a Claude parent must never inherit Claude quota.

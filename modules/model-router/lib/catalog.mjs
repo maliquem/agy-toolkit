@@ -27,9 +27,9 @@ export const TIERS = [
     subagentModel: 'Gemini Hydrogen (High)',
     label: 'Hydrogen High',
     purpose:
-      'Executor principal de engenharia: features multi-arquivo (3-8 arquivos), algoritmos/parsers, correções de bugs, testes unitários/integração, pipelines VWF/ETE, ferramentas CLI/MCP, refactors médios e helpers simples de checksum/persistência (crc32/compaction/fsync)',
+      'Executor principal de engenharia: features multi-arquivo (3-8 arquivos), algoritmos/parsers, correções de bugs, testes unitários/integração, pipelines VWF/ETE, ferramentas CLI/MCP, refactors médios, helpers simples de checksum/persistência (crc32/compaction/fsync) e /analise em Tier 0/micro-edições',
     purposeEn:
-      'Primary engineering workhorse: multi-file features (3-8 files), algorithms/parsers, bug fixes, unit/integration tests, VWF/ETE code pipelines, CLI/MCP tools, medium refactors, and standalone checksum/persistence helpers (crc32/compaction/fsync)',
+      'Primary engineering workhorse: multi-file features (3-8 files), algorithms/parsers, bug fixes, unit/integration tests, VWF/ETE code pipelines, CLI/MCP tools, medium refactors, standalone checksum/persistence helpers (crc32/compaction/fsync), and Tier 0/micro-edit /analise',
   },
   {
     index: 2,
@@ -51,9 +51,9 @@ export const TIERS = [
     subagentModel: 'Gemini Neon (High)',
     label: 'Neon High',
     purpose:
-      'Otimização de desempenho (/desempenho, hot-path, algoritmos difíceis), storage transacional (MVCC/WAL/snapshot isolation), causa raiz/bugs sutis em código, /analise padrão sob Orquestrador Carbon e 1º retry',
+      'Otimização de desempenho (/desempenho, hot-path, algoritmos difíceis), features de alto rigor visual/interpolação/DSP/gráficos, storage transacional (MVCC/WAL/snapshot isolation), causa raiz/bugs sutis em código, /analise assimétrico padrão (workers Hydrogen High/Helium XHigh/Neon High e pai Carbon), /auditoria 1ª marcha (repos/módulos gerais) e 1º retry',
     purposeEn:
-      'Performance optimization (/desempenho, hot-path, hard algorithms), transactional storage (MVCC/WAL/snapshot isolation), code-fixing root-cause/subtle-bug tasks, standard /analise under Carbon Orchestrator, and 1st retry',
+      'Performance optimization (/desempenho, hot-path, hard algorithms), high-craft visual/interpolation/DSP/graphics features, transactional storage (MVCC/WAL/snapshot isolation), code-fixing root-cause/subtle-bug tasks, standard asymmetric /analise (Hydrogen High/Helium XHigh/Neon High workers and Carbon parent), 1st-gear /auditoria (general repos/modules), and 1st retry',
   },
   {
     index: 4,
@@ -63,9 +63,9 @@ export const TIERS = [
     subagentModel: 'Gemini Neon (XHigh)',
     label: 'Neon XHigh',
     purpose:
-      'Teto cirúrgico de alta precisão: recomp/Vulkan/GS/SPU2, concorrência extrema/deadlocks/race conditions/UB, segurança/criptografia, /auditoria, /analise crítico sob Orquestrador Carbon e 2º retry (após falha em Helium XHigh ou Neon High)',
+      'Teto cirúrgico de alta precisão: recomp/Vulkan/GS/SPU2, concorrência extrema/deadlocks/race conditions/UB, segurança/criptografia, /auditoria 2ª marcha (sistemas críticos/recomp/GPU/DSP/segurança/pré-release máximo), /analise crítico ou sob pai Neon XHigh e 2º retry (após falha em Helium XHigh ou Neon High)',
     purposeEn:
-      'Surgical high-precision ceiling: recomp/Vulkan/GS/SPU2, hard concurrency/deadlocks/race conditions/UB, security/cryptography, /auditoria, critical /analise under Carbon Orchestrator, and 2nd retry (after Helium XHigh or Neon High failure)',
+      'Surgical high-precision ceiling: recomp/Vulkan/GS/SPU2, hard concurrency/deadlocks/race conditions/UB, security/cryptography, 2nd-gear /auditoria (critical systems/recomp/GPU/DSP/security/max pre-release), critical or Neon XHigh-parent /analise, and 2nd retry (after Helium XHigh or Neon High failure)',
   },
   {
     index: 5,
@@ -147,7 +147,8 @@ export function isCarbonOrOrchestratorModelName(modelName) {
 
 /**
  * Resolves a parent session model identifier or label into normalized metadata
- * so /analise subagents can inherit worker models while preventing Carbon/Orchestrator inheritance burn.
+ * so /analise subagents apply asymmetric cross-model routing (while preserving
+ * safe literary translation inherit in active Claude sessions and preventing Carbon burn).
  */
 export function resolveParentModelMeta(parentModel) {
   const raw = String(parentModel || '').trim();

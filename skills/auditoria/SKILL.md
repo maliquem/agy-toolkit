@@ -1,6 +1,6 @@
 ---
 name: auditoria
-description: Audita o repositório atual com ponytail-audit em subagentes de contexto limpo (TypeName research, Model pro/inherit), registra cada achado em docs/AUDITORIA.md e executa/delega as correções. Lê o registro antes para não repetir o que já foi feito. Só roda quando a usuária pedir auditoria (/auditoria).
+description: Audita o repositório atual com ponytail-audit em subagentes de contexto limpo (TypeName research, política de 2 marchas via model-router: Neon High em repos gerais e Neon XHigh em sistemas críticos/pré-release máximo), registra cada achado em docs/AUDITORIA.md e executa/delega as correções. Lê o registro antes para não repetir o que já foi feito. Só roda quando a usuária pedir auditoria (/auditoria).
 ---
 
 # Auditoria do Repositório
@@ -18,7 +18,11 @@ Modos opcionais no pedido: `novo` (só arquivos alterados desde a última base +
 
 ## 2. Auditores (subagentes)
 
-Para cada área, invoque `invoke_subagent` em paralelo (`TypeName: "research"`, `Model: "pro"` ou `"inherit"`, `Role: "Repo Auditor <area>"`). Não escrever mensagem a cada um que termina; seguir quando todos terminarem. Brief de cada um, sem resumo nem opinião da sessão:
+Política de **2 marchas** para seleção de modelo dos auditores (aplicada automaticamente pelo `model-router`):
+- **1ª marcha — `Gemini Neon (High)` (`Neon High`, Tier 3):** auditorias gerais de repositório/módulo (Node/JS/TS, Python, CLI/MCP, UI, persistência comum, pipelines L10N) e subagentes de varredura não críticos.
+- **2ª marcha — `Gemini Neon (XHigh)` (`Neon XHigh`, Tier 4):** auditorias críticas (recomp PS1/PS2, GPU/Vulkan/shaders, código C++/Rust concorrente/`unsafe`/memória, DSP de áudio em tempo real, segurança/criptografia ou auditoria pré-release máxima explícita). Em auditoria pré-release máxima explícita sobre um repositório geral, incluir a tag `[audit-max]` (ou `"auditoria pré-release máxima"`) no cabeçalho do brief abaixo para o `model-router` manter a 2ª marcha sem rebaixar para `Neon High`.
+
+Para cada área, invoque `invoke_subagent` em paralelo (`TypeName: "research"`, `Model: "Gemini Neon (High)"` na 1ª marcha ou `"Gemini Neon (XHigh)"` na 2ª marcha, `Role: "Repo Auditor <area>"`). Não escrever mensagem a cada um que termina; seguir quando todos terminarem. Brief de cada um, sem resumo nem opinião da sessão:
 
 ```text
 Auditoria de repositório (ponytail-audit).

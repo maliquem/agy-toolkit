@@ -339,7 +339,7 @@ test('13. Visual inspectors & routine research subagents never over-promote to p
   });
   assert.equal(waveVerifier.subagentModel, 'flash');
 
-  // /analise ponytail-review subagent inherits the exact master model and effort (Model="inherit")
+  // Critical /analise ponytail-review escalates cross-model to Neon XHigh regardless of lower parent
   const analiseReview = classifyTask({
     role: 'Pre-Merge Code Reviewer',
     typeName: 'research',
@@ -349,8 +349,8 @@ test('13. Visual inspectors & routine research subagents never over-promote to p
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(analiseReview.subagentModel, 'inherit');
-  assert.equal(analiseReview.modelId, 'gemini-4-neon-high');
+  assert.equal(analiseReview.subagentModel, 'Gemini Neon (XHigh)');
+  assert.equal(analiseReview.modelId, 'gemini-4-neon-xhigh');
 });
 
 test('14. Regression: Portuguese write verbs, bare "analise" in research, and safe CLI/HTTP rewrites', () => {
@@ -468,7 +468,7 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(analiseBrief.subagentModel, 'inherit');
+  assert.equal(analiseBrief.subagentModel, 'Gemini Neon (High)');
   assert.equal(analiseBrief.modelId, 'gemini-4-neon-high');
   assert.equal(analiseBrief.isTranslation, false);
 
@@ -480,8 +480,8 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(auditBrief.subagentModel, 'Gemini Neon (XHigh)');
-  assert.equal(auditBrief.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(auditBrief.subagentModel, 'Gemini Neon (High)');
+  assert.equal(auditBrief.modelId, 'gemini-4-neon-high');
 
   const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
   for (const rel of [
@@ -504,7 +504,7 @@ test('16. /analise post-commit review, /auditoria briefs, and bundled review gui
 });
 
 
-test('17. Regression: /watcher -> Helium XHigh; /desempenho -> Neon High (Vulkan -> Neon XHigh); full /analise inherits master', () => {
+test('17. Regression: /watcher -> Helium XHigh; /desempenho -> Neon High (Vulkan -> Neon XHigh); full /analise uses asymmetric cross-model routing', () => {
   // Full verbatim /watcher brief (TypeName="research", Model="inherit", includes git status, build log, and UI check clause)
   const watcherFull = classifyTask({
     role: 'Objective Task Watcher',
@@ -558,7 +558,7 @@ test('17. Regression: /watcher -> Helium XHigh; /desempenho -> Neon High (Vulkan
   );
   assert.equal(watcherNoOp.overwrite, undefined, 'watcher already requesting Gemini Helium (XHigh) must not trigger redundant overwrite');
 
-  // Full /analise brief mentioning visual QA check clause inherits master model/effort (never clamped to flash)
+  // Full /analise brief mentioning visual QA check clause upgrades Helium XHigh parent cross-model to Neon High (never clamped to flash)
   const analiseFull = classifyTask({
     role: 'Clean Code Reviewer',
     typeName: 'research',
@@ -568,8 +568,8 @@ test('17. Regression: /watcher -> Helium XHigh; /desempenho -> Neon High (Vulkan
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(analiseFull.subagentModel, 'inherit');
-  assert.equal(analiseFull.modelId, 'gemini-helium-xhigh');
+  assert.equal(analiseFull.subagentModel, 'Gemini Neon (High)');
+  assert.equal(analiseFull.modelId, 'gemini-4-neon-high');
 
   // /desempenho study research subagent routes to Neon High (not clamped to flash); Vulkan GPU study stays on Neon XHigh
   const perfStudy = classifyTask({
@@ -884,7 +884,7 @@ test('21. Non-translation code/codec/review/QA tasks NEVER use Opus or Sonnet an
     config: cfgNoLog,
   });
   assert.equal(analiseL10n.isTranslation, false);
-  assert.equal(analiseL10n.subagentModel, 'inherit');
+  assert.equal(analiseL10n.subagentModel, 'Gemini Neon (High)');
   assert.equal(analiseL10n.modelId, 'gemini-4-neon-high');
 
   const visualQaL10n = classifyTask({
@@ -1307,7 +1307,7 @@ test('25. Helium XHigh handles architecture/inserir-iso; Neon High handles root-
   assert.notEqual(clampedList.modelId, 'gemini-4-carbon-high');
 });
 
-test('26. /analise inherits worker model, protects Carbon/Orchestrator from inherit burn, and agy-vision QA caps at flash without capping Rust edits', () => {
+test('26. Asymmetric /analise routing, Carbon/Orchestrator inherit guard, 2-gear /auditoria brief, and agy-vision QA cap', () => {
   // resolveParentModelMeta covers Pareto tiers, synonyms, Hydrogen, Orchestrator, Claude, and empty/unknown
   assert.equal(resolveParentModelMeta('gemini-helium-medium')?.modelId, 'gemini-helium-medium');
   assert.equal(resolveParentModelMeta('Helium High')?.modelId, 'gemini-helium-high');
@@ -1380,16 +1380,16 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
   assert.equal(resolveParentModelMeta('pro')?.tierIndex, 4);
   assert.match(TIERS[4].purpose, /\/auditoria/i);
 
-  // Worker inheritance across non-Carbon worker models + omitted parentModel
-  for (const [parentModel, expectedId, expectedLabel] of [
-    ['gemini-helium-medium', 'gemini-helium-medium', 'Helium Medium (inherit)'],
-    ['gemini-4-hydrogen-high', 'gemini-4-hydrogen-high', 'Hydrogen High (inherit)'],
-    ['gemini-helium-high', 'gemini-helium-high', 'Helium High (inherit)'],
-    ['gemini-helium-xhigh', 'gemini-helium-xhigh', 'Helium XHigh (inherit)'],
-    ['gemini-4-neon-high', 'gemini-4-neon-high', 'Neon High (inherit)'],
-    ['gemini-4-neon-xhigh', 'gemini-4-neon-xhigh', 'Neon XHigh (inherit)'],
-    ['claude-sonnet-5-5-high', 'claude-sonnet-5-5-high', 'Claude Sonnet High (inherit)'],
-    ['', 'gemini-4-neon-high', 'Same as Master (inherit)'],
+  // Asymmetric cross-model /analise across worker tiers + omitted parentModel
+  for (const [parentModel, expectedId, expectedSubagent] of [
+    ['gemini-helium-medium', 'gemini-4-hydrogen-high', 'Gemini Hydrogen (High)'],
+    ['gemini-4-hydrogen-high', 'gemini-4-neon-high', 'Gemini Neon (High)'],
+    ['gemini-helium-high', 'gemini-4-neon-high', 'Gemini Neon (High)'],
+    ['gemini-helium-xhigh', 'gemini-4-neon-high', 'Gemini Neon (High)'],
+    ['gemini-4-neon-high', 'gemini-4-neon-high', 'Gemini Neon (High)'],
+    ['gemini-4-neon-xhigh', 'gemini-4-neon-xhigh', 'Gemini Neon (XHigh)'],
+    ['claude-sonnet-5-5-high', 'gemini-4-neon-high', 'Gemini Neon (High)'],
+    ['', 'gemini-4-neon-high', 'Gemini Neon (High)'],
   ]) {
     const res = classifyTask({
       role: 'Clean Code Reviewer',
@@ -1401,10 +1401,23 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
       config: cfgNoLog,
     });
     assert.equal(res.isTranslation, false);
-    assert.equal(res.subagentModel, 'inherit', `parent=${parentModel || '(empty)'} must return inherit`);
+    assert.equal(res.subagentModel, expectedSubagent, `parent=${parentModel || '(empty)'} subagentModel mismatch`);
     assert.equal(res.modelId, expectedId, `parent=${parentModel || '(empty)'} modelId mismatch`);
-    assert.equal(res.label, expectedLabel);
   }
+
+  // Active Claude parent inherits safely on literary translation /analise
+  const claudeLiteraryAnalise = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    parentModel: 'claude-sonnet-5-5-high',
+    prompt: '/analise — post-session review (ponytail-review) da revisão literária de diálogos e glossário.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(claudeLiteraryAnalise.subagentModel, 'inherit');
+  assert.equal(claudeLiteraryAnalise.modelId, 'claude-sonnet-5-5-high');
+  assert.equal(claudeLiteraryAnalise.label, 'Claude Sonnet High (inherit)');
 
   // Carbon / Orchestrator parent guard: /analise NEVER inherits Carbon (routes to Neon High, or Neon XHigh on critical systems)
   for (const carbonParent of ['gemini-4-carbon-high', 'Gemini Carbon (High)', 'gemini-pro-orchestrator', 'Orchestrator (Carbon)']) {
@@ -1461,8 +1474,8 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
   assert.equal(agyVisionCode.modelId, 'gemini-4-hydrogen-high');
   assert.equal(agyVisionCode.subagentModel, 'Gemini Hydrogen (High)');
 
-  // PreToolUse overwrites 'pro' and 'flash' -> 'inherit' for worker /analise
-  for (const wrongModel of ['pro', 'flash']) {
+  // PreToolUse overwrites 'pro', 'flash', and 'inherit' -> 'Gemini Neon (High)' for Tier 1 Hydrogen High worker /analise
+  for (const wrongModel of ['pro', 'flash', 'inherit']) {
     const out = processPreToolUse(
       {
         toolCall: {
@@ -1479,10 +1492,10 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
       cfgNoLog,
     );
     assert.equal(out.decision, 'allow');
-    assert.equal(out.overwrite?.Model, 'inherit', `Model=${wrongModel} must be overwritten to inherit`);
+    assert.equal(out.overwrite?.Model, 'Gemini Neon (High)', `Model=${wrongModel} under Hydrogen High must route to Gemini Neon (High)`);
   }
 
-  // PreToolUse is a no-op when worker /analise already passes Model='inherit'
+  // PreToolUse is a no-op when Neon High worker /analise passes Model='inherit' (already resolves to Gemini Neon (High))
   const noOp = processPreToolUse(
     {
       toolCall: {
@@ -1494,14 +1507,14 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
           Model: 'inherit',
         },
       },
-      modelName: 'gemini-helium-xhigh',
+      modelName: 'gemini-4-neon-high',
     },
     cfgNoLog,
   );
   assert.equal(noOp.decision, 'allow');
   assert.equal(noOp.overwrite, undefined);
 
-  // Swarm /analise worker matches valid worker master model
+  // Swarm /analise worker upgrades Tier 1 Hydrogen High master cross-model to Neon High
   const swarmAnalise = processPreToolUse(
     {
       toolCall: {
@@ -1517,7 +1530,7 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
     },
     cfgNoLog,
   );
-  assert.equal(swarmAnalise.overwrite?.model, 'gemini-4-hydrogen-high');
+  assert.equal(swarmAnalise.overwrite?.model, 'gemini-4-neon-high');
 
   // Claude parent with exhausted quota falls back safely to Neon High instead of inheriting exhausted Claude quota
   const exhaustedOut = processPreToolUse(
@@ -1551,7 +1564,7 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
   assert.equal(disabledClaude.subagentModel, 'Gemini Neon (High)');
   assert.equal(disabledClaude.modelId, 'gemini-4-neon-high');
 
-  // Regression: real /auditoria brief referencing skills/analise/references/guias/AVISOS.md must NOT be hijacked into /analise
+  // Regression: real /auditoria brief referencing skills/analise/references/guias/AVISOS.md must NOT be hijacked into /analise (1st gear general -> Neon High)
   const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
   const auditoriaSkill = fs.readFileSync(path.join(repoRoot, 'skills', 'auditoria', 'SKILL.md'), 'utf8');
   const auditoriaBrief = auditoriaSkill.split('```text')[1]?.split('```')[0] || '';
@@ -1565,8 +1578,8 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(realAuditoria.subagentModel, 'Gemini Neon (XHigh)');
-  assert.equal(realAuditoria.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(realAuditoria.subagentModel, 'Gemini Neon (High)');
+  assert.equal(realAuditoria.modelId, 'gemini-4-neon-high');
 
   // Regression: routine doc reader referencing skills/analise/SKILL.md stays on flash
   const docReader = classifyTask({
@@ -1581,7 +1594,7 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
   assert.equal(docReader.subagentModel, 'flash');
   assert.equal(docReader.modelId, 'gemini-helium-medium');
 
-  // Regression: /analise brief whose diff quotes /auditoria still inherits worker model/effort
+  // Regression: /analise brief whose diff quotes /auditoria routes via asymmetric /analise (Neon High), not hijacked to /auditoria XHigh
   const analiseMentionsAuditoria = classifyTask({
     role: 'Clean Code Reviewer',
     typeName: 'research',
@@ -1591,8 +1604,8 @@ test('26. /analise inherits worker model, protects Carbon/Orchestrator from inhe
     kind: 'subagent',
     config: cfgNoLog,
   });
-  assert.equal(analiseMentionsAuditoria.subagentModel, 'inherit');
-  assert.equal(analiseMentionsAuditoria.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(analiseMentionsAuditoria.subagentModel, 'Gemini Neon (High)');
+  assert.equal(analiseMentionsAuditoria.modelId, 'gemini-4-neon-high');
 
   // Regression: English reversed failure phrasing escalates Helium (XHigh) -> Neon XHigh
   const enReversedXHighFail = classifyTask({
@@ -1720,4 +1733,382 @@ test('28. AGY-EVAL-2026 Tier 0..5 calibration: hard optimization -> Neon High, c
     config: cfgNoLog,
   });
   assert.equal(heavyTier3.modelId, 'gemini-4-neon-high');
+});
+
+test('29. Asymmetric cross-model /analise, 2-gear /auditoria, and high-craft visual/DSP feature floor', () => {
+  // 1. Asymmetric /analise: Tier 0 -> Hydrogen High; micro-edits/docs/pure CSS -> Hydrogen High;
+  //    Hydrogen High / Helium XHigh / Neon High / Carbon parent -> Neon High;
+  //    Neon XHigh parent or critical domain -> Neon XHigh.
+  for (const [label, opts, expectedModel, expectedSubagent] of [
+    [
+      'Tier 0 parent (Helium Medium) -> Hydrogen High',
+      { parentModel: 'gemini-helium-medium', prompt: '/analise — post-session review (ponytail-review).' },
+      'gemini-4-hydrogen-high',
+      'Gemini Hydrogen (High)',
+    ],
+    [
+      'Tier 0 parent (flash_lite / Helium Low) -> Hydrogen High',
+      { parentModel: 'flash_lite', prompt: '/analise — post-session review (ponytail-review).' },
+      'gemini-4-hydrogen-high',
+      'Gemini Hydrogen (High)',
+    ],
+    [
+      'Micro-edit 1 simple file under Hydrogen High -> Hydrogen High',
+      { parentModel: 'gemini-4-hydrogen-high', prompt: '/analise — worktree review of micro-edit in 1 simple file helper.mjs.' },
+      'gemini-4-hydrogen-high',
+      'Gemini Hydrogen (High)',
+    ],
+    [
+      'Docs-only README update -> Hydrogen High',
+      { parentModel: 'gemini-4-hydrogen-high', prompt: '/analise — post-commit review (ponytail-review) of docs-only README.md update.' },
+      'gemini-4-hydrogen-high',
+      'Gemini Hydrogen (High)',
+    ],
+    [
+      'Pure CSS tweak -> Hydrogen High',
+      { parentModel: '', prompt: '/analise — worktree review of pure CSS button spacing in styles.css.' },
+      'gemini-4-hydrogen-high',
+      'Gemini Hydrogen (High)',
+    ],
+    [
+      'Multi-file Hydrogen High -> Neon High',
+      { parentModel: 'gemini-4-hydrogen-high', prompt: '/analise — worktree review across parser.mjs and router.mjs (multi-file).' },
+      'gemini-4-neon-high',
+      'Gemini Neon (High)',
+    ],
+    [
+      'Helium XHigh parent -> Neon High',
+      { parentModel: 'gemini-helium-xhigh', prompt: '/analise — pre-merge review (ponytail-review).' },
+      'gemini-4-neon-high',
+      'Gemini Neon (High)',
+    ],
+    [
+      'Neon High parent -> Neon High',
+      { parentModel: 'gemini-4-neon-high', prompt: '/analise — pre-merge review (ponytail-review).' },
+      'gemini-4-neon-high',
+      'Gemini Neon (High)',
+    ],
+    [
+      'Neon XHigh parent -> Neon XHigh',
+      { parentModel: 'gemini-4-neon-xhigh', prompt: '/analise — post-session review (ponytail-review) of ordinary helper.mjs.' },
+      'gemini-4-neon-xhigh',
+      'Gemini Neon (XHigh)',
+    ],
+    [
+      'Critical domain under Tier 0 -> Neon XHigh',
+      { parentModel: 'gemini-helium-medium', prompt: '/analise — post-session review (ponytail-review) of Vulkan shader barrier and deadlock.' },
+      'gemini-4-neon-xhigh',
+      'Gemini Neon (XHigh)',
+    ],
+    [
+      'Security/crypto domain under Tier 1 -> Neon XHigh',
+      { parentModel: 'gemini-4-hydrogen-high', prompt: '/analise — post-commit review of OAuth JWT HMAC cryptography checks.' },
+      'gemini-4-neon-xhigh',
+      'Gemini Neon (XHigh)',
+    ],
+    [
+      'Carbon parent non-critical -> Neon High',
+      { parentModel: 'gemini-4-carbon-high', prompt: '/analise — post-session review (ponytail-review) of CLI parser changes.' },
+      'gemini-4-neon-high',
+      'Gemini Neon (High)',
+    ],
+    [
+      'Carbon parent critical -> Neon XHigh',
+      { parentModel: 'gemini-4-carbon-high', prompt: '/analise — post-session review (ponytail-review) of ps2recomp SPU2 race condition.' },
+      'gemini-4-neon-xhigh',
+      'Gemini Neon (XHigh)',
+    ],
+  ]) {
+    const res = classifyTask({
+      role: 'Clean Code Reviewer',
+      typeName: 'research',
+      requestedModel: 'inherit',
+      kind: 'subagent',
+      config: cfgNoLog,
+      ...opts,
+    });
+    assert.equal(res.modelId, expectedModel, `${label}: modelId mismatch`);
+    assert.equal(res.subagentModel, expectedSubagent, `${label}: subagentModel mismatch`);
+  }
+
+  // PreToolUse upgrades Tier 0 /analise inherit -> Gemini Hydrogen (High)
+  const tier0Hook = processPreToolUse(
+    {
+      toolCall: {
+        name: 'invoke_subagent',
+        args: {
+          TypeName: 'research',
+          Role: 'Clean Code Reviewer',
+          Prompt: '/analise — worktree review (ponytail-review).',
+          Model: 'inherit',
+        },
+      },
+      modelName: 'gemini-helium-medium',
+    },
+    cfgNoLog,
+  );
+  assert.equal(tier0Hook.overwrite?.Model, 'Gemini Hydrogen (High)');
+
+  // 2. 2-gear /auditoria: general repos -> Neon High (1st gear); critical domains -> Neon XHigh (2nd gear)
+  for (const generalAuditPrompt of [
+    'Execute /auditoria com ponytail-audit nos módulos Node/JS/TS e CLI/MCP.',
+    'Auditoria de repositório (ponytail-audit) na camada de UI, persistência comum e pipeline L10N Python.',
+    'Run full repository audit with ponytail-audit on the web dashboard and settings module.',
+  ]) {
+    const res = classifyTask({
+      role: 'Repo Auditor general',
+      typeName: 'research',
+      prompt: generalAuditPrompt,
+      kind: 'subagent',
+      config: cfgNoLog,
+    });
+    assert.equal(res.modelId, 'gemini-4-neon-high', `1st gear /auditoria mismatch: ${generalAuditPrompt}`);
+    assert.equal(res.subagentModel, 'Gemini Neon (High)', `1st gear /auditoria subagentModel mismatch: ${generalAuditPrompt}`);
+  }
+
+  for (const criticalAuditPrompt of [
+    'Execute /auditoria com ponytail-audit no ps2recomp e pipeline Vulkan/shaders.',
+    'Auditoria de repositório (ponytail-audit) buscando concorrência, código unsafe e corrupção de memória em Rust/C++.',
+    'Run ponytail-audit on the real-time audio DSP resampling and ring buffer engine.',
+    'Auditoria de repositório (ponytail-audit) focada em segurança, OAuth/JWT e criptografia HMAC.',
+    'Execute auditoria pré-release máxima com ponytail-audit em todo o repositório.',
+    'Run explicit maximum pre-release audit with ponytail-audit across the codebase.',
+  ]) {
+    const res = classifyTask({
+      role: 'Repo Auditor critical',
+      typeName: 'research',
+      prompt: criticalAuditPrompt,
+      kind: 'subagent',
+      config: cfgNoLog,
+    });
+    assert.equal(res.modelId, 'gemini-4-neon-xhigh', `2nd gear /auditoria mismatch: ${criticalAuditPrompt}`);
+    assert.equal(res.subagentModel, 'Gemini Neon (XHigh)', `2nd gear /auditoria subagentModel mismatch: ${criticalAuditPrompt}`);
+  }
+
+  // 3. High-craft visual/interpolation/DSP/graphics feature floor -> Neon High (Neon XHigh with extremeSystems)
+  for (const highCraftPrompt of [
+    'Implement frame interpolation with optical flow and motion compensation for 60fps playback.',
+    'Implemente interpolação de quadros com fluxo ótico e compensação de movimento.',
+    'Implement post-processing shaders for ACES filmic tone mapping, bloom pass, and SMAA anti-aliasing.',
+    'Implement audio DSP polyphase sinc resampling pipeline for the mixer.',
+    'Implement Lanczos video scaling and upscaling filter with edge-preserving kernel.',
+  ]) {
+    const res = classifyTask({
+      prompt: highCraftPrompt,
+      kind: 'session',
+      config: cfgNoLog,
+    });
+    assert.equal(res.modelId, 'gemini-4-neon-high', `High-craft floor mismatch: ${highCraftPrompt}`);
+    assert.equal(res.subagentModel, 'Gemini Neon (High)', `High-craft subagentModel mismatch: ${highCraftPrompt}`);
+  }
+
+  // High-craft combined with Vulkan/SPIR-V/WGSL/recomp -> Neon XHigh
+  const highCraftVulkan = classifyTask({
+    prompt: 'Implement frame interpolation with optical flow and motion compensation in a Vulkan WGSL compute shader.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(highCraftVulkan.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(highCraftVulkan.subagentModel, 'Gemini Neon (XHigh)');
+
+  // Regression (/analise findings #3, #4, #6, #7, #8):
+  // - Real skills/analise/SKILL.md brief template with docs/CSS --stat must NOT be polluted by template boilerplate ("algoritmo/arquitetura/hot-path/AVISOS.md")
+  const repoRoot = path.resolve(PLUGIN_ROOT, '..', '..');
+  const analiseSkill = fs.readFileSync(path.join(repoRoot, 'skills', 'analise', 'SKILL.md'), 'utf8');
+  const analiseTemplate = analiseSkill.split('```text')[1]?.split('```')[0] || '';
+  assert.match(analiseTemplate, /Barra de Qualidade e Otimização/);
+  const realDocsAnaliseBrief = analiseTemplate
+    .replace('<saída de git diff --stat + arquivos novos se worktree>', 'docs/guide.md | 8 ++++----\n1 file changed, 4 insertions(+), 4 deletions(-)')
+    .replace('<texto literal>', 'Atualizar guia de uso da ferramenta.');
+  for (const kind of ['subagent', 'session']) {
+    const res = classifyTask({
+      role: 'Clean Code Reviewer',
+      typeName: 'research',
+      requestedModel: 'inherit',
+      parentModel: 'gemini-4-hydrogen-high',
+      prompt: realDocsAnaliseBrief,
+      kind,
+      config: cfgNoLog,
+    });
+    assert.equal(res.modelId, 'gemini-4-hydrogen-high', `Real /analise template docs-only (${kind}) should stay at Hydrogen High`);
+    assert.equal(res.subagentModel, 'Gemini Hydrogen (High)');
+  }
+
+  const realCssAnaliseBrief = analiseTemplate
+    .replace('<saída de git diff --stat + arquivos novos se worktree>', 'styles/theme.css | 6 +++---\n1 file changed, 3 insertions(+), 3 deletions(-)')
+    .replace('<texto literal>', 'Ajustar espaçamento dos botões.');
+  const cssBriefRes = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    parentModel: 'gemini-4-hydrogen-high',
+    prompt: realCssAnaliseBrief,
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(cssBriefRes.modelId, 'gemini-4-hydrogen-high');
+
+  // - Distinct files with identical basenames (src/a/index.ts + src/b/index.ts) or dotted suffixes (foo.test.mjs + bar.test.mjs) must count as multi-file (Neon High)
+  for (const multiStat of [
+    'src/a/index.ts | 4 ++--\nsrc/b/index.ts | 4 ++--',
+    'tests/foo.test.mjs | 2 +-\ntests/bar.test.mjs | 2 +-',
+  ]) {
+    const res = classifyTask({
+      role: 'Clean Code Reviewer',
+      typeName: 'research',
+      requestedModel: 'inherit',
+      parentModel: 'gemini-4-hydrogen-high',
+      prompt: `/analise — worktree review of trivial fix.\nResumo de arquivos (--stat):\n${multiStat}`,
+      kind: 'subagent',
+      config: cfgNoLog,
+    });
+    assert.equal(res.modelId, 'gemini-4-neon-high', `Multi-file basename/dotted diff must not downgrade: ${multiStat}`);
+  }
+
+  // - Singular post-processing shader stays on Neon High (high-craft floor), while plural rendering shaders in /analise escalate to Neon XHigh
+  for (const singularPostProc of [
+    'Implement a post-processing shader for ACES filmic tone mapping.',
+    'Implemente pós-processamento shader de bloom.',
+    'Implemente interpolação de quadros com fluxo óptico.',
+  ]) {
+    const res = classifyTask({ prompt: singularPostProc, kind: 'session', config: cfgNoLog });
+    assert.equal(res.modelId, 'gemini-4-neon-high', `High-craft singular/PT-BR mismatch: ${singularPostProc}`);
+  }
+  const pluralShadersAnalise = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    parentModel: 'gemini-4-hydrogen-high',
+    prompt: '/analise — worktree review of custom rendering shaders.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(pluralShadersAnalise.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(pluralShadersAnalise.subagentModel, 'Gemini Neon (XHigh)');
+
+  // - PT-BR critical /auditoria word orders + [audit-max] tag route to 2nd gear Neon XHigh
+  for (const ptCriticalAudit of [
+    'Auditoria de repositório (ponytail-audit) no código unsafe em Rust.',
+    'Auditoria de repositório (ponytail-audit) buscando vazamento de memória em C++.',
+    'Auditoria de repositório (ponytail-audit) na camada GPU do renderizador.',
+    'Auditoria de repositório (ponytail-audit) [audit-max]. Área: modules/.',
+  ]) {
+    const res = classifyTask({
+      role: 'Repo Auditor critical',
+      typeName: 'research',
+      prompt: ptCriticalAudit,
+      kind: 'subagent',
+      config: cfgNoLog,
+    });
+    assert.equal(res.modelId, 'gemini-4-neon-xhigh', `PT-BR / [audit-max] 2nd-gear audit mismatch: ${ptCriticalAudit}`);
+  }
+
+  // Guardrails: read-only lookup, trivial typo, and visual screenshot QA mentioning optical flow stay on Helium Medium (flash)
+  for (const cappedPrompt of [
+    'List all files in the optical flow directory.',
+    'Fix typo in comment inside optical_flow.cpp.',
+    'Take screenshots of the post-processing shaders settings panel to check alignment and clipped text.',
+  ]) {
+    const res = classifyTask({
+      typeName: 'research',
+      prompt: cappedPrompt,
+      kind: 'subagent',
+      config: cfgNoLog,
+    });
+    assert.equal(res.modelId, 'gemini-helium-medium', `Guardrail failed for: ${cappedPrompt}`);
+    assert.equal(res.subagentModel, 'flash', `Guardrail subagentModel failed for: ${cappedPrompt}`);
+  }
+
+  // Regression (/analise findings #1-#5):
+  // #1: research audits using "entire codebase audit", "maximum pre-release audit", or "[audit-max]" must NOT clamp to flash
+  const entireCodebaseResearch = classifyTask({
+    role: 'Repo Auditor',
+    typeName: 'research',
+    prompt: 'Run an entire codebase audit on the Node/TS modules.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(entireCodebaseResearch.modelId, 'gemini-4-neon-high');
+  assert.equal(entireCodebaseResearch.subagentModel, 'Gemini Neon (High)');
+
+  for (const maxAuditPrompt of [
+    'Run a maximum pre-release audit on modules/.',
+    'Inspect modules/ for release blockers [audit-max].',
+  ]) {
+    const res = classifyTask({
+      role: 'Repo Auditor',
+      typeName: 'research',
+      prompt: maxAuditPrompt,
+      kind: 'subagent',
+      config: cfgNoLog,
+    });
+    assert.equal(res.modelId, 'gemini-4-neon-xhigh', `Research [audit-max] mismatch: ${maxAuditPrompt}`);
+    assert.equal(res.subagentModel, 'Gemini Neon (XHigh)');
+  }
+
+  // #2: high-craft implementation with visual QA / screenshots keeps Neon High floor (screenshot-only remains flash above)
+  const highCraftWithVisualQa = classifyTask({
+    prompt: 'Implement frame interpolation with optical flow and motion compensation, then run visual QA and take screenshots to verify zero ghosting.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(highCraftWithVisualQa.modelId, 'gemini-4-neon-high');
+  assert.equal(highCraftWithVisualQa.subagentModel, 'Gemini Neon (High)');
+
+  // #3: mixed compute/vertex + bloom shader keeps Neon XHigh, while PT-BR noun-first post-processing shader stays Neon High
+  const mixedComputeBloom = classifyTask({
+    prompt: 'Implement custom vertex shader, compute shader, and bloom shader for the renderer.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(mixedComputeBloom.modelId, 'gemini-4-neon-xhigh');
+
+  const ptNounFirstPostProc = classifyTask({
+    prompt: 'Implemente um shader de pós-processamento de vídeo.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(ptNounFirstPostProc.modelId, 'gemini-4-neon-high');
+
+  // #4: PT-BR "DSP em tempo real" / "áudio em tempo real" route cleanly to 2nd-gear /auditoria (Neon XHigh) and high-craft floor (Neon High)
+  const ptDspAudit = classifyTask({
+    role: 'Repo Auditor',
+    typeName: 'research',
+    prompt: 'Execute /auditoria com ponytail-audit no módulo de DSP em tempo real.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(ptDspAudit.modelId, 'gemini-4-neon-xhigh');
+
+  const ptAudioEngine = classifyTask({
+    prompt: 'Implemente o motor de áudio em tempo real com ring buffer.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(ptAudioEngine.modelId, 'gemini-4-neon-high');
+
+  // #5: single-file --stat + basename in prose must not double-count, and Node.js prose in README diff stays Hydrogen High
+  const singleFileStatWithProseBasename = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    parentModel: 'gemini-4-hydrogen-high',
+    prompt: '/analise — worktree review.\nResumo de arquivos (--stat):\n src/helper.mjs | 2 +-\nPedido original:\nFix typo in helper.mjs.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(singleFileStatWithProseBasename.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(singleFileStatWithProseBasename.subagentModel, 'Gemini Hydrogen (High)');
+
+  const docsMentioningNodeJs = classifyTask({
+    role: 'Clean Code Reviewer',
+    typeName: 'research',
+    requestedModel: 'inherit',
+    parentModel: 'gemini-4-hydrogen-high',
+    prompt: '/analise — post-commit review.\nFile summary (--stat):\n README.md | 4 ++--\nOriginal user request:\nUpdate README.md for Node.js 22 compatibility.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(docsMentioningNodeJs.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(docsMentioningNodeJs.subagentModel, 'Gemini Hydrogen (High)');
 });

@@ -50,6 +50,49 @@ const CARBON_OVERRIDE_RE =
 const BENCHMARK_USER_RE =
   /\b(teste\s*a\/?b|a\/?b\s+test|comparar?\s+modelos?|compare\s+models?|model\s+(?:comparison|benchmark)|benchmark\s+(?:de\s+)?modelos?|benchmark\s+models?)\b/;
 
+const EXTREME_LOW_LEVEL_PATTERNS = [
+  /\b(psxrecomp|ps2recomp|recomp(?:ilacao|iler)?|dynarec|jit|llvm|mips|r3000a?|r5900|vu0|vu1|spu2|vulkan|spir-?v|glsl|hlsl|wgsl|dma\s+channel|interrupt|vram|bin\/cue|lba|edc\/?ecc|ecc\/edc|endianness|unsafe\s+rust|assembly|inline\s+asm)\b/,
+  /\b(deadlocks?|race\s+conditions?|data\s+races?|lock-?free|distributed\s+lock|memory\s+corruption|use-?after-?free|segfaults?|undefined\s+behavior)\b/,
+];
+const POST_PROC_SHADER_RE =
+  /\b(?:post-?process(?:ing)?\s+shaders?|pos-?processamento\s+(?:de\s+)?shaders?|crt\s+shaders?|bloom\s+shaders?|super-?resolution\s+shaders?|shaders?\s+(?:de\s+)?(?:pos-?processamento|crt|bloom|super-?resolucao))\b/;
+const SECURITY_CRYPTO_PATTERNS = [
+  /\b(security\s+audit|vulnerabilidade|vulnerability|oauth|jwt\b|csrf|xss|sql\s*injection|sqli|privilege\s+escalation|sandbox\s+escape|crypto|criptografia|cryptography|hmac)\b/,
+];
+const AUDITORIA_CRITICAL_PATTERNS = [
+  /\b(?:unsafe\s+(?:code|block|c\+\+|rust|pointer|ffi)|(?:codigo|blocos?|ponteiros?)\s+unsafe|raw\s+pointers?|memory\s+(?:safety|leak\s+in\s+(?:c\+\+|rust))|(?:vazamento|seguranca|corrupcao)\s+de\s+memoria|concorrencia|concurrency|multi-?thread(?:ed|ing)?|(?:camada|modulo|renderizador|pipeline|driver|backend)\s+(?:de\s+)?gpu|gpu\s+(?:module|rendering|pipeline|renderer|backend|driver|compute)|shaders?)\b/,
+  /\b(?:pre-?release\s+(?:max(?:imum|ima)?|full|deep|critical)\s+audit|max(?:imum)?\s+pre-?release\s+audit|auditoria\s+(?:(?:de\s+)?pre-?release\s+maxima|maxima(?:\s+de)?\s+pre-?release|critica|nivel\s+maximo|2a\s+marcha|segunda\s+marcha)|2nd\s+gear\s+audit|release[- ]blocker\s+audit)\b/,
+  /\[(?:audit-max|max-audit)\]/i,
+];
+const AUDITORIA_TRIGGER_PATTERNS = [
+  /\/auditoria\b/,
+  /\b(?:auditoria|ponytail-audit|full\s+repo(?:sitory)?\s+audit|todo\s+o\s+repositorio|whole\s+(?:repo|codebase)|entire\s+codebase\s+audit)\b/,
+  ...AUDITORIA_CRITICAL_PATTERNS.slice(1),
+];
+const ANALISE_STAT_BLOCK_RE =
+  /(?:resumo\s+de\s+arquivos|file\s+summary)\s*\(--stat\)\s*:\s*([\s\S]*?)(?=\n\s*(?:pre-?check\s+ripwire|ripwire\s+pre-?check|pedido\s+original|original\s+(?:user\s+)?request|instrucoes|instructions)\s*:|$)/i;
+const ANALISE_CODE_FILE_RE =
+  /(?:[\w.-]+[\\/])*[\w.-]+\.(?:cpp|cc|cxx|c|h|hpp|hh|rs|py|mjs|cjs|js|ts|tsx|jsx|ps1|sh|bat|cmake|glsl|hlsl|wgsl|spv|asm|go|java|kt|cs)\b/g;
+const ANALISE_DOC_CSS_FILE_RE =
+  /(?:[\w.-]+[\\/])*[\w.-]+\.(?:md|mdx|txt|rst|css|scss|sass|less)\b/g;
+const ANALISE_OTHER_FILE_RE =
+  /(?:[\w.-]+[\\/])*[\w.-]+\.(?:json|jsonl|toml|ya?ml|xml|sql|html?|svg|wasm|ini|cfg|conf)\b/g;
+const NON_FILE_RUNTIME_JS_RE =
+  /^(?:node|next|nuxt|vue|react|angular|express|three|d3|chart|electron)\.js$/i;
+
+function extractUniqueAnalisePaths(text, re, { ignoreRuntimeJs = false } = {}) {
+  const normalized = (text.match(re) || [])
+    .map((p) => p.replace(/\\/g, '/'))
+    .filter((p) => !(ignoreRuntimeJs && !p.includes('/') && NON_FILE_RUNTIME_JS_RE.test(p)));
+  const qualifiedBasenames = new Set(
+    normalized.filter((p) => p.includes('/')).map((p) => p.split('/').pop().toLowerCase()),
+  );
+  const unique = new Set(
+    normalized.filter((p) => p.includes('/') || !qualifiedBasenames.has(p.toLowerCase())),
+  );
+  return unique.size;
+}
+
 function msg(lang, pt, en) {
   return lang === 'en' ? en : pt;
 }
@@ -96,7 +139,9 @@ export function shouldSkipRouting({ prompt, typeName, lastUserInput, lang = reso
  * - Engineering Pareto 5: Helium Medium -> Hydrogen High -> Helium XHigh -> Neon High -> Neon XHigh (+ gated Carbon High)
  * - Literary Translation 3: Helium High (general ~88%) -> Neon High (key scenes/poetry/puns/cross-scene/Step 4) -> Carbon High (Bible/Glossary)
  * - Deterministic agy-vision QA -> Helium Medium (flash)
- * - Carbon / Orchestrator parent guard: /analise never inherits Carbon (routes to Neon High, or Neon XHigh on critical systems/security)
+ * - Asymmetric cross-model /analise: Tier 0/micro-edits/docs/pure CSS -> Hydrogen High; Hydrogen High/Helium XHigh/Neon High/Carbon parent -> Neon High; Neon XHigh parent or critical domains -> Neon XHigh (active Claude may inherit for literary translation)
+ * - 2-gear /auditoria: general repos -> Neon High; critical systems/recomp/GPU/Vulkan/concurrency/real-time audio DSP/security/max pre-release -> Neon XHigh
+ * - High-craft visual/interpolation/DSP/graphics feature floor -> Neon High (Neon XHigh with extremeSystems)
  */
 export function classifyTask(input = {}) {
   const cfg = input.config || loadRouterConfig();
@@ -157,33 +202,91 @@ export function classifyTask(input = {}) {
   const strippedPrompt = stripLargeCodeOrLogs(rawPrompt);
   const normPrompt = normalizeText(strippedPrompt);
   const normRole = normalizeText(rawRole);
-  const combined = `${normRole}\n${normPrompt}`.trim();
+  const rawCombined = `${normRole}\n${normPrompt}`.trim();
+  const isAnaliseReview = hasAny(rawCombined, [
+    /(?:(?<![/\w.\\-])\/analise(?![/\w.-])|\b(?:ponytail-review|pre-?merge\s+review|post-?commit\s+review|post-?session\s+review|worktree\s+review|clean\s+code\s+reviewer|revisao\s+(?:pos-?sessao|pos-?commit|pre-?merge)|analise\s+ponytail)\b)/,
+  ]);
+  // Strip static /analise instructions boilerplate & patch path line so template wording
+  // ("algoritmo/arquitetura", "hot-path", "AVISOS.md", "SKILL.md") never pollutes scope detection.
+  const combined = isAnaliseReview
+    ? rawCombined
+        .replace(/\r?\n\s*(?:instrucoes|instructions)\s*:[\s\S]*$/i, '')
+        .replace(/^\s*(?:diff\s+(?:salvo\s+em|saved\s+at))\s*:[^\n]*$/gim, '')
+    : rawCombined;
   const claudeFallbackTag = /\[(no-claude|claude-quota-fallback)\]/i.test(rawPrompt);
   const claudeBlocked = cfg.allowClaudeForTranslation === false || Boolean(cfg.claudeQuotaExhausted) || claudeFallbackTag;
 
-  const extremeSystems = hasAny(combined, [
-    /\b(psxrecomp|ps2recomp|recomp(?:ilacao|iler)?|dynarec|jit|llvm|mips|r3000a?|r5900|vu0|vu1|spu2|vulkan|spir-?v|glsl|hlsl|wgsl|shader|dma\s+channel|interrupt|vram|bin\/cue|lba|edc\/?ecc|ecc\/edc|endianness|unsafe\s+rust|assembly|inline\s+asm)\b/,
-    /\b(deadlocks?|race\s+conditions?|data\s+races?|lock-?free|distributed\s+lock|memory\s+corruption|use-?after-?free|segfaults?|undefined\s+behavior)\b/,
-  ]);
+  const hasLowLevelSystems = (text) => hasAny(text, EXTREME_LOW_LEVEL_PATTERNS);
+  const strippedPostProcShaders = combined.replace(new RegExp(POST_PROC_SHADER_RE.source, 'g'), ' ');
+  const extremeSystems =
+    hasLowLevelSystems(combined) || /\bshaders?\b/.test(strippedPostProcShaders);
   const transactionalStorage = hasAny(combined, [
     /\b(mvcc|wal\b|write-?ahead|snapshot\s+isolation|crash\s+recovery|atomic\s+commit|atomicity)\b/,
   ]);
-  const securityCrypto = hasAny(combined, [
-    /\b(security\s+audit|vulnerabilidade|vulnerability|oauth|jwt\b|csrf|xss|sql\s*injection|sqli|privilege\s+escalation|sandbox\s+escape|crypto|criptografia|cryptography|hmac)\b/,
+  const securityCrypto = hasAny(combined, SECURITY_CRYPTO_PATTERNS);
+  const realtimeAudioDsp = hasAny(combined, [
+    /\b(?:real-?time\s+(?:audio|dsp)|(?:audio|dsp)\s+em\s+tempo\s+real|audio\s+dsp|dsp\s+(?:de\s+)?audio|dsp\s+(?:pipeline|engine|buffer|filter|mixer|resampl\w*|chain|effect)|audio\s+resampl(?:er|ing)|resampl(?:er|ing)\s+(?:de\s+)?audio|sinc\s+resampl\w*|polyphase\s+(?:filter|resampl\w*)|biquad\s+filter|iir\s+filter|fir\s+filter|audio\s+callback|lock-?free\s+audio|wasapi|asio|xaudio2)\b/,
   ]);
+  const highCraftDomain =
+    realtimeAudioDsp ||
+    POST_PROC_SHADER_RE.test(combined) ||
+    hasAny(combined, [
+      /\b(?:frame\s+interpolat\w*|interpolacao\s+de\s+(?:quadros|frames)|optical\s+flow|fluxo\s+op?tico|motion\s+(?:compensat\w*|estimat\w*|vectors?)|compensacao\s+de\s+movimento|estimativa\s+de\s+movimento|block\s+matching|phase\s+correlation|mcfi)\b/,
+      /\b(?:post-?process(?:ing)?\s+(?:shaders?|pass(?:es)?|pipeline|effects?|filters?)|pos-?processamento\s+(?:de\s+)?(?:shaders?|grafico|visual|de\s+video)|tone\s*mapping|aces\s+filmic|anti-?aliasing|fxaa|smaa|taa\b|msaa|deinterlac(?:e|ing)|desentrelacamento|crt\s+(?:shaders?|filter|royale)|bloom\s+(?:pass|shaders?|filter)|ssao|hdr\s+compositing)\b/,
+      /\b(?:video\s+(?:scal(?:er|ing)|upscal(?:er|ing))|upscal(?:er|ing)\s+(?:de\s+)?video|lanczos(?:\s*(?:\d|resampl\w*|scal\w*|filter))?|bicubic\s+(?:scal\w*|interpolat\w*|filter)|fsr\s*[123]?|nis\s+upscal\w*|xbrz|anime4k|super-?resolution\s+(?:shaders?|filter|pass|pipeline)|image\s+scal(?:er|ing)\s+(?:algorithm|kernel|filter)|audio\s+mixer|reverb\s+(?:dsp|engine|algorithm)|parametric\s+eq)\b/,
+    ]);
 
-  const isAnaliseReview = hasAny(combined, [
-    /(?:(?<![/\w.\\-])\/analise(?![/\w.-])|\b(?:ponytail-review|pre-?merge\s+review|post-?commit\s+review|post-?session\s+review|worktree\s+review|clean\s+code\s+reviewer|revisao\s+(?:pos-?sessao|pos-?commit|pre-?merge)|analise\s+ponytail)\b)/,
-  ]);
+  const statBlockMatch = isAnaliseReview ? combined.match(ANALISE_STAT_BLOCK_RE) : null;
+  const statBlockText = statBlockMatch ? statBlockMatch[1] : '';
+  const statHasFiles =
+    Boolean(statBlockText) &&
+    (extractUniqueAnalisePaths(statBlockText, ANALISE_CODE_FILE_RE) +
+      extractUniqueAnalisePaths(statBlockText, ANALISE_DOC_CSS_FILE_RE) +
+      extractUniqueAnalisePaths(statBlockText, ANALISE_OTHER_FILE_RE) >
+      0);
+  const analisePathSource = statHasFiles ? statBlockText : combined;
+
+  const analiseCodeFiles = extractUniqueAnalisePaths(analisePathSource, ANALISE_CODE_FILE_RE, {
+    ignoreRuntimeJs: !statHasFiles,
+  });
+  const analiseDocOrCssFiles = extractUniqueAnalisePaths(analisePathSource, ANALISE_DOC_CSS_FILE_RE);
+  const analiseOtherNonDocFiles = extractUniqueAnalisePaths(analisePathSource, ANALISE_OTHER_FILE_RE);
+  const criticalAnalise =
+    hasLowLevelSystems(combined) ||
+    securityCrypto ||
+    /\bshaders?\b/.test(strippedPostProcShaders);
+  const hasMultiFileOrNonTrivialCode =
+    analiseCodeFiles >= 2 ||
+    hasAny(combined, [
+      /\b(?:multi-?file|multi-?arquivo|multiple\s+files|varios\s+arquivos|cross-?module|entre\s+modulos|refator\w*|refactor|architecture|arquitetura|parser|algorithm|algoritmo|pipeline|database|migration|mcp\s+server)\b/,
+    ]);
+  const isDocsOrPureCssOnly =
+    analiseCodeFiles === 0 &&
+    analiseOtherNonDocFiles === 0 &&
+    !hasMultiFileOrNonTrivialCode &&
+    (analiseDocOrCssFiles >= 1 ||
+      hasAny(combined, [
+        /\b(?:docs?[- ]only|only\s+docs?|somente\s+docs?|apenas\s+docs?|documentacao\s+apenas|readme(?:\.md)?\s+(?:only|typo|wording|update|edit)|changelog(?:\.md)?\s+(?:only|update|edit))\b/,
+        /\b(?:pure\s+css|css\s+puro|only\s+css|somente\s+css|apenas\s+css|stylesheet\s+only)\b/,
+      ]));
+  const isMicroEditAnalise =
+    !hasMultiFileOrNonTrivialCode &&
+    hasAny(combined, [
+      /\b(?:micro-?edit|micro-?edicao|micro-?edicoes|trivial\s+(?:edit|fix|change|diff)|typo|spelling|erro\s+de\s+digitacao|one-?line|uma\s+linha|single\s+simple\s+file|1\s+(?:arquivo\s+simples|simple\s+file))\b/,
+    ]);
+  const isLowTierAnalise = !criticalAnalise && (isDocsOrPureCssOnly || isMicroEditAnalise);
 
   if (isAnaliseReview && (kind === 'subagent' || kind === 'swarm')) {
     const parentMeta = resolveParentModelMeta(parentModel);
     const effectiveRequestedSubagent = inferEffectiveRequestedSubagent(kind, requestedModel, parentModel);
-
-    // 1. Carbon / Orchestrator parent guard: NEVER inherit Carbon (4.0x) into /analise diff reviewers!
-    if (parentMeta?.isCarbonOrOrchestrator || isCarbonOrOrchestratorModelName(parentModel)) {
-      const criticalAnalise = extremeSystems || securityCrypto;
-      const target = criticalAnalise ? TIERS[4] : TIERS[3]; // Neon XHigh for critical systems, else Neon High
+    const scaleVersionAnalise = cfg.tierScaleVersion === 2 ? 2 : 1;
+    const maxAllowedAnalise = normalizeRouterTier(cfg.maxTier, DEFAULT_USER_CONFIG.maxTier, { role: 'max', scaleVersion: scaleVersionAnalise });
+    const minAllowedAnalise = Math.min(
+      normalizeRouterTier(cfg.minTier, DEFAULT_USER_CONFIG.minTier, { role: 'min', scaleVersion: scaleVersionAnalise }),
+      maxAllowedAnalise,
+    );
+    const makeAnaliseResult = (rawTarget, reason) => {
+      const target = TIERS[Math.max(minAllowedAnalise, Math.min(maxAllowedAnalise, rawTarget.index))] || rawTarget;
       return {
         skipped: false,
         isTranslation: false,
@@ -193,96 +296,168 @@ export function classifyTask(input = {}) {
         effort: target.effort,
         subagentModel: target.subagentModel,
         label: target.label,
-        score: criticalAnalise ? 11 : 9,
+        score: target.index >= 4 ? 11 : target.index === 3 ? 9 : 5,
         floorTier: target.index,
         ceilingTier: target.index,
         effectiveRequestedSubagent,
-        reasons: [
-          criticalAnalise
-            ? msg(
-                lang,
-                '/analise crítico sob Orquestrador/Carbon → Neon XHigh (evita herdar cota Carbon)',
-                'Critical /analise under Orchestrator/Carbon → Neon XHigh (prevents inheriting Carbon quota)',
-              )
-            : msg(
-                lang,
-                '/analise padrão sob Orquestrador/Carbon → Neon High (evita herdar cota Carbon)',
-                'Standard /analise under Orchestrator/Carbon → Neon High (prevents inheriting Carbon quota)',
-              ),
-        ],
+        reasons: [reason],
       };
+    };
+
+    const isParentCarbonOrOrch = Boolean(parentMeta?.isCarbonOrOrchestrator || isCarbonOrOrchestratorModelName(parentModel));
+    const isParentTier4 =
+      parentMeta?.tierIndex === 4 || (parentMeta?.family === 'neon' && parentMeta.effort === 'xhigh');
+    const isParentTier2Or3 =
+      parentMeta?.tierIndex === 2 ||
+      parentMeta?.tierIndex === 3 ||
+      (parentMeta?.family === 'neon' && parentMeta.effort === 'high') ||
+      (parentMeta?.family === 'helium' && parentMeta.effort === 'xhigh');
+    const isParentTier0 =
+      parentMeta?.tierIndex === 0 ||
+      (parentMeta?.family === 'helium' && (parentMeta.effort === 'low' || parentMeta.effort === 'medium'));
+    const isLiteraryAnalise =
+      analiseCodeFiles === 0 &&
+      hasAny(combined, [
+        /\b(?:traducao|traducoes|localizacao\s+literaria|literari[ao]s?|literary\s+(?:translation|localization|prose)|translation\s+review|editorial\s+review|revisao\s+(?:de\s+traducao|editorial|literaria)|dialogos?|dialog(?:ue)?s?|prosa|prose|glossario|glossary|biblia\s+de\s+localizacao|localization\s+bible|gametrans|cenas?-chave|key\s+scenes?)\b/,
+      ]);
+
+    // 1. Critical domain (extremeSystems || securityCrypto) OR Tier 4 (Neon XHigh) parent -> Neon XHigh
+    if (criticalAnalise || isParentTier4) {
+      const reason = isParentCarbonOrOrch
+        ? msg(
+            lang,
+            '/analise crítico sob Orquestrador/Carbon → Neon XHigh (evita herdar cota Carbon)',
+            'Critical /analise under Orchestrator/Carbon → Neon XHigh (prevents inheriting Carbon quota)',
+          )
+        : criticalAnalise
+          ? msg(
+              lang,
+              '/analise em domínio crítico (recomp/GPU/concorrência/segurança) → Neon XHigh',
+              'Critical-domain /analise (recomp/GPU/concurrency/security) → Neon XHigh',
+            )
+          : msg(
+              lang,
+              '/analise assimétrico sob pai Neon XHigh → Neon XHigh',
+              'Asymmetric /analise under Neon XHigh parent → Neon XHigh',
+            );
+      return makeAnaliseResult(TIERS[4], reason);
     }
 
-    // 2. Claude parent with exhausted/disabled quota -> fall back to Neon High / Neon XHigh
-    if (parentMeta?.isClaude && claudeBlocked) {
-      const fallback = extremeSystems || securityCrypto ? TIERS[4] : TIERS[3];
-      return {
-        skipped: false,
-        isTranslation: false,
-        tierIndex: fallback.index,
-        modelId: fallback.modelId,
-        family: fallback.family,
-        effort: fallback.effort,
-        subagentModel: fallback.subagentModel,
-        label: fallback.label,
-        score: extremeSystems || securityCrypto ? 11 : 9,
-        floorTier: fallback.index,
-        ceilingTier: fallback.index,
-        effectiveRequestedSubagent,
-        reasons: [
-          msg(
-            lang,
-            `/analise em sessão Claude com cota esgotada → fallback ${fallback.label}`,
-            `/analise inside Claude session with exhausted quota → ${fallback.label} fallback`,
-          ),
-        ],
-      };
+    // 2. Carbon / Orchestrator parent guard (non-critical): NEVER inherit Carbon (4.0x) -> Neon High
+    if (isParentCarbonOrOrch) {
+      return makeAnaliseResult(
+        TIERS[3],
+        msg(
+          lang,
+          '/analise padrão sob Orquestrador/Carbon → Neon High (evita herdar cota Carbon)',
+          'Standard /analise under Orchestrator/Carbon → Neon High (prevents inheriting Carbon quota)',
+        ),
+      );
     }
 
-    // 3. Worker / Executor parent (Hydrogen High, Helium High/XHigh, Neon High/XHigh, or active Claude): inherit exact worker tier
-    if (kind === 'subagent') {
-      return {
-        skipped: false,
-        isTranslation: false,
-        tierIndex: parentMeta?.tierIndex ?? null,
-        modelId: parentMeta ? parentMeta.modelId : TIERS[3].modelId,
-        family: parentMeta ? parentMeta.family : TIERS[3].family,
-        effort: parentMeta ? parentMeta.effort : TIERS[3].effort,
-        subagentModel: 'inherit',
-        label: parentMeta ? `${parentMeta.label} (inherit)` : 'Same as Master (inherit)',
-        score: 0,
-        effectiveRequestedSubagent,
-        reasons: [
+    // 3. Claude parent: active Claude may inherit safely for literary translation /analise;
+    //    exhausted/disabled Claude or code /analise uses asymmetric Gemini routing.
+    if (parentMeta?.isClaude) {
+      if (!claudeBlocked && isLiteraryAnalise) {
+        return {
+          skipped: false,
+          isTranslation: false,
+          tierIndex: null,
+          modelId: parentMeta.modelId,
+          family: parentMeta.family,
+          effort: parentMeta.effort,
+          subagentModel: 'inherit',
+          label: `${parentMeta.label} (inherit)`,
+          score: 0,
+          effectiveRequestedSubagent,
+          reasons: [
+            msg(
+              lang,
+              '/analise de tradução literária em sessão Claude ativa mantém herança segura (Model="inherit")',
+              'Literary translation /analise inside active Claude session safely inherits (Model="inherit")',
+            ),
+          ],
+        };
+      }
+      if (claudeBlocked) {
+        return makeAnaliseResult(
+          TIERS[3],
           msg(
             lang,
-            '/analise herda o mesmo modelo e esforço da sessão executora (Model="inherit")',
-            '/analise inherits the exact model and effort of the worker session (Model="inherit")',
+            `/analise em sessão Claude com cota esgotada → fallback ${TIERS[3].label}`,
+            `/analise inside Claude session with exhausted quota → ${TIERS[3].label} fallback`,
           ),
-        ],
-      };
+        );
+      }
+      if (isLowTierAnalise) {
+        return makeAnaliseResult(
+          TIERS[1],
+          msg(
+            lang,
+            '/analise assimétrico de micro-edição/docs/CSS → piso Hydrogen High',
+            'Asymmetric /analise for micro-edit/docs/pure CSS → Hydrogen High floor',
+          ),
+        );
+      }
+      return makeAnaliseResult(
+        TIERS[3],
+        msg(
+          lang,
+          '/analise assimétrico cross-model de código sob sessão Claude → Neon High',
+          'Asymmetric cross-model code /analise under Claude session → Neon High',
+        ),
+      );
     }
 
-    if (parentMeta) {
-      return {
-        skipped: false,
-        isTranslation: false,
-        tierIndex: parentMeta.tierIndex ?? null,
-        modelId: parentMeta.modelId,
-        family: parentMeta.family,
-        effort: parentMeta.effort,
-        subagentModel: 'inherit',
-        label: `${parentMeta.label} (inherit)`,
-        score: 0,
-        effectiveRequestedSubagent,
-        reasons: [
-          msg(
-            lang,
-            '/analise no swarm acompanha o mesmo modelo e esforço da sessão executora',
-            '/analise swarm worker matches the worker session model and effort',
-          ),
-        ],
-      };
+    // 4. Tier 0 parent (Helium Medium/Low) -> upgrade cross-model to Hydrogen High floor
+    if (isParentTier0) {
+      return makeAnaliseResult(
+        TIERS[1],
+        msg(
+          lang,
+          '/analise assimétrico sob pai Tier 0 (Helium Medium) → piso Hydrogen High',
+          'Asymmetric /analise under Tier 0 (Helium Medium) parent → Hydrogen High floor',
+        ),
+      );
     }
+
+    // 5. Tier 2 (Helium XHigh) or Tier 3 (Neon High) parent -> Neon High
+    if (isParentTier2Or3) {
+      return makeAnaliseResult(
+        TIERS[3],
+        msg(
+          lang,
+          `/analise assimétrico cross-model sob pai ${parentMeta.label} → Neon High`,
+          `Asymmetric cross-model /analise under ${parentMeta.label} parent → Neon High`,
+        ),
+      );
+    }
+
+    // 6. Trivial / micro-edit / 1 simple file / docs-only / pure CSS -> Hydrogen High floor
+    if (isLowTierAnalise) {
+      return makeAnaliseResult(
+        TIERS[1],
+        msg(
+          lang,
+          '/analise assimétrico de micro-edição/docs/CSS puro → piso Hydrogen High',
+          'Asymmetric /analise for micro-edit/docs/pure CSS → Hydrogen High floor',
+        ),
+      );
+    }
+
+    // 7. Standard / multi-file Hydrogen High (Tier 1) or unspecified parent -> Neon High
+    return makeAnaliseResult(
+      TIERS[3],
+      msg(
+        lang,
+        parentMeta
+          ? `/analise assimétrico cross-model sob pai ${parentMeta.label} → Neon High`
+          : '/analise assimétrico cross-model padrão → Neon High',
+        parentMeta
+          ? `Asymmetric cross-model /analise under ${parentMeta.label} parent → Neon High`
+          : 'Standard asymmetric cross-model /analise → Neon High',
+      ),
+    );
   }
 
   let score = 0; // Baseline -> Helium Medium (TIERS[0])
@@ -292,14 +467,16 @@ export function classifyTask(input = {}) {
   let hardCeilingTier = 5;
   const reasons = [];
 
+  const isAuditoria = !isAnaliseReview && hasAny(combined, AUDITORIA_TRIGGER_PATTERNS);
   const perfOrHardAlgo = hasAny(combined, [
     /(?:\/desempenho\b|\b(?:desempenho|estudo\s+de\s+desempenho|conta\s+do\s+atraso|ficha\s+de\s+ataque|performance\s+(?:study|profiling|optimization|analysis)|cpu\/gpu|frametime|frame\s*pacing|profiling|bottleneck|hitches|branch-and-bound|dynamic\s+programming|hot-?path|simd|lock-?contention\s+profiling|algorithmic\s+speedup)\b)/,
   ]);
   const workflowReviewOrPerf =
     isAnaliseReview ||
+    isAuditoria ||
     perfOrHardAlgo ||
     hasAny(combined, [
-      /(?:\/(?:auditoria|watcher)\b|\b(?:auditoria|ponytail-audit|full\s+repo(?:sitory)?\s+audit|watcher|objective\s+(?:task\s+)?watcher|politica\s+do\s+watcher)\b)/,
+      /(?:\/watcher\b|\b(?:watcher|objective\s+(?:task\s+)?watcher|politica\s+do\s+watcher)\b)/,
     ]);
   const archOrRedesign = hasAny(combined, [
     /\b(arquitetura|architecture|redesign|redesenh\w*|migrar\s+sistema|system\s+migration|rewrite\s+from\s+scratch|protocol\s+design)\b/,
@@ -446,7 +623,18 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, 'escopo multi-arquivo/módulos', 'multi-file / cross-module scope'));
   }
 
-  // 5. High-Criticality Domains -> Neon XHigh (TIERS[4]) & Transactional Storage -> Neon High (TIERS[3])
+  // 5. High-Criticality Domains -> Neon XHigh (TIERS[4]), Transactional Storage & High-Craft Visual/DSP Features -> Neon High (TIERS[3])
+  const mechanicalGametransToolEarly = hasAny(combined, [
+    /\b(?:fmv_align|fmv_init|fmv_apply_edits|fmv_review_html|backup_sync|backup_restore|export_translation_pack|project_init|project_scan|project_status|series_init|disc_pack|insert_init|insert_prepare|insert_apply|insert_font_plan|insert_rules|cost_estimate|vitality_report|providers_config|gold_samples_manage|tex_extract|tex_classify|tex_disassemble|tex_assemble|tex_recreate|tex_colab_pack|tex_ocr_run|tex_review_html|tex_review_import_tsv|tex_upscale_plan|tex_upscale_run_wave|tex_upscale_ingest|batch_run)\b/,
+  ]);
+  const highCraftFeature =
+    highCraftDomain &&
+    !trivialFix &&
+    !(uiVisualCheck && !codeRewriteIntent) &&
+    !mechanicalGametransToolEarly &&
+    !(readOnlyLookup && !writeIntent) &&
+    !(typeName === 'research' && !writeIntent);
+
   if (extremeSystems && !(agyVisionQa && !codeRewriteIntent)) {
     score += 7;
     floorTier = Math.max(floorTier, 4); // Neon XHigh
@@ -465,6 +653,16 @@ export function classifyTask(input = {}) {
         lang,
         'storage transacional (MVCC/WAL/snapshot isolation) → Neon High',
         'transactional storage (MVCC/WAL/snapshot isolation) → Neon High',
+      ),
+    );
+  } else if (highCraftFeature && !(agyVisionQa && !codeRewriteIntent)) {
+    score += 5;
+    floorTier = Math.max(floorTier, 3); // Neon High
+    reasons.push(
+      msg(
+        lang,
+        'feature de alto rigor visual/interpolação/DSP/gráficos → piso Neon High',
+        'high-craft visual/interpolation/DSP/graphics feature → Neon High floor',
       ),
     );
   }
@@ -488,9 +686,7 @@ export function classifyTask(input = {}) {
     ]) ||
     (hasAny(combined, [/\b(?:corrig(?:ir|a)\s+(?:os?\s+)?(?:erros?|falhas?)|fix\s+(?:the\s+)?errors?)\b/]) &&
       !hasTranslationErrorContext);
-  const mechanicalGametransTool = hasAny(combined, [
-    /\b(?:fmv_align|fmv_init|fmv_apply_edits|fmv_review_html|backup_sync|backup_restore|export_translation_pack|project_init|project_scan|project_status|series_init|disc_pack|insert_init|insert_prepare|insert_apply|insert_font_plan|insert_rules|cost_estimate|vitality_report|providers_config|gold_samples_manage|tex_extract|tex_classify|tex_disassemble|tex_assemble|tex_recreate|tex_colab_pack|tex_ocr_run|tex_review_html|tex_review_import_tsv|tex_upscale_plan|tex_upscale_run_wave|tex_upscale_ingest|batch_run)\b/,
-  ]);
+  const mechanicalGametransTool = mechanicalGametransToolEarly;
   const hasVwfShorten = /\bvwf_shorten_overflows\b/.test(combined);
   const hasBatchTranslationSignal =
     hasVwfShorten ||
@@ -548,6 +744,7 @@ export function classifyTask(input = {}) {
   const hardTranslationExclusion =
     extremeSystems ||
     transactionalStorage ||
+    highCraftFeature ||
     securityCrypto ||
     archOrRedesign ||
     isoReinsert ||
@@ -750,15 +947,48 @@ export function classifyTask(input = {}) {
     reasons.push(msg(lang, 'código/quantização VWF/CLUT → Hydrogen High', 'VWF/CLUT code or quantization → Hydrogen High'));
   }
 
-  // 6. Workflow Skills & Review Calibration -> /auditoria on Neon XHigh (TIERS[4]), /desempenho on Neon High (TIERS[3]), /watcher on Helium XHigh (TIERS[2])
-  if (hasAny(combined, [/\b(auditoria|ponytail-audit|full\s+repo(?:sitory)?\s+audit|todo\s+o\s+repositorio|whole\s+(?:repo|codebase)|entire\s+codebase\s+audit)\b/])) {
-    score += 7;
-    floorTier = Math.max(floorTier, 4); // Neon XHigh
-    reasons.push(msg(lang, 'auditoria completa de repositório → Neon XHigh', 'full repository audit → Neon XHigh'));
+  // 6. Workflow Skills & Review Calibration -> 2-gear /auditoria (Neon High general, Neon XHigh critical), /desempenho on Neon High (TIERS[3]), /watcher on Helium XHigh (TIERS[2])
+  const criticalAuditDomain =
+    extremeSystems ||
+    securityCrypto ||
+    realtimeAudioDsp ||
+    hasAny(combined, AUDITORIA_CRITICAL_PATTERNS);
+  if (isAuditoria) {
+    if (criticalAuditDomain) {
+      score += 7;
+      floorTier = Math.max(floorTier, 4); // Neon XHigh (2nd gear)
+      reasons.push(
+        msg(
+          lang,
+          'auditoria crítica (2ª marcha: recomp/GPU/concorrência/DSP/segurança/pré-release) → Neon XHigh',
+          'critical repository audit (2nd gear: recomp/GPU/concurrency/DSP/security/max pre-release) → Neon XHigh',
+        ),
+      );
+    } else {
+      score += 5;
+      floorTier = Math.max(floorTier, 3); // Neon High (1st gear)
+      reasons.push(
+        msg(
+          lang,
+          'auditoria geral de repositório/módulo (1ª marcha) → Neon High',
+          'general repository/module audit (1st gear) → Neon High',
+        ),
+      );
+    }
   } else if (isAnaliseReview) {
-    score += 5;
-    floorTier = Math.max(floorTier, extremeSystems || securityCrypto ? 4 : 3);
-    reasons.push(msg(lang, 'revisão profunda (analise/ponytail-review)', 'deep pre-merge review'));
+    if (criticalAnalise) {
+      score += 7;
+      floorTier = Math.max(floorTier, 4);
+      reasons.push(msg(lang, 'revisão crítica (/analise/ponytail-review) → Neon XHigh', 'critical /analise review → Neon XHigh'));
+    } else if (isLowTierAnalise) {
+      tier1Boost += 2;
+      floorTier = Math.max(floorTier, 1);
+      reasons.push(msg(lang, 'revisão /analise de micro-edição/docs/CSS → Hydrogen High', 'micro-edit/docs/pure CSS /analise review → Hydrogen High'));
+    } else {
+      score += 5;
+      floorTier = Math.max(floorTier, 3);
+      reasons.push(msg(lang, 'revisão profunda (/analise/ponytail-review) → Neon High', 'deep /analise review → Neon High'));
+    }
   } else if (hasAny(combined, [/(?:\/watcher\b|\b(?:watcher|objective\s+(?:task\s+)?watcher)\b)/])) {
     score += 3;
     floorTier = Math.max(floorTier, 2); // Helium XHigh

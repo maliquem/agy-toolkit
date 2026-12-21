@@ -5,6 +5,7 @@ As skills citam estas seções pelo número (1, 4.1, 4.2, 4.4, 5 e 6). Não renu
 ## 1. Escopo e decisões
 
 - O escopo é dela: fazer tudo o que ela pediu. Só cortar ou trocar algo com o OK dela. Executar o plano de ponta a ponta em loop contínuo (Planeja → Executa → Verifica) sem parar a cada subtarefa só para pedir permissão (`AskUserQuestion` só em ambiguidade real de escopo ou ação destrutiva/irreversível).
+- **Qualidade Máxima e Otimização por Padrão (Anti-MVP):** toda entrega exige rigor de produção e o melhor algoritmo/arquitetura SOTA viável dentro do orçamento real de CPU/GPU/memória/latência já na 1ª tentativa (sem MVPs ingênuos nem atalhos silenciosos como blend linear com ghosting ou polling lento), validando piores casos (entradas extremas, movimento rápido e bordas).
 - Item travado: avisar na hora e seguir com o resto. Nada vira "fica para depois" por conta própria.
 - Escolha que é dela: perguntar com `AskUserQuestion`, opções claras, a recomendada primeiro.
 - Perguntar antes de ação destrutiva: apagar pastas, sobrescrever saves, reset.
@@ -30,7 +31,7 @@ As skills citam estas seções pelo número (1, 4.1, 4.2, 4.4, 5 e 6). Não renu
 - **Haiku:** pesquisa e escrita. Buscar no código ou na internet, ler muitos arquivos ou logs, conferir fotos,
   rascunhar docs e manuais. Vários em paralelo se for grande.
 - **Sonnet:** traduções, revisão de texto e implementação de escopo claro que segue um padrão já existente.
-- **Opus:** arquitetura, núcleo técnico (recomp, Vulkan, shaders, concorrência), bug difícil e revisão.
+- **Opus:** arquitetura, núcleo técnico (recomp, Vulkan, shaders, concorrência), bug difícil e revisão; no Antigravity (`model-router`), features de alto rigor visual/interpolação/DSP/gráficos têm piso `Neon High` (subindo a `Neon XHigh` com GPU baixo nível/Vulkan/recomp), e `/auditoria` segue 2 marchas (`Neon High` 1ª marcha em repos gerais; `Neon XHigh` 2ª marcha em sistemas críticos ou `[audit-max]`/`auditoria pré-release máxima`).
 - **Fable:** só como Advisor, ou quando ela pedir.
 - Código e decisões ficam com a sessão. Conferir o resultado do subagente antes de usar ou commitar.
 - Subagente recebe pedido completo e devolve até 15 linhas. Relatório longo vai para arquivo.
@@ -51,7 +52,7 @@ As skills citam estas seções pelo número (1, 4.1, 4.2, 4.4, 5 e 6). Não renu
 - Arquivos comuns a várias filhas (traduções, manuais, tipos) são resolvidos pela principal na junção.
 
 ### 4.3 Revisão
-- Terminou a implementação: rodar `/analise` em subagente `research` de contexto limpo com o **mesmo modelo e esforço da sessão mestre** (`Model: "inherit"` no Antigravity; fallback seguro para `Neon High` se cota Claude esgotada) antes de entregar o branch. Os achados voltam para a própria sessão mestre corrigir (todos os confirmados, não só os graves), evitando abrir 3 sessões por tarefa.
+- Terminou a implementação: rodar `/analise` em subagente `research` de contexto limpo com **roteamento assimétrico cross-model** via `model-router` (sem `inherit` cego em código: Tier 0/micro-edições/docs/CSS puro → piso `Hydrogen High`; workers `Hydrogen High` multi-arquivo/`Helium XHigh`/`Neon High`/pai Carbon → `Neon High`; pai `Neon XHigh` ou domínios críticos como recomp/shaders/Vulkan/concorrência/UB/segurança → `Neon XHigh`; sessão Claude ativa mantém `Model: "inherit"` seguro apenas em tradução literária, com fallback `Neon High`/`Neon XHigh` se cota esgotada), cobrindo `ponytail-review` + **Barra de Qualidade e Otimização (Anti-MVP)**. Os achados voltam para a própria sessão mestre corrigir (todos os confirmados, não só os graves), evitando abrir 3 sessões por tarefa.
 - Uma rodada só. Repetir apenas se a correção mudou o desenho da solução.
 
 ### 4.4 Junção

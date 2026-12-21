@@ -31,15 +31,15 @@ Somente leitura: liste achados, nunca altere código.
 
 - **Sem caso concreto, sem achado:** todo item precisa mostrar entrada/cenário → resultado errado concreto.
 - Releia as linhas reais e confirme: o caller existe, o valor pode mesmo ser vazio/nulo, o código está mesmo sem uso (buscando testes, configs e referências dinâmicas).
-- Comentário `shortcut:` ou `ponytail:` declarando limite só dispensa o ponto se o limite for real e ainda não estiver ultrapassado.
+- Comentário `shortcut:` ou `ponytail:` NÃO dispensa atalhos de baixo rigor/qualidade (ex.: MVP ingênuo, blend linear com ghosting, polling lento) — só dispensa um ponto se houver restrição comprovada de hardware, API ou ambiente externo que torne a alternativa superior inviável e o limite declarado ainda não estiver ultrapassado.
 - Proponha a **menor correção que resolve**; prefira apagar código em vez de adicionar camadas.
 - Sem preferência estética subjetiva, sem "considere", sem preocupações vagas.
 
 ## 4. Formato de saída (para `/analise`)
 
-Sem preâmbulo nem elogios. Se zero pontos nas duas partes: responder `APROVADO — 0 pontos` + 1 linha com o que foi conferido.
+Sem preâmbulo nem elogios. Se zero pontos nas três partes: responder `APROVADO — 0 pontos` (ou `APPROVED — 0 findings` em inglês) + 1 linha com o que foi conferido.
 
-Caso contrário, entregue em 3 blocos:
+Caso contrário, entregue em 4 blocos (3 partes + Não julgado):
 
 ### Parte 1 — Fez o que ela pediu
 - Classificar cada desvio como `falta`, `parcial`, `a mais` ou `errado`, com âncora `arquivo::função` (ou `arquivo:linha`) e evidência concreta.
@@ -59,6 +59,9 @@ N. [Must|Should|Nice] Título curto (`arquivo::função` ou `arquivo:L10-L20`) [
    - Correção: menor mudança necessária.
    - Impacto: o que quebra se ignorar.
 ```
+
+### Parte 3 — Barra de Qualidade e Otimização (Anti-MVP)
+- Verificar explicitamente: a mudança pegou algum atalho ingênuo onde existe algoritmo/arquitetura/UX claramente superior e viável? Há gargalos óbvios em hot-path, alocações desnecessárias ou regressões de qualidade visual/sonora? Os piores casos (entradas extremas, movimento rápido, bordas) foram verificados? Pergunta-guia: *"A usuária teria que pedir para refazer isso?"*
 
 ### Não julgado
 - 1 linha por item deixado de fora + motivo objetivo (ex.: falta de contexto runtime, arquivo binário, build não executado).
