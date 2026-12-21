@@ -28,9 +28,9 @@ export const VALID_CARBON_EXECUTORS = Object.freeze([
   'auto',
   'hydrogen-high',
   'helium-xhigh',
+  'neon-high',
   'neon-xhigh',
   'helium-high',
-  'neon-high',
   'carbon-high',
   'helium-medium',
 ]);
@@ -73,12 +73,13 @@ export function normalizeCarbonExecutor(raw, { strict = false } = {}) {
   }
   return 'auto';
 }
-const TAILSCALE_CACHE_MS = 20_000;
+const TAILSCALE_CACHE_MS = 30_000;
 
 let startInFlight = null;
 let cachedTailscale = null;
 let cachedTailscalePort = null;
 let cachedTailscaleAt = 0;
+const jsonFileCache = new Map();
 
 export function getCarbonLoopDir() {
   return getCarbonLoopDataDir();
@@ -89,6 +90,22 @@ function readJsonSafe(filePath, fallback) {
     if (!fs.existsSync(filePath)) return fallback;
     return JSON.parse(stripBom(fs.readFileSync(filePath, 'utf8')));
   } catch {
+    return fallback;
+  }
+}
+
+function readJsonCached(filePath, fallback) {
+  try {
+    const st = fs.statSync(filePath);
+    const prev = jsonFileCache.get(filePath);
+    if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size && prev.ino === st.ino) {
+      return prev.data;
+    }
+    const data = JSON.parse(stripBom(fs.readFileSync(filePath, 'utf8')));
+    jsonFileCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, data });
+    return data;
+  } catch {
+    jsonFileCache.delete(filePath);
     return fallback;
   }
 }
@@ -168,25 +185,22 @@ export async function inspectTailscaleStatus(port = 4877, { force = false, execF
   for (const bin of candidates) {
     try {
       if (!execFn && bin.includes('\\') && !fs.existsSync(bin)) continue;
-      const { stdout } = await runner(bin, ['status', '--json'], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 2500,
-      });
-      const parsed = JSON.parse(stdout);
-      const dns = String(parsed?.Self?.DNSName || '').replace(/\.+$/, '').trim();
-      const dnsName = dns ? `https://${dns}` : '';
-      let funnelActive = false;
-      try {
-        const funnelRes = await runner(bin, ['funnel', 'status'], {
+      const [statusRes, funnelRes] = await Promise.all([
+        runner(bin, ['status', '--json'], {
           encoding: 'utf8',
           windowsHide: true,
           timeout: 2500,
-        });
-        funnelActive = isFunnelActiveForPort(funnelRes?.stdout || '', p);
-      } catch {
-        funnelActive = false;
-      }
+        }),
+        runner(bin, ['funnel', 'status'], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 2500,
+        }).catch(() => ({ stdout: '' })),
+      ]);
+      const parsed = JSON.parse(statusRes?.stdout || '{}');
+      const dns = String(parsed?.Self?.DNSName || '').replace(/\.+$/, '').trim();
+      const dnsName = dns ? `https://${dns}` : '';
+      const funnelActive = isFunnelActiveForPort(funnelRes?.stdout || '', p);
       result = { installed: true, bin, dnsName, funnelActive };
       break;
     } catch {
@@ -225,6 +239,7 @@ export function loadCarbonLoopConfig(dir = getCarbonLoopDir()) {
     maxIterations: Number.isInteger(maxIterNum) && maxIterNum >= 1 && maxIterNum <= 10 ? maxIterNum : 3,
     autoStartServer: Boolean(raw?.autoStartServer),
     autoAnalise: raw?.autoAnalise === undefined ? true : Boolean(raw.autoAnalise),
+    autoEvidenceGate: raw?.autoEvidenceGate === undefined ? true : Boolean(raw.autoEvidenceGate),
   };
 }
 
@@ -295,6 +310,13 @@ export function saveCarbonLoopConfig(patch = {}, dir = getCarbonLoopDir()) {
     current.autoAnalise = patch.autoAnalise;
   }
 
+  if (Object.hasOwn(patch, 'autoEvidenceGate')) {
+    if (typeof patch.autoEvidenceGate !== 'boolean') {
+      throw new Error('autoEvidenceGate must be a boolean.');
+    }
+    current.autoEvidenceGate = patch.autoEvidenceGate;
+  }
+
   writeJsonAtomic(cfgPath, current);
   return loadCarbonLoopConfig(dir);
 }
@@ -356,13 +378,17 @@ async function probeOrchestratorHealth(host, port, timeoutMs = 450) {
   }
 }
 
-async function waitForServerOnline(timeoutMs = 9000, earlyAbort = () => null) {
+async function waitForServerOnline(timeoutMs = 9000, earlyAbort = () => null, dir = getCarbonLoopDir()) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const abortReason = earlyAbort();
     if (abortReason) return { aborted: abortReason, snap: null };
-    const snap = await getCarbonLoopSnapshot();
-    if (snap.server.online) return { aborted: null, snap };
+    const serverInfo = readJsonSafe(path.join(dir, 'server.json'), null);
+    const pidNum = Number(serverInfo?.pid);
+    if (serverInfo && Number.isInteger(pidNum) && pidNum > 0 && isPidAlive(pidNum)) {
+      const ok = await probeOrchestratorHealth(serverInfo.host || '127.0.0.1', serverInfo.port || 4877, 350);
+      if (ok) return { aborted: null, snap: await getCarbonLoopSnapshot() };
+    }
     await new Promise((r) => setTimeout(r, 150));
   }
   return { aborted: null, snap: await getCarbonLoopSnapshot() };
@@ -423,7 +449,7 @@ async function startCarbonServerImpl(dir) {
     fs.closeSync(logFd);
   }
 
-  const { aborted, snap: after } = await waitForServerOnline(9000, () => childExited);
+  const { aborted, snap: after } = await waitForServerOnline(9000, () => childExited, dir);
   if (aborted || !after?.server?.online) {
     let tail = '';
     try {
@@ -548,6 +574,37 @@ function sanitizeRound(r) {
           reviewedAt: r.review.reviewedAt || null,
         }
       : null,
+    verification:
+      r?.verification && typeof r.verification === 'object' && !Array.isArray(r.verification)
+        ? {
+            profile: String(r.verification.profile || '').slice(0, 40),
+            promptProfile: String(r.verification.promptProfile || '').slice(0, 40),
+            enforced: Boolean(r.verification.enforced),
+            passed: Boolean(r.verification.passed),
+            filesTouched: Boolean(r.verification.filesTouched),
+            testsRan: Boolean(r.verification.testsRan),
+            testsAfterLastEdit: Boolean(r.verification.testsAfterLastEdit),
+            agyVisionRan: Boolean(r.verification.agyVisionRan),
+            multimodalVisualInspected: Boolean(r.verification.multimodalVisualInspected),
+            visualSubagentId: r.verification.visualSubagentId
+              ? redactSecrets(String(r.verification.visualSubagentId)).slice(0, 120)
+              : null,
+            autoGateTriggered: Boolean(r.verification.autoGateTriggered),
+            immutableViolations: Array.isArray(r.verification.immutableViolations)
+              ? r.verification.immutableViolations
+                  .map((s) => redactSecrets(String(s ?? '')).slice(0, 240))
+                  .filter(Boolean)
+                  .slice(0, 15)
+              : [],
+            missingEvidence: Array.isArray(r.verification.missingEvidence)
+              ? r.verification.missingEvidence
+                  .map((s) => redactSecrets(String(s ?? '')).slice(0, 240))
+                  .filter(Boolean)
+                  .slice(0, 10)
+              : [],
+            summary: redactSecrets(String(r.verification.summary || '')).slice(0, 600),
+          }
+        : null,
   };
 }
 
@@ -559,6 +616,8 @@ function sanitizeCycle(c) {
     repo: String(c?.repo || ''),
     repoName: String(c?.repoName || (c?.repo ? path.basename(c.repo) : '')),
     executorModel: String(c?.executorModel || ''),
+    verificationProfile: String(c?.verificationProfile || ''),
+    promptProfile: String(c?.promptProfile || ''),
     status: String(c?.status || 'planned'),
     iteration: Number(c?.iteration) || 0,
     maxIterations: Number(c?.maxIterations) || 3,
@@ -574,20 +633,44 @@ function sanitizeCycle(c) {
   };
 }
 
-export async function getCarbonLoopSnapshot() {
+export async function getCarbonLoopSnapshot({ forceTailscale = false } = {}) {
   const dir = getCarbonLoopDir();
   const serverInfo = readJsonSafe(path.join(dir, 'server.json'), null);
-  const state = readJsonSafe(path.join(dir, 'state.json'), null);
+  const state = readJsonCached(path.join(dir, 'state.json'), null);
+  const config = loadCarbonLoopConfig(dir);
 
   const staleThresholdMs = 45_000;
   const updatedMs = Date.parse(serverInfo?.updatedAt || '');
   const freshHeartbeat = Number.isFinite(updatedMs) && Date.now() - updatedMs < staleThresholdMs;
   const pidNum = Number(serverInfo?.pid);
   const pidOk = Number.isInteger(pidNum) && pidNum > 0 ? isPidAlive(pidNum) : false;
-  const healthOk =
-    Boolean(serverInfo && freshHeartbeat && pidOk) &&
-    (await probeOrchestratorHealth(serverInfo?.host || '127.0.0.1', serverInfo?.port || 4877));
-  const online = Boolean(serverInfo && freshHeartbeat && pidOk && healthOk);
+  const mightBeOnline = Boolean(serverInfo && freshHeartbeat && pidOk);
+  const port = serverInfo?.port || 4877;
+
+  const envLsAddr =
+    process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN
+      ? process.env.ANTIGRAVITY_LS_ADDRESS
+      : '';
+  const skipTsProbe =
+    !forceTailscale &&
+    (process.env.AGY_DISABLE_TAILSCALE_PROBE === '1' || (!mightBeOnline && Boolean(config.publicUrl)));
+
+  const tsPromise = skipTsProbe
+    ? Promise.resolve(
+        cachedTailscale && cachedTailscalePort === (Number(port) || 4877)
+          ? cachedTailscale
+          : { installed: false, bin: '', dnsName: '', funnelActive: false },
+      )
+    : inspectTailscaleStatus(port, { force: forceTailscale });
+
+  const [healthOk, ts, lsBridgeReady] = await Promise.all([
+    mightBeOnline ? probeOrchestratorHealth(serverInfo?.host || '127.0.0.1', port) : Promise.resolve(false),
+    tsPromise,
+    (async () =>
+      (await isLsBridgeAlive({ timeoutMs: 250 })) ||
+      (envLsAddr ? await probeLsAddressHealth(envLsAddr, 250) : false))(),
+  ]);
+  const online = Boolean(mightBeOnline && healthOk);
 
   const localUrl = serverInfo?.port
     ? `http://${serverInfo.host || '127.0.0.1'}:${serverInfo.port}`
@@ -601,16 +684,6 @@ export async function getCarbonLoopSnapshot() {
   const cycles = Array.isArray(state?.cycles) ? state.cycles.slice(0, 12).map(sanitizeCycle) : [];
   const activeCycle = cycles.find((c) => ACTIVE_STATUSES.has(c.status)) || cycles[0] || null;
   const canStart = Boolean(resolveOrchestratorDir(dir, serverInfo));
-  const config = loadCarbonLoopConfig(dir);
-  const port = serverInfo?.port || 4877;
-  const ts = await inspectTailscaleStatus(port);
-  const envLsAddr =
-    process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN
-      ? process.env.ANTIGRAVITY_LS_ADDRESS
-      : '';
-  const lsBridgeReady =
-    (await isLsBridgeAlive({ timeoutMs: 250 })) ||
-    (envLsAddr ? await probeLsAddressHealth(envLsAddr, 250) : false);
 
   return {
     dataDir: dir,

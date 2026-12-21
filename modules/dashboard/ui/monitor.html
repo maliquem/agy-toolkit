@@ -1834,7 +1834,7 @@
         resolvedLanguage: state.lang,
         cacheWarnTokens: 120000,
         maxImageEdge: 1280,
-        maxTier: 3,
+        maxTier: 4,
         allowCarbonOnExplicitRequest: true,
       };
       const missingItems = baseHealth.filter((h) => !h.ok);
@@ -2454,11 +2454,11 @@
           'helium-xhigh': 'Helium XHigh',
           'neon-xhigh': 'Neon XHigh',
           'helium-high': 'Helium High · L10n',
-          'neon-high': 'Neon High · Key L10n',
+          'neon-high': 'Neon High',
           'carbon-high': 'Carbon High · Bible',
           'helium-medium': 'Helium Mid',
         };
-        const execOptions = ['auto', 'hydrogen-high', 'helium-xhigh', 'neon-xhigh', 'helium-high', 'neon-high', 'carbon-high', 'helium-medium']
+        const execOptions = ['auto', 'hydrogen-high', 'helium-xhigh', 'neon-high', 'neon-xhigh', 'helium-high', 'carbon-high', 'helium-medium']
           .map((opt) => `<option value="${opt}" ${curExec === opt ? 'selected' : ''}>${execLabels[opt]}</option>`)
           .join('');
         const autoAnaliseOn = clCfg.autoAnalise !== false;
@@ -2671,16 +2671,16 @@
       }
 
       // Quick Settings
-      const cfg = snap.settings || { language: 'auto', cacheWarnTokens: 120000, maxImageEdge: 1280, maxTier: 3 };
+      const cfg = snap.settings || { language: 'auto', cacheWarnTokens: 120000, maxImageEdge: 1280, maxTier: 4 };
       const settingsSig = JSON.stringify({ lang: state.lang, cfg, busy: [...state.busySettings].sort() });
       if (state.domSig.settings !== settingsSig) {
         state.domSig.settings = settingsSig;
         const opt = (val, cur, label) => `<option value="${esc(val)}" ${String(val) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
         const withCustom = (presets, curVal) => (presets.includes(curVal) ? presets : [...presets, curVal].sort((a, b) => a - b));
-        const tierLabels = { 0: 'Helium Mid', 1: 'Hydrogen High', 2: 'Helium XHigh', 3: 'Neon XHigh', 4: 'Carbon High' };
+        const tierLabels = { 0: 'Helium Mid', 1: 'Hydrogen High', 2: 'Helium XHigh', 3: 'Neon High', 4: 'Neon XHigh', 5: 'Carbon High' };
         const cacheOpts = withCustom([80000, 100000, 120000, 160000, 200000], cfg.cacheWarnTokens || 120000);
         const imgOpts = withCustom([768, 1024, 1280, 1600, 1920], cfg.maxImageEdge || 1280);
-        const tierOpts = withCustom([1, 2, 3, 4], cfg.maxTier ?? 3);
+        const tierOpts = withCustom([1, 2, 3, 4, 5], cfg.maxTier ?? 4);
         $('settingsList').innerHTML = `
           <div class="setting-row">
             <div class="setting-info">
@@ -2717,7 +2717,7 @@
               <div class="setting-desc">${esc(t.setTierDesc)}</div>
             </div>
             <select class="setting-select" data-setting="maxTier" aria-label="${esc(t.setTierName)}" ${state.busySettings.has('maxTier') ? 'disabled' : ''}>
-              ${tierOpts.map((v) => opt(v, cfg.maxTier ?? 3, tierLabels[v] || `Tier ${v}`)).join('')}
+              ${tierOpts.map((v) => opt(v, cfg.maxTier ?? 4, tierLabels[v] || `Tier ${v}`)).join('')}
             </select>
           </div>`;
         $('settingsList').querySelectorAll('[data-setting]').forEach((sel) => {

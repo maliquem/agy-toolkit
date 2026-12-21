@@ -557,11 +557,15 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     assert.equal(savedCache.cacheWarnTokens, 160000);
     assert.equal(savedCache.longCmdMinTokens, 160000);
 
-    // Legacy maxTier=5 on disk normalizes to 3 (Neon High) and maxTier=6 to 4 (Carbon High)
-    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 5 }), 'utf8');
-    assert.equal(getQuickSettings().maxTier, 3);
-    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 6 }), 'utf8');
+    // Legacy unversioned maxTier=3 -> 4 (Neon XHigh), maxTier=4 -> 5 (Carbon High), maxTier=5 -> 4, maxTier=6 -> 5
+    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 3 }), 'utf8');
     assert.equal(getQuickSettings().maxTier, 4);
+    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 4 }), 'utf8');
+    assert.equal(getQuickSettings().maxTier, 5);
+    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 5 }), 'utf8');
+    assert.equal(getQuickSettings().maxTier, 4);
+    fs.writeFileSync(path.join(tmp, 'model-router.json'), JSON.stringify({ enabled: true, maxTier: 6 }), 'utf8');
+    assert.equal(getQuickSettings().maxTier, 5);
 
     setQuickSetting('maxTier', 2);
     assert.equal(getQuickSettings().maxTier, 2);
@@ -569,8 +573,13 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     assert.equal(getQuickSettings().maxTier, 3);
     setQuickSetting('maxTier', 4);
     assert.equal(getQuickSettings().maxTier, 4);
+    setQuickSetting('maxTier', 5);
+    assert.equal(getQuickSettings().maxTier, 5);
+    const savedRouter = JSON.parse(fs.readFileSync(path.join(tmp, 'model-router.json'), 'utf8'));
+    assert.equal(savedRouter.tierScaleVersion, 2);
+    assert.equal(savedRouter.maxTier, 5);
 
-    assert.throws(() => setQuickSetting('maxTier', 5), /Invalid value/);
+    assert.throws(() => setQuickSetting('maxTier', 6), /Invalid value/);
     assert.throws(() => setQuickSetting('maxTier', 99), /Invalid value/);
     assert.throws(() => setQuickSetting('unknownKey', 1), /Unknown setting/);
 
@@ -773,6 +782,8 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
               repo: 'C:\\src\\demo',
               repoName: 'demo',
               executorModel: 'gemini-4-neon-high',
+              verificationProfile: 'recomp_gfx',
+              promptProfile: 'goal_guardrailed',
               status: 'changes_requested',
               iteration: 1,
               maxIterations: 3,
@@ -791,6 +802,22 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
                   fixSummary: 'Patched and verified tests',
                   durationMs: 12345,
                 },
+                verification: {
+                  profile: 'recomp_gfx',
+                  promptProfile: 'goal_guardrailed',
+                  enforced: true,
+                  passed: false,
+                  filesTouched: true,
+                  testsRan: true,
+                  testsAfterLastEdit: true,
+                  agyVisionRan: true,
+                  multimodalVisualInspected: false,
+                  visualSubagentId: 'sub-vis-1',
+                  autoGateTriggered: true,
+                  immutableViolations: ['src/abi.h token=sk-secret1234567890abcdef', ...Array.from({ length: 18 }, (_, i) => `v-${i}`)],
+                  missingEvidence: ['multimodal Visual QA Inspector missing api_key=abc999', ...Array.from({ length: 12 }, (_, i) => `m-${i}`)],
+                  summary: 'Evidence gap with Bearer tok_secret_987654321 ' + 'x'.repeat(700),
+                },
                 review: { verdict: 'changes_requested', summary: 'Fix edge case' },
               }],
             },
@@ -804,7 +831,7 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
               iteration: 1,
               maxIterations: 3,
               plan: 'Done',
-              rounds: [],
+              rounds: [{ iteration: 1, status: 'completed' }],
             },
           ],
         }),
@@ -821,6 +848,29 @@ test('12. carbon_loop snapshot, atomic online controls, offline pause/resume/sto
     assert.equal(snap.carbonLoop.activeCycle.rounds[0].analise.fixApplied, true);
     assert.equal(snap.carbonLoop.activeCycle.rounds[0].analise.durationMs, 12345);
     assert.ok(!snap.carbonLoop.activeCycle.rounds[0].analise.report.includes('sk-secret1234567890abcdef'));
+    assert.equal(snap.carbonLoop.activeCycle.verificationProfile, 'recomp_gfx');
+    assert.equal(snap.carbonLoop.activeCycle.promptProfile, 'goal_guardrailed');
+    assert.equal(snap.carbonLoop.cycles[1].verificationProfile, '');
+    assert.equal(snap.carbonLoop.cycles[1].promptProfile, '');
+    assert.equal(snap.carbonLoop.cycles[1].rounds[0].verification, null);
+    const ver = snap.carbonLoop.activeCycle.rounds[0].verification;
+    assert.equal(ver.profile, 'recomp_gfx');
+    assert.equal(ver.promptProfile, 'goal_guardrailed');
+    assert.equal(ver.enforced, true);
+    assert.equal(ver.passed, false);
+    assert.equal(ver.filesTouched, true);
+    assert.equal(ver.testsRan, true);
+    assert.equal(ver.testsAfterLastEdit, true);
+    assert.equal(ver.agyVisionRan, true);
+    assert.equal(ver.multimodalVisualInspected, false);
+    assert.equal(ver.visualSubagentId, 'sub-vis-1');
+    assert.equal(ver.autoGateTriggered, true);
+    assert.equal(ver.immutableViolations.length, 15);
+    assert.ok(!ver.immutableViolations[0].includes('sk-secret1234567890abcdef'));
+    assert.equal(ver.missingEvidence.length, 10);
+    assert.ok(!ver.missingEvidence[0].includes('abc999'));
+    assert.ok(ver.summary.length <= 600);
+    assert.ok(!ver.summary.includes('tok_secret_987654321'));
 
     // Online pause & clear write atomic per-command files in controls/ without racing state.json
     const paused = await runDashboardAction('carbon_loop_control', { control: 'pause', cycleId: 'cyc_active' });
@@ -1029,12 +1079,14 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
       maxIterations: 5,
       autoStartServer: true,
       autoAnalise: false,
+      autoEvidenceGate: false,
     });
     assert.equal(saved.publicUrl, 'https://demo-box.tailnet.ts.net');
     assert.equal(saved.defaultExecutor, 'helium-high');
     assert.equal(saved.maxIterations, 5);
     assert.equal(saved.autoStartServer, true);
     assert.equal(saved.autoAnalise, false);
+    assert.equal(saved.autoEvidenceGate, false);
 
     const disk = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     assert.deepEqual(disk.allowedRepos, ['C:\\src\\demo']);
@@ -1044,10 +1096,11 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
     assert.throws(() => saveCarbonLoopConfig({ defaultExecutor: 'unknown-model' }), /Invalid defaultExecutor/);
     assert.throws(() => saveCarbonLoopConfig({ maxIterations: 99 }), /maxIterations/);
     assert.throws(() => saveCarbonLoopConfig({ autoAnalise: 'yes' }), /autoAnalise/);
+    assert.throws(() => saveCarbonLoopConfig({ autoEvidenceGate: 'yes' }), /autoEvidenceGate must be a boolean/);
 
     // Action dispatch via monitor.mjs normalizes Pareto & legacy executors (auto, hydrogen-high, neon-medium -> hydrogen-high, neon -> neon-xhigh, helium-low/hydrogen-low -> helium-medium)
     const actRes = await runDashboardAction('save_carbon_config', {
-      carbonConfig: { publicUrl: '', defaultExecutor: 'neon-medium', autoAnalise: true },
+      carbonConfig: { publicUrl: '', defaultExecutor: 'neon-medium', autoAnalise: true, autoEvidenceGate: true },
     });
     assert.equal(actRes.ok, true);
     assert.equal(actRes.restarted, false);
@@ -1055,6 +1108,7 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
     assert.equal(actRes.config.defaultExecutor, 'hydrogen-high');
     assert.equal(actRes.config.publicUrl, '');
     assert.equal(actRes.config.autoAnalise, true);
+    assert.equal(actRes.config.autoEvidenceGate, true);
     assert.equal(loadCarbonLoopConfig().defaultExecutor, 'hydrogen-high');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'auto' }).defaultExecutor, 'auto');
     assert.equal(saveCarbonLoopConfig({ defaultExecutor: 'neon-xhigh' }).defaultExecutor, 'neon-xhigh');
@@ -1114,11 +1168,12 @@ test('14. saveCarbonLoopConfig, Tailscale Funnel false-positive filter, diagnost
       fs.rmSync(path.join(tmp, 'state.json'), { force: true });
     }
 
-    // Legacy config.json on disk normalizes executor (neon-mid -> hydrogen-high, omitted -> auto) and defaults autoAnalise=true
+    // Legacy config.json on disk normalizes executor (neon-mid -> hydrogen-high, omitted -> auto) and defaults autoAnalise=true, autoEvidenceGate=true
     fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'neon-mid' }), 'utf8');
     const legacyLoaded = loadCarbonLoopConfig();
     assert.equal(legacyLoaded.defaultExecutor, 'hydrogen-high');
     assert.equal(legacyLoaded.autoAnalise, true);
+    assert.equal(legacyLoaded.autoEvidenceGate, true);
 
     fs.writeFileSync(cfgPath, JSON.stringify({ defaultExecutor: 'hydrogen-medium' }), 'utf8');
     assert.equal(loadCarbonLoopConfig().defaultExecutor, 'helium-medium');
@@ -1661,5 +1716,31 @@ test('17. install.ps1 Sync-DirectoryContents removes nested/stale files without 
     assert.equal(fs.existsSync(path.join(destMods, 'obsolete.txt')), false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('18. Phase 4: inspectTailscaleStatus runs status/funnel concurrently & install.ps1 parses cleanly under Windows PowerShell 5.1', async () => {
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  const mockConcurrent = async (_bin, args) => {
+    inFlight += 1;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    await new Promise((r) => setTimeout(r, 40));
+    inFlight -= 1;
+    if (args[0] === 'status') return { stdout: JSON.stringify({ Self: { DNSName: 'pc.tailnet.ts.net.' } }) };
+    return { stdout: 'https://pc.tailnet.ts.net (funnel on)\n|-- / proxy http://127.0.0.1:4877\n' };
+  };
+  const ts = await inspectTailscaleStatus(4877, { execFn: mockConcurrent });
+  assert.equal(ts.funnelActive, true);
+  assert.equal(maxConcurrent, 2, 'status --json and funnel status must execute concurrently');
+
+  if (process.platform === 'win32') {
+    for (const rel of ['scripts/install.ps1', 'scripts/uninstall.ps1']) {
+      const full = path.resolve(__dirname, '..', '..', '..', rel);
+      const parseCmd = `$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('${full.replace(/'/g, "''")}',[ref]$t,[ref]$e);if($e.Count -gt 0){$e|ForEach-Object{$_.ToString()};exit 1};'OK'`;
+      const ps51 = spawnSync('powershell.exe', ['-NoProfile', '-Command', parseCmd], { encoding: 'utf8', timeout: 8000 });
+      assert.equal(ps51.status, 0, `${rel} PS5.1 parse error: ${ps51.stdout} ${ps51.stderr}`);
+      assert.match(ps51.stdout, /OK/);
+    }
   }
 });

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,10 +24,9 @@ import {
   stripBom,
   writeJsonAtomic,
 } from '../../shared/settings.mjs';
-import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
 import { resolvePythonBin } from '../../shared/python.mjs';
-import { resolveNativeBin } from '../../dev-toolbox/lib/search.mjs';
-import { DEFAULT_CONFIG as MEDIA_DEFAULTS, resolveFfmpegBin } from '../../media-slim/lib/media.mjs';
+import { resolvePwshBin as resolveSharedPwshBin } from '../../shared/ps_resolve.mjs';
+import { DEFAULT_CONFIG as MEDIA_DEFAULTS } from '../../media-slim/lib/media.mjs';
 import { DEFAULT_USER_CONFIG as ROUTER_DEFAULTS, normalizeRouterTier } from '../../model-router/lib/catalog.mjs';
 import { DEFAULT_CONFIG as CACHE_DEFAULTS } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
 import { getDefaultAiMemoryDbPath } from '../../inbox-and-cache-guard/lib/inbox.mjs';
@@ -170,7 +169,7 @@ export const QUICK_SETTING_SPECS = Object.freeze({
     key: 'maxTier',
     type: 'int',
     min: 0,
-    max: 4,
+    max: 5,
     defaultVal: ROUTER_DEFAULTS.maxTier,
   },
 });
@@ -192,7 +191,10 @@ export function getQuickSettings() {
     resolvedLanguage: resolveLanguage(),
     cacheWarnTokens: numOr(cacheCfg.cacheWarnTokens, CACHE_DEFAULTS.cacheWarnTokens, 40_000, 500_000),
     maxImageEdge: numOr(mediaCfg.maxImageEdge, MEDIA_DEFAULTS.maxImageEdge, 512, 4096),
-    maxTier: normalizeRouterTier(routerCfg.maxTier, ROUTER_DEFAULTS.maxTier, { role: 'max' }),
+    maxTier: normalizeRouterTier(routerCfg.maxTier, ROUTER_DEFAULTS.maxTier, {
+      role: 'max',
+      scaleVersion: routerCfg.tierScaleVersion === 2 ? 2 : 1,
+    }),
   };
 }
 
@@ -233,6 +235,9 @@ export function setQuickSetting(key, rawValue) {
   const current = readJsonObjStrictForWrite(cfgPath);
   const prevVal = current[spec.key];
   current[spec.key] = cleanVal;
+  if (key === 'maxTier') {
+    current.tierScaleVersion = 2;
+  }
   // Keep longCmdMinTokens aligned with cacheWarnTokens when it wasn't customized independently
   if (key === 'cacheWarnTokens') {
     if (current.longCmdMinTokens === undefined || current.longCmdMinTokens === prevVal || current.longCmdMinTokens === CACHE_DEFAULTS.longCmdMinTokens) {
@@ -350,10 +355,174 @@ export function getAllPendingInbox(dbPath = getDefaultAiMemoryDbPath()) {
   }
 }
 
+const binPathCache = new Map();
+
+function isNonEmptyWindowsFile(p) {
+  try {
+    const st = fs.statSync(p);
+    return st.isFile() && st.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function findExeOnPathFast(exeNames) {
+  const pathEnv = String(process.env.PATH || process.env.Path || '');
+  const dirs = pathEnv.split(path.delimiter).map((d) => d.trim().replace(/^"|"$/g, '')).filter(Boolean);
+  for (const name of exeNames) {
+    for (const dir of dirs) {
+      const cand = path.join(dir, name);
+      if (/\\Microsoft\\WindowsApps\\python/i.test(cand)) continue;
+      if (isNonEmptyWindowsFile(cand)) return cand;
+    }
+  }
+  return '';
+}
+
+function findFfmpegFallbackPath() {
+  if (process.platform !== 'win32') return '';
+  const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const wgPkgs = path.join(localApp, 'Microsoft', 'WinGet', 'Packages');
+  try {
+    if (!fs.existsSync(wgPkgs)) return '';
+    for (const d of fs.readdirSync(wgPkgs, { withFileTypes: true })) {
+      if (!d.isDirectory() || !/ffmpeg/i.test(d.name)) continue;
+      const pkgRoot = path.join(wgPkgs, d.name);
+      const stack = [pkgRoot];
+      let depth = 0;
+      while (stack.length && depth < 4) {
+        const next = [];
+        for (const cur of stack) {
+          for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+            const full = path.join(cur, ent.name);
+            if (ent.isFile() && /^ffmpeg\.exe$/i.test(ent.name) && isNonEmptyWindowsFile(full)) return full;
+            if (ent.isDirectory()) next.push(full);
+          }
+        }
+        stack.length = 0;
+        stack.push(...next);
+        depth += 1;
+      }
+    }
+  } catch {
+    // ignore scan errors
+  }
+  return '';
+}
+
+async function probeBinAsync(key, exeNames, extraCandidates, versionArgs, force) {
+  const now = Date.now();
+  const cached = binPathCache.get(key);
+  if (!force && cached && now - cached.at < HEALTH_CACHE_MS) return cached.bin;
+
+  let bin = '';
+  for (const cand of extraCandidates) {
+    if (cand && isNonEmptyWindowsFile(cand)) {
+      bin = cand;
+      break;
+    }
+  }
+  if (!bin) bin = findExeOnPathFast(exeNames);
+  if (!bin && key === 'ffmpeg') bin = findFfmpegFallbackPath();
+
+  // Only spawn a version probe when the binary was not resolved as a real non-empty file on disk
+  // (avoids 4 blocking CreateProcessW spawns per cold snapshot/refresh on Windows).
+  if (!bin) {
+    for (const name of exeNames) {
+      try {
+        await execFileAsync(name, versionArgs, { timeout: 2500, windowsHide: true, encoding: 'utf8' });
+        bin = name;
+        break;
+      } catch {
+        // try next
+      }
+    }
+  }
+
+  binPathCache.set(key, { bin, at: now });
+  return bin;
+}
+
+function collectPythonCandidatesFast() {
+  const out = [];
+  const seen = new Set();
+  const push = (p) => {
+    if (!p) return;
+    const key = process.platform === 'win32' ? p.toLowerCase() : p;
+    if (seen.has(key) || /\\Microsoft\\WindowsApps\\python/i.test(p)) return;
+    seen.add(key);
+    out.push(p);
+  };
+  if (process.platform === 'win32') {
+    const pathPy = findExeOnPathFast(['python.exe']);
+    if (pathPy) push(pathPy);
+    const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const roots = [path.join(localApp, 'Programs', 'Python'), process.env.ProgramFiles || 'C:\\Program Files', 'C:\\'];
+    for (const root of roots) {
+      try {
+        if (!fs.existsSync(root)) continue;
+        const dirs = fs.readdirSync(root, { withFileTypes: true })
+          .filter((e) => e.isDirectory() && /^Python/i.test(e.name))
+          .map((e) => e.name)
+          .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        for (const d of dirs) {
+          const exe = path.join(root, d, 'python.exe');
+          if (isNonEmptyWindowsFile(exe)) push(exe);
+        }
+      } catch {
+        // ignore unreadable root
+      }
+    }
+  } else {
+    push('python3');
+    push('python');
+  }
+  return out;
+}
+
 async function checkPythonPillowAsync(force = false) {
-  const pyBin = resolvePythonBin({ bypassCache: force });
+  const now = Date.now();
+  const cached = binPathCache.get('python');
+  const hasFreshCache = !force && cached && now - cached.at < HEALTH_CACHE_MS;
+  if (hasFreshCache && !cached.bin) {
+    return { ok: false, detailCode: 'python_missing', detail: 'Python not found' };
+  }
+  let pyBin = hasFreshCache ? cached.bin : '';
+  let alreadyProbedStatus = '';
+  if (!pyBin) {
+    const cands = collectPythonCandidatesFast();
+    for (const cand of cands) {
+      try {
+        const { stdout } = await execFileAsync(
+          cand,
+          ['-I', '-c', 'import PIL; print(getattr(PIL, "__version__", "ok"))'],
+          { encoding: 'utf8', timeout: 2500, windowsHide: true },
+        );
+        binPathCache.set('python', { bin: cand, at: now });
+        const ver = String(stdout || '').trim();
+        return { ok: true, detailCode: 'pillow_ready', detail: ver ? `Pillow ${ver}` : 'Pillow ready' };
+      } catch (err) {
+        if (err?.code === 'ENOENT') continue;
+        if (!pyBin) {
+          pyBin = cand;
+          const isMissingPil = err?.code === 1 && /ModuleNotFoundError|No module named.*PIL/i.test(String(err?.stderr || ''));
+          alreadyProbedStatus = isMissingPil ? 'pillow_missing' : 'python_error';
+        }
+      }
+    }
+    if (!pyBin) {
+      pyBin = resolvePythonBin({ bypassCache: force });
+    }
+    binPathCache.set('python', { bin: pyBin || '', at: now });
+  }
   if (!pyBin) {
     return { ok: false, detailCode: 'python_missing', detail: 'Python not found' };
+  }
+  if (alreadyProbedStatus === 'pillow_missing') {
+    return { ok: false, detailCode: 'pillow_missing', detail: 'Pillow not installed' };
+  }
+  if (alreadyProbedStatus === 'python_error') {
+    return { ok: false, detailCode: 'python_error', detail: 'Python check failed' };
   }
   try {
     const { stdout } = await execFileAsync(
@@ -367,7 +536,10 @@ async function checkPythonPillowAsync(force = false) {
     if (err?.code === 'ENOENT') {
       return { ok: false, detailCode: 'python_missing', detail: 'Python not found' };
     }
-    return { ok: false, detailCode: 'pillow_missing', detail: 'Pillow not installed' };
+    const isMissingPil = err?.code === 1 && /ModuleNotFoundError|No module named.*PIL/i.test(String(err?.stderr || ''));
+    return isMissingPil
+      ? { ok: false, detailCode: 'pillow_missing', detail: 'Pillow not installed' }
+      : { ok: false, detailCode: 'python_error', detail: 'Python check failed' };
   }
 }
 
@@ -411,11 +583,31 @@ export async function getSystemHealth(force = false) {
     return cachedHealth;
   }
 
-  const rg = resolveNativeBin('rg', { bypassCache: force });
-  const fd = resolveNativeBin('fd', { bypassCache: force });
-  const ffmpeg = resolveFfmpegBin({ bypassCache: force });
-  const ripwire = resolveRipwireBin({ bypassCache: force });
-  const pillow = await checkPythonPillowAsync(force);
+  const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const win = process.platform === 'win32';
+  const ripwireCands = [
+    process.env.RIPWIRE_BIN ? String(process.env.RIPWIRE_BIN).trim() : '',
+    ...(win
+      ? [
+          path.join(localApp, 'Programs', 'ripwire', 'ripwire.exe'),
+          path.join(os.homedir(), '.cargo', 'bin', 'ripwire.exe'),
+          path.join(localApp, 'Microsoft', 'WinGet', 'Links', 'ripwire.exe'),
+        ]
+      : [
+          path.join(os.homedir(), '.local', 'bin', 'ripwire'),
+          path.join(os.homedir(), '.cargo', 'bin', 'ripwire'),
+          '/usr/local/bin/ripwire',
+        ]),
+  ].filter(Boolean);
+  const wingetLinks = win ? path.join(localApp, 'Microsoft', 'WinGet', 'Links') : '';
+
+  const [rg, fd, ffmpeg, ripwire, pillow] = await Promise.all([
+    probeBinAsync('rg', win ? ['rg.exe', 'rg'] : ['rg'], wingetLinks ? [path.join(wingetLinks, 'rg.exe')] : [], ['--version'], force),
+    probeBinAsync('fd', win ? ['fd.exe', 'fd'] : ['fd'], wingetLinks ? [path.join(wingetLinks, 'fd.exe')] : [], ['--version'], force),
+    probeBinAsync('ffmpeg', win ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg'], wingetLinks ? [path.join(wingetLinks, 'ffmpeg.exe')] : [], ['-version'], force),
+    probeBinAsync('ripwire', win ? ['ripwire.exe', 'ripwire'] : ['ripwire'], ripwireCands, ['--version'], force),
+    checkPythonPillowAsync(force),
+  ]);
   const aiMem = checkAiMemoryHooks();
   const rtk = checkRtkConfig();
 
@@ -457,24 +649,7 @@ export function getOnboardingInfo(health = [], settings = loadToolkitSettings(),
 }
 
 export function resolvePwshBin() {
-  if (Object.hasOwn(process.env, 'AGY_PWSH_BIN')) {
-    const envVal = String(process.env.AGY_PWSH_BIN || '').trim();
-    return envVal && fs.existsSync(envVal) ? envVal : '';
-  }
-  const pf = process.env.ProgramFiles || 'C:\\Program Files';
-  const known = [
-    path.join(pf, 'PowerShell', '7', 'pwsh.exe'),
-    path.join(pf, 'PowerShell', '7-preview', 'pwsh.exe'),
-  ];
-  for (const p of known) {
-    if (fs.existsSync(p)) return p;
-  }
-  try {
-    execFileSync('pwsh.exe', ['--version'], { stdio: 'ignore', timeout: 2000, windowsHide: true });
-    return 'pwsh.exe';
-  } catch {
-    return '';
-  }
+  return resolveSharedPwshBin();
 }
 
 export function launchDepsInstaller(langPref) {
@@ -618,6 +793,11 @@ export function summarizeEvents(allEvents = []) {
 
 export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, forceHealth = false, togglesOverride = null } = {}) {
   const normFilter = String(moduleFilter || 'all').trim().toLowerCase() || 'all';
+  // Launch subprocess & HTTP probes first so they overlap with synchronous disk/SQLite reads below
+  const powerPromise = getPowerAndPerfStatus(forceHealth);
+  const healthPromise = getSystemHealth(forceHealth);
+  const carbonPromise = getCarbonLoopSnapshot();
+
   const { events, allEvents, total, filteredTotal, fromLegacy } = readActivityEvents({
     limit,
     moduleFilter: normFilter,
@@ -630,12 +810,6 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
   } catch {
     queue = { usedPoints: 0, capacity: 4, paused: false, running: [], waiting: [] };
   }
-
-  const [power, health, carbonLoop] = await Promise.all([
-    getPowerAndPerfStatus(forceHealth),
-    getSystemHealth(forceHealth),
-    getCarbonLoopSnapshot(),
-  ]);
 
   const sanitizeProc = (p) => ({
     id: p?.id || '',
@@ -651,8 +825,12 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
   const sanitizedRunning = Array.isArray(queue.running) ? queue.running.map(sanitizeProc) : [];
   const sanitizedWaiting = Array.isArray(queue.waiting) ? queue.waiting.map(sanitizeProc) : [];
   const runtime = getRuntimeActivity({ queueItems: [...sanitizedRunning, ...sanitizedWaiting] });
+  const inbox = getAllPendingInbox();
+  const metrics = getTranscriptMetrics({ force: forceHealth });
   const toolkitSettings = loadToolkitSettings();
   const resolvedLang = resolveLanguage();
+
+  const [power, health, carbonLoop] = await Promise.all([powerPromise, healthPromise, carbonPromise]);
 
   return {
     updatedAt: new Date().toISOString(),
@@ -677,8 +855,8 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     subagents: runtime.subagents,
     backgroundTasks: runtime.backgroundTasks,
     power,
-    inbox: getAllPendingInbox(),
-    metrics: getTranscriptMetrics({ force: forceHealth }),
+    inbox,
+    metrics,
     carbonLoop,
     health,
   };
