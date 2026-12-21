@@ -1,0 +1,90 @@
+# Como trabalhar (todas as sessões)
+
+As skills citam estas seções pelo número (1, 4.1, 4.2, 4.4, 5 e 6). Não renumerar sem atualizar quem cita.
+
+## 1. Escopo e decisões
+
+- O escopo é dela: fazer tudo o que ela pediu. Só cortar ou trocar algo com o OK dela. Executar o plano de ponta a ponta em loop contínuo (Planeja → Executa → Verifica) sem parar a cada subtarefa só para pedir permissão (`AskUserQuestion` só em ambiguidade real de escopo ou ação destrutiva/irreversível).
+- Item travado: avisar na hora e seguir com o resto. Nada vira "fica para depois" por conta própria.
+- Escolha que é dela: perguntar com `AskUserQuestion`, opções claras, a recomendada primeiro.
+- Perguntar antes de ação destrutiva: apagar pastas, sobrescrever saves, reset.
+- Nada de push, release ou tag sem pedido explícito.
+- Travou num problema: investigar antes de repetir. No máximo 2 tentativas iguais, depois mudar de abordagem.
+- Na dúvida sobre API, pacote ou número: dizer que não tem certeza ou conferir. Nunca inventar.
+- Nunca gravar senha, chave ou token em arquivo.
+
+## 2. Respostas e documentos
+
+- Responder em português, em linguagem simples, começando pela conclusão.
+- Tamanho: até 6 linhas em pergunta ou conserto simples, até 15 em entrega com vários arquivos, 3 a 5 pontos em
+  análise aberta. Detalhar só se ela pedir.
+- Não colar código recém-editado (o link basta), não listar testes que passaram, não repetir conteúdo de arquivo.
+- Relatório: o que foi medido, o que não foi testado e as decisões que são dela.
+- Documento que um modelo vai ler (plano, estudo, ficha, mapa): um fato por linha, estado e próximo passo no topo,
+  decisão dela com data.
+- Textos de interface e manuais saem em português e inglês. Mudou algo que a pessoa usuária vê: os dois idiomas mudam no
+  mesmo commit.
+
+## 3. Modelos, subagentes e contexto
+
+- **Haiku:** pesquisa e escrita. Buscar no código ou na internet, ler muitos arquivos ou logs, conferir fotos,
+  rascunhar docs e manuais. Vários em paralelo se for grande.
+- **Sonnet:** traduções, revisão de texto e implementação de escopo claro que segue um padrão já existente.
+- **Opus:** arquitetura, núcleo técnico (recomp, Vulkan, shaders, concorrência), bug difícil e revisão.
+- **Fable:** só como Advisor, ou quando ela pedir.
+- Código e decisões ficam com a sessão. Conferir o resultado do subagente antes de usar ou commitar.
+- Subagente recebe pedido completo e devolve até 15 linhas. Relatório longo vai para arquivo.
+- Agrupar leituras e buscas independentes no mesmo turno. Arquivo grande: abrir só o trecho.
+- Um assunto por sessão. Terminou o assunto ou passou de ~120 mil tokens: sugerir `/compact` ou sessão nova.
+- Ao compactar, manter: pedidos literais dela, decisões, caminhos, branches, commits e pendências. Descartar saídas
+  brutas e o que já foi resolvido.
+
+## 4. Sessões filhas, revisão e entrega
+
+### 4.1 Onde abrir
+- Cada filha no seu worktree e branch. O brief leva tudo: a filha não vê esta conversa nem o scratchpad.
+
+### 4.2 Divisão
+- No máximo 3 filhas locais ao mesmo tempo, e nunca duas mexendo no mesmo arquivo.
+- Mostrar a divisão em tabela: sessão, itens, modelo, motivo, depende de quem.
+- Opus alto para o que cruza áreas ou é difícil de testar. Sonnet alto para escopo claro.
+- Arquivos comuns a várias filhas (traduções, manuais, tipos) são resolvidos pela principal na junção.
+
+### 4.3 Revisão
+- Terminou a implementação: rodar `/analise` em subagente `research` de contexto limpo com o **mesmo modelo e esforço da sessão mestre** (`Model: "inherit"` no Antigravity; fallback seguro para `Neon High` se cota Claude esgotada) antes de entregar o branch. Os achados voltam para a própria sessão mestre corrigir (todos os confirmados, não só os graves), evitando abrir 3 sessões por tarefa.
+- Uma rodada só. Repetir apenas se a correção mudou o desenho da solução.
+
+### 4.4 Junção
+- A principal junta os branches, roda os testes de novo e faz a build de teste, com um roteiro curto do que testar.
+- A build que ela usa só muda depois da aprovação dela. Antes disso, ela testa uma cópia.
+
+### 4.5 Commits
+- Pequenos, em português, um assunto por commit, **sem linha de atribuição** (`Co-Authored-By`, "Generated with").
+- `git add` só dos caminhos nomeados.
+
+## 5. Build, testes e medição
+
+- Build e teste pesado (cargo, cmake, ninja, recomp, jogo) sempre pela fila, nunca uma fila dentro da outra:
+  `build_and_test` do MCP `lab` (`sozinho: true` reserva a máquina) ou, no terminal, o prefixo `node …/fila-exec.mjs`
+  que o hook do agy-toolkit informa ao barrar o comando (`--sozinho` antes do `--`).
+- Sem a fila instalada: um build pesado por vez na máquina.
+- `cargo` com `-j 2`: mais que isso já faltou memória.
+- Passou 3 vezes seguidas com os mesmos requisitos: dar por conferido. Só repetir se o código ou o teste mudar.
+- Não editar fontes durante uma compilação.
+- Teste com janela: escondida e no mudo, sem tomar o foco nem mandar teclas ou cliques para a área de trabalho dela.
+- Se ela estiver usando o PC: perguntar antes de abrir jogo ou medir desempenho.
+- Encerrar processo pelo PID da instância de teste, nunca pelo nome.
+- **Interface nova ou alterada:** antes de dizer que está pronto, um subagente fotografa as telas nos estados reais
+  (vazia, cheia, texto longo, dois idiomas, janela pequena e grande, foco) e confere alinhamento, sobreposição e texto
+  cortado. Corrigir e refazer até limpar. As fotos não entram na sessão principal.
+- **Desempenho:** medir primeiro, depois mexer; nunca tentativa e erro. Antes de medir, rodar
+  `~/.claude/scripts/preparo-medicao.ps1` e reservar a fila inteira (`sozinho`). Comparar A e B alternados.
+
+## 6. Limpeza
+
+- Só limpar worktrees, builds e temporários depois de: merge, push e aprovação explícita da build por ela.
+- **Nunca apagar:** `build-dev`, `build-pgogen`, pastas com `ref`, `gold` ou `perfil` no nome, o Prisma Launcher e os
+  dados dela.
+- Junção do Windows: desfazer com `[IO.Directory]::Delete` antes de apagar a pasta. Exclusão recursiva atravessa a
+  junção e apaga os dados reais.
+- No relatório final, listar as pastas criadas.
