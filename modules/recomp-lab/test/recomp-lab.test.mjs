@@ -1295,6 +1295,13 @@ test('19. a busy claim lock keeps requests waiting in order, honors waitTimeoutM
     const old = new Date(Date.now() - 60_000);
     fs.utimesSync(lockDir, old, old);
     (await acquireQueueSlot({ ...base, nome: 'recover', waitTimeoutMs: 5000 })).release(0);
+
+    // A deleted queue folder is an error, not an endless wait
+    holdLock();
+    const orphan = assert.rejects(acquireQueueSlot({ ...base, nome: 'orphan', waitTimeoutMs: 5000 }), /ENOENT/);
+    await sleep(100);
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+    await orphan;
   } finally {
     for (const [k, v] of keep) {
       if (v === undefined) delete process.env[k];

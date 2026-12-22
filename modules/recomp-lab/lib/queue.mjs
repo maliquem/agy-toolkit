@@ -238,6 +238,8 @@ function tryAcquireClaimLock(lockDir) {
     writeJsonAtomicSync(ownerFile, { pid: process.pid, at: Date.now() });
     return true;
   } catch (err) {
+    // The queue folder itself is gone: waiting would never end.
+    if (err?.code === 'ENOENT' && !fs.existsSync(path.dirname(lockDir))) throw err;
     if (err?.code !== 'EEXIST') return false;
     // Check if existing lock is stale (dead owner PID or expired)
     try {
@@ -286,7 +288,7 @@ function tryAcquireClaimLock(lockDir) {
 
 function releaseClaimLock(lockDir) {
   try {
-    fs.rmSync(lockDir, { recursive: true, force: true });
+    fs.rmSync(lockDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   } catch {
     // ignore
   }
