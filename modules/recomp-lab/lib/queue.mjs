@@ -292,7 +292,8 @@ function releaseClaimLock(lockDir) {
   }
 }
 
-async function withClaimLock(lockDir, fn, waitMs = 5000) {
+// Returns null when the lock stays busy for waitMs: the caller keeps its place and tries again.
+async function withClaimLock(lockDir, fn, waitMs = 1000) {
   const deadline = Date.now() + waitMs;
   while (true) {
     if (tryAcquireClaimLock(lockDir)) {
@@ -303,7 +304,7 @@ async function withClaimLock(lockDir, fn, waitMs = 5000) {
       }
     }
     if (Date.now() >= deadline) {
-      throw new Error('Timeout acquiring build queue claim lock.');
+      return null;
     }
     await sleepMs(15 + Math.floor(Math.random() * 25));
   }
@@ -510,7 +511,7 @@ export async function acquireQueueSlot(opts = {}) {
         throw new Error('Build queue wait aborted.');
       }
 
-      const claimed = await withClaimLock(lockDir, () => {
+      const tryClaim = (dryRun) => {
         if (fs.existsSync(path.join(dir, 'pausa'))) return false;
         const { running, waiting, hasUnreadableRecent } = listLiveFichasAndPruneDead(fichasDir, id);
         if (hasUnreadableRecent) return false;
@@ -573,6 +574,8 @@ export async function acquireQueueSlot(opts = {}) {
           slotRamThrottled = true;
         }
 
+        if (dryRun) return true;
+
         ramThrottled = slotRamThrottled;
         admittedFreeRamMb = freeRamMb;
         startedAtMs = Date.now();
@@ -584,7 +587,9 @@ export async function acquireQueueSlot(opts = {}) {
           inicio: new Date(startedAtMs).toISOString(),
         });
         return true;
-      });
+      };
+      // Look without the lock first: only a request that can start now competes for it.
+      const claimed = tryClaim(true) && (await withClaimLock(lockDir, () => tryClaim(false)));
 
       if (claimed) {
         const setChildPid = (childPid) => {

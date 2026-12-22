@@ -1252,3 +1252,54 @@ test('18. fila-build v2: smart tiered weights, GPU exclusive channel + safe back
     fs.rmSync(tmpProbe, { recursive: true, force: true });
   }
 });
+
+test('19. a busy claim lock keeps requests waiting in order, honors waitTimeoutMs, and an ownerless lock is recovered', async () => {
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-claim-'));
+  const keep = ['FILA_BUILD_DIR', 'FILA_TEST_METRICS'].map((k) => [k, process.env[k]]);
+  process.env.FILA_BUILD_DIR = tmpFila;
+  process.env.FILA_TEST_METRICS = JSON.stringify({ cpuPct: 20, gpuPct: 15, ramPct: 40 });
+  const lockDir = path.join(tmpFila, '.claim.lock');
+  const holdLock = () => {
+    fs.mkdirSync(lockDir);
+    fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: process.pid, at: Date.now() }));
+  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const base = { tipo: 'Teste', peso: 1, pollMs: 40, minFreeRamMb: 0, admitStaggerMs: 0 };
+
+  try {
+    holdLock();
+    const order = [];
+    const errors = [];
+    const start = (nome) => acquireQueueSlot({ ...base, nome }).then(
+      (s) => { order.push(nome); s.release(0); },
+      (err) => errors.push(`${nome}: ${err.message}`),
+    );
+    const first = start('first');
+    await sleep(20);
+    const second = start('second');
+
+    const t0 = Date.now();
+    await assert.rejects(acquireQueueSlot({ ...base, nome: 'limit', prioridade: true, waitTimeoutMs: 300 }), /Timeout aguardando vaga/);
+    assert.ok(Date.now() - t0 < 4000, 'waitTimeoutMs must hold while the lock is busy');
+
+    await sleep(5600);
+    assert.deepEqual(errors, []);
+    assert.equal(queueStatus().waitingCount, 2, 'both requests must still be in the queue');
+    fs.rmSync(lockDir, { recursive: true, force: true });
+    await Promise.all([first, second]);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(order, ['first', 'second']);
+
+    // Owner died between creating the lock and signing it
+    fs.mkdirSync(lockDir);
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(lockDir, old, old);
+    (await acquireQueueSlot({ ...base, nome: 'recover', waitTimeoutMs: 5000 })).release(0);
+  } finally {
+    for (const [k, v] of keep) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
