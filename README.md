@@ -117,6 +117,8 @@ AGY Toolkit unifies **6 MCP servers**, **6 lifecycle hooks** (including `Session
 | `game_smoke` | Runs a script (`esperar 120`, `apertar start`, `foto shot.png`) on a hidden, muted psxrecomp (PS1) or PS2Recomp game through `jogo.py`, with an optional golden diff; port `4370` is refused. PS1 games need `PSX_DEBUG_TOOLS=ON` and play on a temporary copy of the saves; PS2Recomp games use their real memory card. |
 | `perf_run` | Chains `preparo-medicao.ps1` (30 s clean CPU/GPU window + power plan + GPU clock lock) + `fila-build.ps1 -Sozinho` + `medir.py`, guaranteeing power/GPU restoration on exit or timeout. |
 
+**Low priority:** everything the queue starts runs at `BelowNormal`, and the agents are lowered too when a session starts, so the PC stays usable at 100% CPU. Measurements (`sozinho`, type `Medição`) stay at normal priority. `scripts/pc-leve.ps1` lowers what is already running; `-Normal` undoes it.
+
 ### 8. Portable `ripwire` Code Intelligence (`modules/shared/ripwire-launcher.mjs` → `agy-toolkit_code`)
 - Lean 11-tool C++/Rust MCP server (`for`, `find_symbol`, `find_referencing_symbols`, `fetch_body`, `impact`, `affected`, `slice`, `edit_check`, `quality_delta`, `doc_drift`, `batch`).
 - Automatically locates `ripwire.exe` via `RIPWIRE_BIN`, `%LOCALAPPDATA%\Programs\ripwire`, Cargo, WinGet, or `PATH` — zero hardcoded paths or usernames.
@@ -136,7 +138,7 @@ AGY Toolkit unifies **6 MCP servers**, **6 lifecycle hooks** (including `Session
 | `documento` | High-density technical documentation format optimized for AI consumption. |
 | `inserir-iso` | Validated PS1/PS2 ISO/BIN+CUE translation reinsertion (pixel-width VWF, LBA/ECC integrity, dual 1x/4x textures, hidden smoke test, `.xdelta`/`.ppf`). |
 | `ocr` | Game texture OCR, graphical translation, RGBA rendering, and interactive side-by-side HTML review form. |
-| `recomp` | Static recompilation workflow guidelines (PS1/PS2, hidden-window tests, dual manuals, clean legal packaging). |
+| `recomp` | Takes a console game from disc to a native PC program: image x-ray (`disco.py`), tool selection, 13 gated phases, 78 requirements with proof (`painel.py`), 11 guides (PS1, PS2, other consoles, fidelity, pitfalls, testing, features, translation, release) and a package check against the disc (`confere_pacote.py`). |
 | `traducao` | Full narrative-grade game localization pipeline (Bible + Glossary, multi-model tiering, texture QA, export packs). |
 | `watcher` | Objective post-task read-only supervisor validating real diffs, test outputs, and acceptance criteria. |
 

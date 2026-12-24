@@ -14,9 +14,10 @@ Conferido no código e nos documentos do framework em 2026-12. Antes de usar um 
    `powershell -File tools\new_project_layout\setup_project.ps1 -Disc "C:\...\jogo.cue" -Dir C:\src`
    (`-Yes -Name ...` para rodar sem perguntas; não ligar `-CreateGithub` sem pedido). Preferir `.cue` com todas as faixas.
 3. O `probe_disc.py` preenche `game.toml` (serial, endereço de carga, entrada, tamanho, pilha, somas), `seeds/ghidra_funcs.txt` e `symbols.toml`.
+   Vários discos: criar com o disco 1 e depois `python psxrecomp/tools/new_project_layout/update_disc_set.py --game-toml game.toml disco1.cue disco2.cue`. Testar a troca pedida pelo jogo já na fase 5, com um save perto dela.
 4. Emissores e BIOS, uma vez e após atualizar o framework: `bash psxrecomp/tools/ci/build_emitters.sh`; no framework solto, `bash tools/regen_bios.sh --config bios/OpenBIOS.toml`. Sem isso: "No recompiled BIOS backend available".
 5. Gerar: `python psxrecomp/psxrecomp_cli.py generate --config game.toml --project-root . --disc "jogo.cue"`.
-6. Compilar com ferramentas de teste: `python psxrecomp/psxrecomp_cli.py rebuild --config game.toml --project-root . --build-dir build-dev --no-pgo --cmake-extra=-DPSX_DEBUG_TOOLS=ON`.
+6. Compilar com ferramentas de teste: `python psxrecomp/psxrecomp_cli.py rebuild --config game.toml --project-root . --build-dir build-test --no-pgo --cmake-extra=-DPSX_DEBUG_TOOLS=ON`.
 7. Abrir pelo `game_smoke` (`references/testes.md`).
 
 ## 3. `game.toml`: o que costuma decidir
@@ -39,7 +40,7 @@ Conferido no código e nos documentos do framework em 2026-12. Antes de usar um 
 - Medida de cobertura: porcentagem de instruções no interpretador por área visitada. Anotar por área, não a média.
 
 ## 6. Teste e diagnóstico próprios
-- Opções do programa: `--hidden-window`, `--headless`, `--no-launcher`, `--debug-port N`, `--memcard-dir PASTA`, `--renderer NOME`, `--frames N`, `--state ARQ`, `--qa-dump PASTA`.
+- Opções do programa: `--hidden-window`, `--headless`, `--no-launcher`, `--debug-port N`, `--memcard-dir PASTA`, `--renderer NOME`. O fork HD-2D tem ainda `--frames N`, `--state ARQ` e `--qa-dump PASTA`; no oficial elas não existem, e o caminho que vem depois é lido como outra coisa. Conferir em `runtime/src/main.cpp` da cópia em uso.
 - Porta de depuração (`PSX_DEBUG_TOOLS=ON`): JSON por linha; padrão 4370, que pode ser a do jogo dela. Usar outra. Duas instâncias podem abrir na mesma porta sem erro e o comando vai para a última: conferir o PID.
 - Botão: `set_input` com `layer=host`; soltar com `clear_input layer=host`. Sem camada, o botão fica preso.
 - Não mandar comando ao jogo aberto dela: os gravadores ligam e ele fica mais lento até fechar.

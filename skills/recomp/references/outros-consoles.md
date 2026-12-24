@@ -4,7 +4,7 @@ O método é o mesmo (raio-X, título, fidelidade, velocidade, recursos, pacote)
 
 ## N64
 - N64Recomp gera C a partir da ROM **mais um ELF com metadados** e um TOML. Sem decompilação ou símbolos do jogo, a primeira tarefa é criá-los (splat, Ghidra).
-- N64ModernRuntime dá sistema, saves e carga de overlays; RT64 desenha com resolução alta e tela larga. Conferir a licença do runtime no arquivo do repositório: a página diz GPL-3.0.
+- N64ModernRuntime dá sistema, saves e carga de overlays; RT64 desenha com resolução alta e tela larga. O runtime é GPL-3.0.
 - Limites do autor: overlay de RSP e relocação por TLB não prontos. Microcódigo de RSP por jogo é trabalho à parte.
 - Procurar primeiro a decompilação do jogo: muda o prazo mais que qualquer outra coisa.
 

@@ -1,0 +1,79 @@
+id	fase	vale	item	prova
+R1	3	todos	Gera e compila do zero, com os comandos anotados	registro da geração e da compilação limpa, com código de saída 0
+R2	4	todos	Título em abertura fria, 3 vezes seguidas	3 fotos e o registro
+R3	5	todos	Imagem 1x igual à do original em menu, mapa, batalha, efeito e vídeo	comparação ponto a ponto por cena; cada diferença explicada
+R4	5	todos	Som igual: música, efeitos, voz, laços e volume	gravação dos dois lados e comparação por trecho; faltas de amostra = 0
+R5	5	todos	Vídeos inteiros, em sincronia e com saída por botão	foto do início, meio e fim de cada vídeo
+R6	5	todos	Salvar e carregar como no original; o save abre no emulador e o do emulador abre aqui	roteiro nos dois sentidos
+R7	5	todos	Mesmo resultado com a mesma entrada	3 passadas com somas iguais em todo quadro
+R8	5	todos	Referência dourada gravada, com cenas conferidas por foto	arquivo da dourada e folha das cenas
+R9	10	todos	Nenhuma função faltando e nenhum retorno falso temporário no percurso inteiro	registro do percurso com contagem = 0
+R10	10	todos	Código do jogo em nativo; interpretador só no que se modifica	porcentagem interpretada por área
+R11	6	todos	Mais rápido que o emulador na mesma máquina, na pior cena	3 pares A e B com o PC livre
+R12	7	todos	Tudo desligado bate com a referência dourada	comparação da dourada depois do último recurso
+R13	10	todos	Todos os discos e trocas de disco, se houver mais de um	roteiro da troca
+P1	11	todos	Pacote sem nada do jogo, da BIOS ou de quem fez	confere_pacote.py com --disco, sem achados, e a lista de arquivos lida
+P2	11	todos	Do zero numa pasta limpa: escolher o disco, preparar, jogar	roteiro com foto de cada passo
+P3	11	todos	Disco errado, cortado ou de outra região recusado com mensagem clara; preparo interrompido retoma	teste de cada caso
+P4	11	todos	Update troca só o programa; saves, estados e opções com a mesma soma	somas antes e depois
+P5	11	todos	Launcher em português e inglês, em todos os estados, por mouse, teclado e controle	fotos de cada estado
+P6	11	todos	Manuais com e sem imagens, em português e inglês, iguais ao que o programa faz	conferência item a item
+P7	11	todos	Licença e crédito de cada peça; código-fonte publicado quando a licença manda	THIRD_PARTY.txt conferido contra as dependências
+A1	7	todos	Resoluções 1280x720, 1920x1080, 2560x1440 e 3840x2160, em 16:9, 16:10, 21:9, 32:9 e 4:3: nada esticado, cortado ou fora da tela	foto de cada tamanho em 3 telas do jogo
+A2	7	todos	Janela, tela cheia sem borda e Alt+Enter, com escala do Windows de 100% a 200% e segundo monitor	foto com escala 100% e 200%; troca feita com o jogo visível
+A3	7	todos	Mudar resolução e modo de janela com o jogo aberto	foto antes e depois na mesma sessão
+A4	7	todos	Mais cenário nas laterais onde o motor permite, sem buraco nem objeto que aparece de repente	foto das bordas em 16:9 e 21:9, andando
+A5	7	todos	Telas 4:3 com laterais lisas; imagem desfocada como opção	foto das duas opções
+A6	7	todos	Imagem melhor que a original, com opção de desligar	fotos lado a lado
+A7	7	todos	Texto nítido, dentro da caixa, com fonte que combina com o jogo e foi aprovada em foto	folha de fontes, foto no jogo e a escolha com data
+A8	7	todos	Interface com a mesma fração da tela em 1080p, 1440p e 4K	medida em % da altura nas 3 resoluções
+A10	7	todos	Correção de cor: brilho, contraste, saturação, gama, temperatura; neutro não muda nada	imagem.py comparar neutro x desligado = 0 pontos
+A11	7	2D	CRT com linhas, máscara, brilho, nitidez e curvatura que acompanham a resolução	fotos em 1080p, 1440p e 4K; passo da máscara medido
+A12	7	todos	Filtros separados para cenário e interface; sprite nunca recebe filtro	pontos de sprite mudados = 0 em cada filtro
+A13	7	todos	Saída HDR, desligada de fábrica; sem HDR a imagem não muda	imagem.py comparar = 0 com HDR desligado; aspecto só em monitor HDR
+A14	7	3D	Sombras em resolução maior e mais suaves	fotos lado a lado
+A15	7	3D	Distância de visão maior, sem objeto surgindo	filmagem ou fotos em sequência andando
+A16	8	3D	Texturas em 2x, só depois da amostra aprovada	aprovação com data, memória medida, foto no jogo
+A17	7	3D	Oclusão de ambiente antes da interface, com níveis e desligar	foto ligada e desligada; interface com 0 pontos mudados; custo em ms
+A18	7	3D	Luz indireta antes da interface, sem halo, tremor ou vazamento	foto ligada e desligada, câmera parada e andando; custo em ms
+A19	7	2D	Molduras artísticas nas laterais, só como opção	foto
+A20	7	2D	Zoom do mapa em passos inteiros	foto por passo
+A21	8	2D	Retratos e ilustrações em HD, nunca sprites, só depois da amostra aprovada	aprovação com data e foto no jogo
+A22	7	2D	Predefinições do CRT: TV, monitor e fliperama	foto de cada uma
+B1	5	todos	Velocidade do jogo igual em monitor de 60, 120, 144 e 240 Hz	turnos por segundo medidos em cada taxa
+B2	7	todos	Movimento e rolagem sem tremor	posição por imagem em 100 imagens seguidas
+B3	10	todos	Média, 1% pior e maior engasgo medidos em mapa, batalha e troca de área	medição, 3 pares A e B
+B4	10	todos	Memória estável em 30 minutos ou mais	tabela de memória e identificadores no início e no fim
+B5	7	todos	Movimento suave: imagens no meio, sem fantasma, com opção de desligar	fotos em 1/4, 1/2 e 3/4 do turno em câmera, batalha, corte, teleporte e fala
+B6	10	todos	Cada recurso medido em ms em 1440p e 4K; desligado não custa nada	tabela com fonte da medida (GPU ou CPU)
+C1	10	todos	Xbox, DualShock 4 e DualSense, cabo e Bluetooth, ligar e desligar no meio, dois controles	uso com aparelho de verdade; simulado fica parcial
+C2	7	todos	O jogo inteiro só com o controle	roteiro do título ao sair, com entrada simulada do runtime
+C3	7	todos	Troca sozinha entre teclado, mouse e controle; ponteiro some no controle	foto e roteiro
+C4	7	todos	Remapear dentro do jogo, com aviso de conflito, cancelar e voltar ao padrão	foto de cada caso
+C5	7	todos	Botões mostrados na tela combinam com o controle em uso	foto com cada família
+C6	7	todos	Zona morta, sensibilidade e vibração ajustáveis	foto e efeito medido
+C7	7	3D	Câmera livre no analógico direito e campo de visão ajustável	fotos
+D1	7	todos	Menu das opções dentro do jogo, usável por controle, teclado e mouse	foto e roteiro por cada entrada
+D2	7	todos	Escolhas guardadas; arquivo estragado ou absurdo não impede abrir	teste com arquivo vazio, cortado e com valores absurdos
+D3	7	todos	Salvar e carregar rápido em arquivos separados dos saves do jogo	morte do processo no meio, repetida; saves do jogo com a mesma soma
+D4	7	todos	Acelerar batalhas e falas segurando um botão	turnos por segundo ligado e solto
+D5	7	todos	Menu das opções com a cara do jogo, com peças lidas dos disco da pessoa	foto ao lado de um menu original
+D6	7	todos	Home abre o menu; F1 também onde o jogo não usa	lista das teclas que o jogo lê
+D7	7	todos	Histórico de falas com quem falou	foto; nome só quando o jogo diz
+D8	7	todos	Tamanho da letra e velocidade do texto; quebra refeita, nada cortado	contagem de falas que passam da caixa = 0
+D9	7	todos	Saves automáticos em rodízio, com foto, data e lugar	foto da lista; saves do jogo intactos
+D10	7	todos	Perfis Original, Recomendado e Máximo	foto dos três
+D11	7	todos	Volumes separados e silêncio fora da janela	pico de som medido
+D12	7	todos	Modo foto sem interface	arquivo gerado
+E1	10	todos	Alt+Tab, minimizar, perder a placa de vídeo, suspender, trocar saída de som	foto depois de cada caso; o que precisar de máquina real fica dito
+E2	10	todos	Windows 10 e 11, Intel, AMD e NVIDIA	lista do que foi e do que não foi testado
+E3	10	todos	Pasta com espaço, acento, outro alfabeto ou só leitura; sem administrador	roteiro em cada pasta
+E4	10	todos	Saves antigos abrem; sair no meio de um salvamento não estraga	morte do processo no meio, repetida
+E5	10	todos	Fechar pela janela, pelo menu e por Alt+F4 sem processo preso	código de saída e lista de processos
+E6	7	todos	Falha do programa deixa registro e mensagem clara	falha provocada
+F1	10	todos	Do título ao primeiro mapa, fala, menu, loja, batalha, salvar, carregar e vídeo	roteiro automático inteiro
+F2	10	todos	Batalhas e áreas de começo, meio e fim	lista percorrida, sem queda
+F3	10	todos	Todos os vídeos e finais, com legenda se houver tradução	foto de cada um
+T1	9	tradução	Todos os textos traduzidos, incluindo os de imagem	contagem de pendentes = 0
+T2	9	tradução	Nada passa da caixa, com a fonte escolhida	contagem automática = 0 e foto dos piores casos
+T3	9	tradução	Imagens e vídeos com texto traduzidos e aprovados	folha aprovada, com data

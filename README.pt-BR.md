@@ -117,6 +117,8 @@ O AGY Toolkit reúne **6 servidores MCP**, **6 hooks de ciclo de vida** (incluin
 | `game_smoke` | Roda um roteiro (`esperar 120`, `apertar start`, `foto tela.png`) num jogo psxrecomp (PS1) ou PS2Recomp oculto e no mudo, pelo `jogo.py`, com diff dourado opcional; a porta `4370` é recusada. Jogos de PS1 precisam de `PSX_DEBUG_TOOLS=ON` e jogam numa cópia temporária dos saves; os de PS2Recomp usam o memory card real. |
 | `perf_run` | Encadeia `preparo-medicao.ps1` (30 s de CPU/GPU livres + plano de energia + trava de GPU) + `fila-build.ps1 -Sozinho` + `medir.py`, garantindo restauração de energia/GPU ao terminar ou dar timeout. |
 
+**Prioridade baixa:** tudo que a fila abre roda em `BelowNormal`, e os agentes também são baixados ao começar a sessão, para o PC continuar usável com a CPU em 100%. Medição (`sozinho`, tipo `Medição`) fica em prioridade normal. `scripts/pc-leve.ps1` baixa o que já estiver aberto; `-Normal` desfaz.
+
 ### 8. Inteligência de Código `ripwire` Portátil (`modules/shared/ripwire-launcher.mjs` → `agy-toolkit_code`)
 - Servidor MCP enxuto com 11 verbos C++/Rust (`for`, `find_symbol`, `find_referencing_symbols`, `fetch_body`, `impact`, `affected`, `slice`, `edit_check`, `quality_delta`, `doc_drift`, `batch`).
 - Descobre automaticamente o `ripwire.exe` (`RIPWIRE_BIN`, `%LOCALAPPDATA%\Programs\ripwire`, Cargo, WinGet ou `PATH`), sem caminhos fixos de usuário.
@@ -136,7 +138,7 @@ O AGY Toolkit reúne **6 servidores MCP**, **6 hooks de ciclo de vida** (incluin
 | `documento` | Padrão sucinto de documentação técnica otimizado para leitura por modelos de IA. |
 | `inserir-iso` | Reinserção validada de traduções em ISO/BIN+CUE (largura real em pixels VWF, LBA/ECC, texturas 1x/4x, smoke test visual, `.xdelta`/`.ppf`). |
 | `ocr` | Pipeline de OCR, tradução gráfica RGBA e formulário HTML interativo lado a lado para revisão manual. |
-| `recomp` | Diretrizes para projetos de recompilação estática (PS1/PS2, testes em janela oculta, manuais EN/PT e empacotamento limpo). |
+| `recomp` | Leva um jogo de console do disco ao programa nativo de PC: raio-X da imagem (`disco.py`), escolha da ferramenta, 13 fases com portão, 78 exigências com prova (`painel.py`), 11 guias (PS1, PS2, outros consoles, fidelidade, armadilhas, testes, recursos, tradução, lançamento) e conferência do pacote contra o disco (`confere_pacote.py`). |
 | `traducao` | Pipeline completo de localização narrativa (Bíblia + Glossário, divisão de modelos, QA de texturas e pacotes prontos). |
 | `watcher` | Supervisor objetivo só-leitura pós-tarefa que confere diff real, saídas de teste e critérios de aceite. |
 

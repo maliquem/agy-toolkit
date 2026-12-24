@@ -31,10 +31,13 @@ Cada fase tem um portão. Não passar com ele aberto. `docs/recomp/ESTADO.md` (m
 ### 0. Retomar ou começar
 - Projeto com `docs/recomp/ESTADO.md`, `docs/GUIA_RECOMP_*.md` ou `docs/PLANO*.md`: ler, conferir `git status` do projeto **e do submódulo**, rodar `python -I SKILL/scripts/painel.py situacao docs/recomp/exigencias.tsv` se houver painel, e continuar do próximo passo. Não refazer pergunta respondida.
 - Projeto antigo sem painel: criar o painel e marcar só o que tem prova que existe hoje.
-- Projeto novo: pasta própria, caminho curto, git. A imagem do disco fica fora do git desde o primeiro commit.
+- Projeto novo: pasta própria, caminho curto, git. Se a ferramenta do console cria o projeto (o PSXRecomp cria, na fase 3), as fases 1 e 2 ficam numa pasta de estudo e `docs/recomp` muda para o projeto quando ele nascer. A imagem do disco fica fora do git desde o primeiro commit.
+
+- Chegou só um pacote "pronto para publicar": fases 11 e 12 com `references/lancamento.md`, e perguntar onde está o projeto. Sem ele dá para reprovar um pacote, não para provar que está bom.
+- Vários discos: raio-X de cada um, com `--saida docs/recomp/disco1`, `disco2`; comparar o `sha1` de cada executável.
 
 ### 1. Raio-X e viabilidade
-- `python -I SKILL/scripts/disco.py raiox "IMAGEM" --saida docs/recomp` identifica console, serial, executáveis, símbolos, módulos, vídeos e a dificuldade medida.
+- `python -I SKILL/scripts/disco.py raiox "IMAGEM" --fundo --saida docs/recomp` identifica console, serial, executáveis, símbolos, módulos, vídeos e a dificuldade medida.
 - Procurar o que já existe para o jogo (recomp, decompilação, símbolos, tradução) antes de decidir.
 - Escolher a ferramenta e conferir licença e estado na página dela **hoje**: `references/reconhecimento.md`.
 
@@ -50,7 +53,8 @@ Com opções e a recomendada primeiro. Só o que muda o trabalho agora; o que é
 | Nome público do projeto | nome próprio, sem a marca do jogo |
 | Interface | a original do jogo, com opções novas no mesmo estilo |
 | Idiomas de manual e menu | português e inglês |
-| Tradução | só se pedida: idiomas e de qual versão |
+| Idioma do jogo | o do disco; se não for um que a pessoa lê, oferecer tradução ou outra região |
+| Baixar ferramentas | sim, dizendo nome, origem, tamanho e licença de cada uma |
 | Vai publicar? | não; repositório privado |
 
 "Faz do jeito que você recomenda" responde a rodada inteira. Registrar com data. Depois criar o painel: `python -I SKILL/scripts/painel.py novo docs/recomp/exigencias.tsv --tipo 3D` (ou `2D`, `2D+3D`; `--traducao`).
@@ -98,7 +102,7 @@ Percurso do começo ao fim, matriz de telas, 30 minutos ou mais, robustez, desem
 **Portão:** `painel.py situacao ... --exe jogo.exe` sem prova sumida, sem prova antiga que importe, sem item "falta".
 
 ### 11. Launcher, manuais e pacote
-`references/lancamento.md`. O pacote passa em `python -I SKILL/scripts/confere_pacote.py PACOTE --disco "IMAGEM"`.
+`references/lancamento.md`. O pacote passa em `python -I SKILL/scripts/confere_pacote.py PACOTE --disco "IMAGEM"` (um `--disco` por disco).
 
 ### 12. Entrega
 Ela testa uma cópia com roteiro de até 10 passos. Publicar só a pedido.
