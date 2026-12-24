@@ -8,9 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { redactSecrets } from '../../shared/activity.mjs';
 import {
   getCarbonLoopDataDir,
-  isLsBridgeAlive,
   isPidAlive,
-  probeLsAddressHealth,
+  probeLsAddressHealthDetailed,
   publishLsBridgeFromEnv,
   readLsBridge,
 } from '../../shared/ls_bridge.mjs';
@@ -74,12 +73,23 @@ export function normalizeCarbonExecutor(raw, { strict = false } = {}) {
   return 'auto';
 }
 const TAILSCALE_CACHE_MS = 30_000;
+const HEALTH_GRACE_MS = 15_000;
+const HEALTH_MAX_TRANSIENT_MISSES = 1;
+const BRIDGE_GRACE_MS = 12_000;
+const MAX_GRACE_ENTRIES = 8;
 
 let startInFlight = null;
 let cachedTailscale = null;
 let cachedTailscalePort = null;
 let cachedTailscaleAt = 0;
 const jsonFileCache = new Map();
+const healthGraceCache = new Map(); // dir -> { pid, port, lastOkAt, latencyMs, misses }
+const bridgeGraceCache = new Map(); // lsAddress -> { lastOkAt, misses }
+
+export function resetCarbonLoopHealthCache() {
+  healthGraceCache.clear();
+  bridgeGraceCache.clear();
+}
 
 export function getCarbonLoopDir() {
   return getCarbonLoopDataDir();
@@ -445,20 +455,66 @@ export async function enableTailscaleFunnel(dir, port = 4877, { execFn = null, r
   };
 }
 
-async function probeOrchestratorHealth(host, port, timeoutMs = 450) {
+function setBoundedMap(map, key, val) {
+  map.delete(key);
+  if (map.size >= MAX_GRACE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, val);
+}
+
+async function readServerInfoResilient(serverPath) {
+  if (!fs.existsSync(serverPath)) return null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const raw = stripBom(fs.readFileSync(serverPath, 'utf8')).trim();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // retry after brief backoff in case Windows copyFileSync heartbeat is mid-flush
+    }
+    if (attempt < 2) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+  return null;
+}
+
+async function probeOrchestratorHealthDetailed(host, port, timeoutMs = 1500) {
   const p = Number(port);
-  if (!Number.isInteger(p) || p <= 0 || p > 65535) return false;
+  if (!Number.isInteger(p) || p <= 0 || p > 65535) {
+    return { ok: false, timedOut: false, latencyMs: null };
+  }
   const h = host === 'localhost' || host === '127.0.0.1' ? host : '127.0.0.1';
+  const startedAt = Date.now();
   try {
     const res = await fetch(`http://${h}:${p}/healthz`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return false;
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    if (!res.ok) return { ok: false, timedOut: false, latencyMs };
     const data = await res.json();
-    return Boolean(data?.ok && data?.service === 'agy-gemini-orchestrator');
-  } catch {
-    return false;
+    const ok = Boolean(data?.ok && data?.service === 'agy-gemini-orchestrator');
+    return { ok, timedOut: false, latencyMs };
+  } catch (err) {
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    const code = err?.cause?.code || err?.code || '';
+    const timedOut =
+      err?.name === 'TimeoutError' ||
+      err?.name === 'AbortError' ||
+      code === 'ABORT_ERR' ||
+      code === 'UND_ERR_HEADERS_TIMEOUT' ||
+      code === 'UND_ERR_BODY_TIMEOUT';
+    return { ok: false, timedOut, latencyMs };
   }
+}
+
+async function probeOrchestratorHealth(host, port, timeoutMs = 1500) {
+  const res = await probeOrchestratorHealthDetailed(host, port, timeoutMs);
+  return res.ok;
 }
 
 async function waitForServerOnline(timeoutMs = 9000, earlyAbort = () => null, dir = getCarbonLoopDir()) {
@@ -755,9 +811,9 @@ function buildCleanedHistoryEntry(cycle, { nowIso = new Date().toISOString(), re
   };
 }
 
-export async function getCarbonLoopSnapshot({ forceTailscale = false } = {}) {
+export async function getCarbonLoopSnapshot({ forceTailscale = false, probeTimeoutMs = 1500, lsProbeTimeoutMs = 800 } = {}) {
   const dir = getCarbonLoopDir();
-  const serverInfo = readJsonSafe(path.join(dir, 'server.json'), null);
+  const serverInfo = await readServerInfoResilient(path.join(dir, 'server.json'));
   const state = readJsonCached(path.join(dir, 'state.json'), null);
   const config = loadCarbonLoopConfig(dir);
 
@@ -785,14 +841,69 @@ export async function getCarbonLoopSnapshot({ forceTailscale = false } = {}) {
       )
     : inspectTailscaleStatus(port, { force: forceTailscale });
 
-  const [healthOk, ts, lsBridgeReady] = await Promise.all([
-    mightBeOnline ? probeOrchestratorHealth(serverInfo?.host || '127.0.0.1', port) : Promise.resolve(false),
+  const bridgeInfo = readLsBridge();
+  const [healthProbe, ts, lsProbe] = await Promise.all([
+    mightBeOnline
+      ? probeOrchestratorHealthDetailed(serverInfo?.host || '127.0.0.1', port, probeTimeoutMs)
+      : Promise.resolve({ ok: false, timedOut: false, latencyMs: null }),
     tsPromise,
-    (async () =>
-      (await isLsBridgeAlive({ timeoutMs: 250 })) ||
-      (envLsAddr ? await probeLsAddressHealth(envLsAddr, 250) : false))(),
+    (async () => {
+      if (bridgeInfo?.lsAddress) {
+        const r1 = await probeLsAddressHealthDetailed(bridgeInfo.lsAddress, lsProbeTimeoutMs);
+        if (r1.ok) return r1;
+        if (envLsAddr && envLsAddr !== bridgeInfo.lsAddress) {
+          const r2 = await probeLsAddressHealthDetailed(envLsAddr, lsProbeTimeoutMs);
+          if (r2.ok) return r2;
+          return { ok: false, timedOut: Boolean(r1.timedOut || r2.timedOut) };
+        }
+        return r1;
+      }
+      if (envLsAddr) return probeLsAddressHealthDetailed(envLsAddr, lsProbeTimeoutMs);
+      return { ok: false, timedOut: false };
+    })(),
   ]);
-  const online = Boolean(mightBeOnline && healthOk);
+
+  const now = Date.now();
+  const prevGrace = healthGraceCache.get(dir);
+  const sameLiveServer = Boolean(
+    mightBeOnline &&
+      prevGrace &&
+      prevGrace.pid === pidNum &&
+      prevGrace.port === port &&
+      now - prevGrace.lastOkAt < HEALTH_GRACE_MS,
+  );
+
+  let online = false;
+  let healthState = 'offline';
+  let latencyMs = healthProbe.latencyMs;
+
+  if (mightBeOnline && healthProbe.ok) {
+    online = true;
+    healthState = latencyMs != null && latencyMs > 600 ? 'slow' : 'online';
+    setBoundedMap(healthGraceCache, dir, { pid: pidNum, port, lastOkAt: now, latencyMs, misses: 0 });
+  } else if (sameLiveServer && healthProbe.timedOut && prevGrace.misses < HEALTH_MAX_TRANSIENT_MISSES) {
+    // Keep server online across a single transient loopback timeout while PID & heartbeat are still healthy
+    online = true;
+    healthState = 'slow';
+    latencyMs = prevGrace.latencyMs;
+    setBoundedMap(healthGraceCache, dir, { ...prevGrace, misses: prevGrace.misses + 1 });
+  } else {
+    healthGraceCache.delete(dir);
+  }
+
+  const bridgeKey = bridgeInfo?.lsAddress || envLsAddr || '';
+  let lsBridgeReady = Boolean(lsProbe.ok);
+  if (bridgeKey) {
+    const prevBridge = bridgeGraceCache.get(bridgeKey);
+    if (lsProbe.ok) {
+      setBoundedMap(bridgeGraceCache, bridgeKey, { lastOkAt: now, misses: 0 });
+    } else if (lsProbe.timedOut && prevBridge && now - prevBridge.lastOkAt < BRIDGE_GRACE_MS && prevBridge.misses < 1) {
+      lsBridgeReady = true;
+      setBoundedMap(bridgeGraceCache, bridgeKey, { ...prevBridge, misses: prevBridge.misses + 1 });
+    } else {
+      bridgeGraceCache.delete(bridgeKey);
+    }
+  }
 
   const localUrl = serverInfo?.port
     ? `http://${serverInfo.host || '127.0.0.1'}:${serverInfo.port}`
@@ -816,6 +927,8 @@ export async function getCarbonLoopSnapshot({ forceTailscale = false } = {}) {
     config,
     server: {
       online,
+      healthState,
+      latencyMs: online ? latencyMs : null,
       canStart,
       execBackend: online ? String(serverInfo?.execBackend || '') : '',
       pid: online ? pidNum || null : null,

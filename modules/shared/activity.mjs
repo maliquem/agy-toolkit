@@ -146,17 +146,43 @@ export function logActivity(entry = {}) {
     }
 
     fs.appendFileSync(logPath, JSON.stringify(record) + '\n', 'utf8');
+    jsonlCache.delete(logPath);
     return true;
   } catch {
     return false;
   }
 }
 
+const jsonlCache = new Map();
+const MAX_JSONL_CACHE = 8;
+
+function setJsonlCache(filePath, sig, rows) {
+  jsonlCache.delete(filePath);
+  if (jsonlCache.size >= MAX_JSONL_CACHE) {
+    const oldest = jsonlCache.keys().next().value;
+    if (oldest !== undefined) jsonlCache.delete(oldest);
+  }
+  jsonlCache.set(filePath, { sig, rows });
+}
+
 function parseJsonlFile(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return [];
+  if (!filePath) return [];
   try {
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size === 0) {
+      jsonlCache.delete(filePath);
+      return [];
+    }
+    const sig = `${st.mtimeMs}|${st.size}|${st.ino || 0}`;
+    const hit = jsonlCache.get(filePath);
+    if (hit && hit.sig === sig) {
+      return hit.rows;
+    }
     const raw = fs.readFileSync(filePath, 'utf8').trim();
-    if (!raw) return [];
+    if (!raw) {
+      setJsonlCache(filePath, sig, []);
+      return [];
+    }
     const out = [];
     for (const line of raw.split(/\r?\n/)) {
       const t = line.trim();
@@ -168,8 +194,10 @@ function parseJsonlFile(filePath) {
         // skip corrupted line
       }
     }
+    setJsonlCache(filePath, sig, out);
     return out;
   } catch {
+    jsonlCache.delete(filePath);
     return [];
   }
 }
@@ -235,7 +263,7 @@ export function readLegacyBackfill(maxItems = 60, pluginDataBase = path.join(os.
 export function readActivityEvents({ limit = 120, moduleFilter = '', includeLegacyIfMissing = true, legacyBaseDir } = {}) {
   const logPath = getActivityLogPath();
   const exists = fs.existsSync(logPath);
-  let rows = exists ? parseJsonlFile(logPath) : [];
+  let rows = exists ? parseJsonlFile(logPath).slice() : [];
   let fromLegacy = false;
 
   // Only backfill legacy logs when activity.jsonl does not exist yet (never undo clear_log!)
@@ -264,6 +292,7 @@ export function clearActivityLog() {
   try {
     fs.mkdirSync(path.dirname(logPath), { recursive: true });
     fs.writeFileSync(logPath, '', 'utf8');
+    jsonlCache.delete(logPath);
     return true;
   } catch {
     return false;

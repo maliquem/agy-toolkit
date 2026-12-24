@@ -38,6 +38,7 @@ import {
   inspectTailscaleStatus,
   isFunnelActiveForPort,
   loadCarbonLoopConfig,
+  resetCarbonLoopHealthCache,
   resolvePublicUrl,
   saveCarbonLoopConfig,
 } from '../lib/carbon_loop.mjs';
@@ -368,8 +369,9 @@ test('6. dashboard snapshot exposes running/waiting queue processes with pid and
       JSON.stringify({
         id: 'f2',
         nome: 'Prisma-test',
-        tipo: 'Teste',
-        peso: 1,
+        tipo: 'Medição',
+        peso: 4,
+        sozinho: true,
         pid: process.pid,
         estado: 'esperando',
         cmd: 'cargo test',
@@ -378,18 +380,32 @@ test('6. dashboard snapshot exposes running/waiting queue processes with pid and
       'utf8',
     );
 
-    const snap = await getDashboardSnapshot({ limit: 10 });
-    assert.equal(snap.queue.usedPoints, 2);
-    assert.equal(snap.queue.gpuUsed, 0);
-    assert.equal(snap.queue.gpuCapacity, 1);
-    assert.ok(Number.isFinite(snap.queue.freeRamMb) && snap.queue.freeRamMb > 0);
-    assert.ok(Number.isFinite(snap.queue.totalRamMb) && snap.queue.totalRamMb > 0);
-    assert.equal(snap.queue.running.length, 1);
-    assert.equal(snap.queue.waiting.length, 1);
-    assert.equal(snap.queue.running[0].nome, 'ShadowHearts-build');
-    assert.equal(snap.queue.running[0].pid, process.pid);
-    assert.ok(!snap.queue.running[0].cmd.includes('segredo123'));
-    assert.equal(snap.queue.waiting[0].nome, 'Prisma-test');
+    const prevTestMetrics = process.env.FILA_TEST_METRICS;
+    const prevMaxCpu = process.env.FILA_MAX_CPU_PCT;
+    process.env.FILA_TEST_METRICS = JSON.stringify({ cpuPct: 85, gpuPct: 10, ramPct: 40 });
+    process.env.FILA_MAX_CPU_PCT = '80';
+    try {
+      const snap = await getDashboardSnapshot({ limit: 10 });
+      assert.equal(snap.queue.usedPoints, 2);
+      assert.equal(snap.queue.gpuUsed, 0);
+      assert.equal(snap.queue.gpuCapacity, 1);
+      assert.equal(snap.queue.resourceOverloaded, true);
+      assert.ok(Number.isFinite(snap.queue.freeRamMb) && snap.queue.freeRamMb > 0);
+      assert.ok(Number.isFinite(snap.queue.totalRamMb) && snap.queue.totalRamMb > 0);
+      assert.equal(snap.queue.running.length, 1);
+      assert.equal(snap.queue.waiting.length, 1);
+      assert.equal(snap.queue.running[0].nome, 'ShadowHearts-build');
+      assert.equal(snap.queue.running[0].sozinho, false);
+      assert.equal(snap.queue.running[0].pid, process.pid);
+      assert.ok(!snap.queue.running[0].cmd.includes('segredo123'));
+      assert.equal(snap.queue.waiting[0].nome, 'Prisma-test');
+      assert.equal(snap.queue.waiting[0].sozinho, true);
+    } finally {
+      if (prevTestMetrics === undefined) delete process.env.FILA_TEST_METRICS;
+      else process.env.FILA_TEST_METRICS = prevTestMetrics;
+      if (prevMaxCpu === undefined) delete process.env.FILA_MAX_CPU_PCT;
+      else process.env.FILA_MAX_CPU_PCT = prevMaxCpu;
+    }
   } finally {
     if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
     else process.env.FILA_BUILD_DIR = prevFila;
@@ -625,7 +641,7 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     assert.ok(!diagRes.text.includes('tok_secret_987654321'));
     const diagText = buildDiagnosticsText(diagRes.snapshot);
     assert.ok(diagText.includes('Quick Settings:'));
-    assert.match(diagText, /Queue: .*GPU \d+\/1/);
+    assert.match(diagText, /Queue: mode=resource_90/);
   } finally {
     if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
     else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
@@ -2123,26 +2139,26 @@ test('21. session-start.mjs emits quality line and queue.mjs respects ramGuardEn
     assert.deepEqual(processSessionStart({ cwd: ws }, { env: {}, publishBridge: false, log: false }), {});
     saveToolkitSettings({ sessionSnapshot: true });
 
-    // queue.mjs reads ramGuardEnabled=false -> skips RAM throttling even on heavy peso=4
+    // queue.mjs reads ramGuardEnabled=false -> skips RAM throttling even on heavy peso=4 (while RAM <= 90%)
     saveToolkitSettings({ ramGuardEnabled: false, minFreeRamMb: 4096 });
     const slotNoGuard = await acquireQueueSlot({
       peso: 4,
       cmd: 'cargo build',
       pollMs: 40,
-      ramGuardGraceMs: 200,
-      freeRamBytesFn: () => 256 * 1024 * 1024,
+      admitStaggerMs: 0,
+      metricsFn: () => ({ cpuPct: 20, gpuPct: 10, ramPct: 75, freeRamMb: 256, totalRamMb: 1024 }),
     });
     assert.equal(slotNoGuard.ramThrottled, false);
     slotNoGuard.release(0);
 
-    // queue.mjs reads minFreeRamMb=2048 when ramGuardEnabled=true
+    // queue.mjs reads minFreeRamMb=2048 when ramGuardEnabled=true (while RAM <= 90%)
     saveToolkitSettings({ ramGuardEnabled: true, minFreeRamMb: 2048 });
     const slotGuarded = await acquireQueueSlot({
       peso: 4,
       cmd: 'cargo build',
       pollMs: 40,
-      ramGuardGraceMs: 60,
-      freeRamBytesFn: () => 1800 * 1024 * 1024,
+      admitStaggerMs: 0,
+      metricsFn: () => ({ cpuPct: 20, gpuPct: 10, ramPct: 56, freeRamMb: 1800, totalRamMb: 4096 }),
     });
     assert.equal(slotGuarded.ramThrottled, true);
     slotGuarded.release(0);
@@ -2186,4 +2202,147 @@ test('22. monitor.html & app.html embed NB3 icons, stay under 155 KB budget, and
   assert.ok(appHtml.includes('themeLockedByUser'));
   assert.ok(appHtml.includes('data-theme-lock'));
   assert.equal(/<(?:script|link|img)\b[^>]+(?:src|href)\s*=\s*["']https?:\/\//i.test(appHtml), false);
+});
+
+test('23. carbon_loop health grace resists single transient timeout, drops immediately on ECONNREFUSED or 2nd timeout, and exposes latencyMs', async () => {
+  const tmp = makeTempDir('agy-cl-stab-');
+  const prevDir = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+  const prevTs = process.env.AGY_DISABLE_TAILSCALE_PROBE;
+  process.env.AGY_ORCHESTRATOR_DATA_DIR = tmp;
+  process.env.AGY_DISABLE_TAILSCALE_PROBE = '1';
+  resetCarbonLoopHealthCache();
+
+  let mode = 'fast';
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/healthz') {
+      if (mode === 'hang') {
+        setTimeout(() => {
+          if (!res.writableEnded) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, service: 'agy-gemini-orchestrator' }));
+          }
+        }, 600);
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, service: 'agy-gemini-orchestrator' }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const port = srv.address().port;
+    fs.writeFileSync(
+      path.join(tmp, 'server.json'),
+      JSON.stringify({
+        pid: process.pid,
+        host: '127.0.0.1',
+        port,
+        updatedAt: new Date().toISOString(),
+        execBackend: 'conversation',
+        pairingCode: 'TEST-1234',
+        allowedRepos: ['c:\\src\\agy-toolkit'],
+      }),
+      'utf8',
+    );
+
+    // 1. Healthy baseline
+    const s1 = await getCarbonLoopSnapshot({ probeTimeoutMs: 200 });
+    assert.equal(s1.server.online, true);
+    assert.equal(s1.server.healthState, 'online');
+    assert.ok(Number.isFinite(s1.server.latencyMs));
+
+    // 2. Single transient timeout while PID & heartbeat remain healthy -> stays online as 'slow' (no flap!)
+    mode = 'hang';
+    const s2 = await getCarbonLoopSnapshot({ probeTimeoutMs: 120 });
+    assert.equal(s2.server.online, true);
+    assert.equal(s2.server.healthState, 'slow');
+
+    // 3. Second consecutive timeout -> transitions to offline
+    const s3 = await getCarbonLoopSnapshot({ probeTimeoutMs: 120 });
+    assert.equal(s3.server.online, false);
+    assert.equal(s3.server.healthState, 'offline');
+
+    // 4. Recovery when /healthz responds normally again
+    mode = 'fast';
+    const s4 = await getCarbonLoopSnapshot({ probeTimeoutMs: 200 });
+    assert.equal(s4.server.online, true);
+    assert.equal(s4.server.healthState, 'online');
+
+    // 5. Real server stop (ECONNREFUSED) -> immediately offline (no false grace!)
+    await new Promise((r) => srv.close(r));
+    const s5 = await getCarbonLoopSnapshot({ probeTimeoutMs: 200 });
+    assert.equal(s5.server.online, false);
+    assert.equal(s5.server.healthState, 'offline');
+
+    // 6. LS bridge grace: resists single timeout, drops immediately on ECONNREFUSED
+    let lsMode = 'fast';
+    const lsSrv = http.createServer((req, res) => {
+      if (req.url === '/healthz') {
+        if (lsMode === 'hang') {
+          setTimeout(() => {
+            if (!res.writableEnded) {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ status: 'ok' }));
+            }
+          }, 500);
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok' }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    try {
+      await new Promise((r) => lsSrv.listen(0, '127.0.0.1', r));
+      const lsPort = lsSrv.address().port;
+      fs.writeFileSync(
+        path.join(tmp, 'ls-bridge.json'),
+        JSON.stringify({ lsAddress: `127.0.0.1:${lsPort}`, csrfToken: 'tok-test', updatedAt: new Date().toISOString() }),
+        'utf8',
+      );
+      const b1 = await getCarbonLoopSnapshot({ lsProbeTimeoutMs: 200 });
+      assert.equal(b1.server.lsBridgeReady, true);
+      lsMode = 'hang';
+      const b2 = await getCarbonLoopSnapshot({ lsProbeTimeoutMs: 100 });
+      assert.equal(b2.server.lsBridgeReady, true);
+      await new Promise((r) => lsSrv.close(r));
+      const b3 = await getCarbonLoopSnapshot({ lsProbeTimeoutMs: 200 });
+      assert.equal(b3.server.lsBridgeReady, false);
+    } finally {
+      try { lsSrv.close(); } catch {}
+    }
+
+    // 7. activity.jsonl stat cache invalidates on rewrite & clear
+    const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    const logPath = path.join(tmp, 'cache-activity.jsonl');
+    process.env.AGY_TOOLKIT_ACTIVITY_LOG = logPath;
+    try {
+      fs.writeFileSync(logPath, JSON.stringify({ ts: '2026-12-24T00:00:00Z', module: 'tools', action: 'a', title: 'first' }) + '\n');
+      assert.equal(readActivityEvents().events[0].title, 'first');
+      // Same-length rewrite with bumped mtime must invalidate cache cleanly
+      fs.writeFileSync(logPath, JSON.stringify({ ts: '2026-12-24T00:00:01Z', module: 'tools', action: 'b', title: 'secnd' }) + '\n');
+      const bumped = new Date(Date.now() + 2000);
+      fs.utimesSync(logPath, bumped, bumped);
+      assert.equal(readActivityEvents().events[0].title, 'secnd');
+      clearActivityLog();
+      assert.equal(readActivityEvents().total, 0);
+    } finally {
+      if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+      else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    }
+  } finally {
+    resetCarbonLoopHealthCache();
+    try { srv.close(); } catch {}
+    if (prevDir === undefined) delete process.env.AGY_ORCHESTRATOR_DATA_DIR;
+    else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevDir;
+    if (prevTs === undefined) delete process.env.AGY_DISABLE_TAILSCALE_PROBE;
+    else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevTs;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

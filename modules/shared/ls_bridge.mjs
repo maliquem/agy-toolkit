@@ -65,30 +65,42 @@ export function publishLsBridgeFromEnv(env = process.env) {
   }
 }
 
-export async function probeLsAddressHealth(lsAddress, timeoutMs = 200) {
+export async function probeLsAddressHealthDetailed(lsAddress, timeoutMs = 200) {
   const raw = String(lsAddress || '').trim();
-  if (!raw || /[\s/@?\\]/.test(raw)) return false;
+  if (!raw || /[\s/@?\\]/.test(raw)) return { ok: false, timedOut: false };
   let parsed;
   try {
     parsed = new URL(`http://${raw}`);
   } catch {
-    return false;
+    return { ok: false, timedOut: false };
   }
   const host = parsed.hostname.toLowerCase();
   const port = Number(parsed.port);
   if (!ALLOWED_LOOPBACK_HOSTS.has(host) || !Number.isInteger(port) || port <= 0 || port > 65535) {
-    return false;
+    return { ok: false, timedOut: false };
   }
   try {
     const res = await fetch(`http://${parsed.host}/healthz`, {
       signal: AbortSignal.timeout(Math.max(50, Number(timeoutMs) || 200)),
     });
-    if (!res.ok) return false;
+    if (!res.ok) return { ok: false, timedOut: false };
     const data = await res.json();
-    return Boolean(data && (data.status === 'ok' || data.ok === true));
-  } catch {
-    return false;
+    return { ok: Boolean(data && (data.status === 'ok' || data.ok === true)), timedOut: false };
+  } catch (err) {
+    const code = err?.cause?.code || err?.code || '';
+    const timedOut =
+      err?.name === 'TimeoutError' ||
+      err?.name === 'AbortError' ||
+      code === 'ABORT_ERR' ||
+      code === 'UND_ERR_HEADERS_TIMEOUT' ||
+      code === 'UND_ERR_BODY_TIMEOUT';
+    return { ok: false, timedOut };
   }
+}
+
+export async function probeLsAddressHealth(lsAddress, timeoutMs = 200) {
+  const res = await probeLsAddressHealthDetailed(lsAddress, timeoutMs);
+  return res.ok;
 }
 
 export async function isLsBridgeAlive(options = {}) {

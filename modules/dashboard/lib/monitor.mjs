@@ -35,6 +35,7 @@ import { DEFAULT_USER_CONFIG as ROUTER_DEFAULTS, normalizeRouterTier } from '../
 import { DEFAULT_CONFIG as CACHE_DEFAULTS } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
 import { getDefaultAiMemoryDbPath } from '../../inbox-and-cache-guard/lib/inbox.mjs';
 import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
+import { isResourceOverloaded, resolveResourceThresholds, sampleSystemMetricsAsync } from '../../recomp-lab/lib/queue.mjs';
 import { getRuntimeActivity } from './runtime.mjs';
 import {
   controlCarbonLoop,
@@ -921,12 +922,17 @@ export function buildDiagnosticsText(snap) {
   const ramPart = Number.isFinite(snap.queue?.freeRamMb)
     ? `, freeRam=${snap.queue.freeRamMb}${Number.isFinite(snap.queue?.totalRamMb) ? `/${snap.queue.totalRamMb}` : ''} MB`
     : '';
+  const resPart = [
+    snap.queue?.cpuPct != null ? `CPU=${snap.queue.cpuPct}%` : null,
+    snap.queue?.gpuPct != null ? `GPU=${snap.queue.gpuPct}%` : null,
+    snap.queue?.ramPct != null ? `RAM=${snap.queue.ramPct}%` : null,
+  ].filter(Boolean).join(', ');
   const lines = [
     `AGY Toolkit Diagnostics`,
     `Version: ${version} | Node: ${process.version} | OS: ${process.platform} ${os.release()} (${os.arch()})`,
     `Language: ${snap.language} (setting: ${snap.languageSetting})`,
     `Quick Settings: cacheWarnTokens=${snap.settings?.cacheWarnTokens}, maxImageEdge=${snap.settings?.maxImageEdge}, maxTier=${snap.settings?.maxTier}, goldQualityMode=${snap.settings?.goldQualityMode || 'gold'}, autoCleanPolicy=${snap.settings?.autoCleanPolicy || 'immediate'}, minFreeRamMb=${snap.settings?.minFreeRamMb ?? 1536}`,
-    `Queue: ${snap.queue?.usedPoints ?? 0}/${snap.queue?.maxPoints ?? 4} pts, GPU ${snap.queue?.gpuUsed ?? 0}/${snap.queue?.gpuCapacity ?? 1} (paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0}${ramPart})`,
+    `Queue: mode=${snap.queue?.mode || 'resource_90'} (${resPart || 'metrics=n/a'}, perfActive=${Boolean(snap.queue?.perfActive)}, overloaded=${Boolean(snap.queue?.resourceOverloaded)}, paused=${Boolean(snap.queue?.paused)}, running=${snap.queue?.running?.length ?? 0}, waiting=${snap.queue?.waiting?.length ?? 0}${ramPart})`,
     `Power: ${snap.power?.activePlan || 'unknown'} (perfActive=${Boolean(snap.power?.perfActive)})`,
     `Carbon Loop: ${clSrv.online ? 'online' : 'offline'} (backend=${clSrv.execBackend || 'none'}, lsBridgeReady=${Boolean(clSrv.lsBridgeReady)}, allowedRepos=${clSrv.allowedReposCount ?? 0}, publicUrl=${clPublic})`,
     `Session Metrics (${snap.metrics?.sessionsAnalyzed ?? 0} recent): cacheHit=${snap.metrics?.cacheHitPct ?? 'n/a'}%, turns/10ops=${snap.metrics?.turnsPer10Actions ?? 'n/a'}, stalls>60s=${snap.metrics?.stallsOver60s ?? 0} (${snap.metrics?.stallPct ?? 0}%), avgToolOut=${snap.metrics?.avgToolReturnLabel || '0 B'}`,
@@ -999,10 +1005,12 @@ export function summarizeEvents(allEvents = []) {
 
 export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, forceHealth = false, togglesOverride = null, githubOverride = null } = {}) {
   const normFilter = String(moduleFilter || 'all').trim().toLowerCase() || 'all';
-  // Launch subprocess & HTTP probes first so they overlap with synchronous disk/SQLite reads below
+  // Launch out-of-process probes first so they overlap with synchronous disk/SQLite reads below.
+  // Short-timeout loopback HTTP probes (Carbon /healthz & LS bridge) launch AFTER sync reads
+  // so event-loop blocking never starves their AbortSignal timers and causes false offline flaps.
   const powerPromise = getPowerAndPerfStatus(forceHealth);
   const healthPromise = getSystemHealth(forceHealth);
-  const carbonPromise = getCarbonLoopSnapshot();
+  const sysMetricsPromise = sampleSystemMetricsAsync({ cacheTtlMs: 2500 }).catch(() => null);
   const githubPromise = githubOverride
     ? Promise.resolve(githubOverride)
     : getGithubEcosystemStatus({ fetchRemote: false, force: false }).catch(() => ({
@@ -1032,6 +1040,7 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     tipo: String(p?.tipo || '').slice(0, 24),
     peso: Number(p?.peso) || 1,
     gpu: Boolean(p?.gpu),
+    sozinho: Boolean(p?.sozinho),
     pid: Number(p?.pid) || null,
     prioridade: Boolean(p?.prioridade),
     cmd: redactSecrets(String(p?.cmd || '')).slice(0, 140),
@@ -1046,7 +1055,13 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
   const toolkitSettings = loadToolkitSettings();
   const resolvedLang = resolveLanguage();
 
-  const [power, health, carbonLoop, github] = await Promise.all([powerPromise, healthPromise, carbonPromise, githubPromise]);
+  const carbonPromise = getCarbonLoopSnapshot();
+  const [power, health, carbonLoop, github, sysMetrics] = await Promise.all([powerPromise, healthPromise, carbonPromise, githubPromise, sysMetricsPromise]);
+
+  const queueCpuPct = sysMetrics?.cpuPct ?? queue.cpuPct ?? null;
+  const queueGpuPct = sysMetrics?.gpuPct ?? queue.gpuPct ?? null;
+  const queueRamPct = sysMetrics?.ramPct ?? queue.ramPct ?? null;
+  const queueThresholds = queue.thresholds || resolveResourceThresholds();
 
   return {
     updatedAt: new Date().toISOString(),
@@ -1062,12 +1077,20 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
     settings: getQuickSettings(),
     onboarding: getOnboardingInfo(health, toolkitSettings, resolvedLang),
     queue: {
+      mode: queue.mode || 'resource_90',
       usedPoints: queue.usedPoints ?? 0,
       maxPoints: queue.capacity ?? 4,
       gpuUsed: queue.gpuUsed ?? 0,
       gpuCapacity: queue.gpuCapacity ?? 1,
-      freeRamMb: queue.freeRamMb ?? null,
-      totalRamMb: queue.totalRamMb ?? null,
+      cpuPct: queueCpuPct,
+      gpuPct: queueGpuPct,
+      ramPct: queueRamPct,
+      thresholds: queueThresholds,
+      resourceOverloaded: isResourceOverloaded({ cpuPct: queueCpuPct, gpuPct: queueGpuPct, ramPct: queueRamPct }, queueThresholds),
+      perfActive: Boolean(queue.perfActive),
+      perfWaiting: Boolean(queue.perfWaiting),
+      freeRamMb: sysMetrics?.freeRamMb ?? queue.freeRamMb ?? null,
+      totalRamMb: sysMetrics?.totalRamMb ?? queue.totalRamMb ?? null,
       paused: Boolean(queue.paused),
       running: sanitizedRunning,
       waiting: sanitizedWaiting,
