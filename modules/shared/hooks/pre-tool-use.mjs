@@ -6,6 +6,10 @@ import { processPreToolUse as processModelRouterPreToolUse } from '../../model-r
 import { processPreToolUse as processRecompLabPreToolUse } from '../../recomp-lab/hooks/pre-tool-use.mjs';
 import { processPreToolUse as processCacheGuardPreToolUse } from '../../inbox-and-cache-guard/hooks/pre-tool-use.mjs';
 import {
+  processAgyGuardCommand,
+  processAgyGuardRead,
+} from '../../inbox-and-cache-guard/lib/agy_guard.mjs';
+import {
   canPrependBridgeRefresh,
   hasCarbonLoopSetup,
   isLsBridgeAlive,
@@ -32,11 +36,24 @@ export function processPreToolUse(payload = {}, options = {}) {
   if (!toolName) return { decision: 'allow' };
 
   if (toolName === 'read_file' || toolName === 'view_file') {
+    let mediaOut = { decision: 'allow' };
     try {
-      return processMediaSlimPreToolUse(payload, options.mediaConfig);
+      mediaOut = processMediaSlimPreToolUse(payload, options.mediaConfig) || { decision: 'allow' };
     } catch {
-      return { decision: 'allow' };
+      mediaOut = { decision: 'allow' };
     }
+    if (mediaOut.overwrite && Object.keys(mediaOut.overwrite).length > 0) {
+      return mediaOut;
+    }
+    try {
+      const guardOut = processAgyGuardRead(payload, options.guardOptions);
+      if (guardOut && (guardOut.overwrite || guardOut.reason || guardOut.decision !== 'allow')) {
+        return guardOut;
+      }
+    } catch {
+      // fail open
+    }
+    return mediaOut;
   }
 
   if (toolName === 'invoke_subagent' || toolName === 'swarm') {
@@ -84,6 +101,7 @@ export function processPreToolUse(payload = {}, options = {}) {
     runStep(processModelRouterPreToolUse, options.routerConfig);
     runStep(processRecompLabPreToolUse, options.recompOptions);
     runStep(processCacheGuardPreToolUse, options.cacheOptions);
+    runStep(processAgyGuardCommand, options.guardOptions);
 
     const out = { decision };
     if (reasons.length > 0) out.reason = reasons.join(' | ');

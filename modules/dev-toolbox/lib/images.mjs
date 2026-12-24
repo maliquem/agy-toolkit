@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolvePythonBin } from '../../shared/python.mjs';
+import { tryCallEngineSync } from '../../shared/agy-engine-client.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const IMG_HELPER = path.resolve(__dirname, '..', 'bin', 'img_helper.py');
@@ -49,8 +50,7 @@ export function imgInspect(args = {}) {
   if (region !== undefined && !(Array.isArray(region) && region.length === 4 && region.every(Number.isInteger))) {
     throw new Error('`region` deve ser [x, y, largura, altura] em pixels inteiros.');
   }
-  return runImgHelper({
-    op: 'inspect',
+  const payload = {
     paths,
     compareTo: args.compareTo ? assertAbsolutePath(args.compareTo, 'compareTo') : null,
     tol: Number.isFinite(tolNum) && tolNum >= 0 && tolNum <= 255 ? Math.trunc(tolNum) : 16,
@@ -59,7 +59,13 @@ export function imgInspect(args = {}) {
     colors: Math.max(0, Math.min(32, Math.trunc(Number(args.colors) || 0))),
     saveTo: args.saveTo ? assertAbsolutePath(args.saveTo, 'saveTo') : null,
     maxEdge: Math.max(0, Math.trunc(Number(args.maxEdge) || 0)),
-  });
+  };
+  const eng = tryCallEngineSync('img_inspect', payload, 20_000);
+  if (eng.used) {
+    if (!eng.ok) throw eng.error;
+    return eng.result;
+  }
+  return runImgHelper({ op: 'inspect', ...payload });
 }
 
 export function imgContactSheet(args = {}) {
@@ -72,8 +78,7 @@ export function imgContactSheet(args = {}) {
     ? assertAbsolutePath(args.outputPath, 'outputPath')
     : path.join(os.tmpdir(), `agy-contact-sheet-${crypto.randomUUID().slice(0, 8)}.png`);
 
-  return runImgHelper({
-    op: 'contact_sheet',
+  const payload = {
     paths,
     outputPath,
     cols: args.cols,
@@ -81,5 +86,11 @@ export function imgContactSheet(args = {}) {
     maxWidth: args.maxWidth,
     labels: args.labels !== false,
     checkerboard: args.checkerboard !== false,
-  });
+  };
+  const eng = tryCallEngineSync('img_contact_sheet', payload, 20_000);
+  if (eng.used) {
+    if (!eng.ok) throw eng.error;
+    return eng.result;
+  }
+  return runImgHelper({ op: 'contact_sheet', ...payload });
 }

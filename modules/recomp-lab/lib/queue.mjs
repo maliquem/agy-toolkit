@@ -44,6 +44,7 @@ export function isPerfMeasurementJob(job = {}) {
   const cmd = String(job.cmd ?? job.Cmd ?? job.command ?? '');
   return (
     /(?:^|[\\/\s"'])medir\.py(?:\s|["']|$)/i.test(cmd) ||
+    /(?:^|[\\/\s"'])agy-engine(?:\.exe)?\s+lab-measure\b/i.test(cmd) ||
     /(?:^|[\\/\s"'])preparo-medicao\.ps1\b[\s\S]*(?:-Acao\s+executar\b|\s--(?:\s|$))/i.test(cmd) ||
     /(?:^|[\\/\s"'])perfhelper(?:\.exe)?\s+(?:profile|compare|sweep|plan|hitches|run)\b/i.test(cmd)
   );
@@ -1617,10 +1618,21 @@ function inspectSingleSegment(rawSeg, psVars = new Map()) {
     return null;
   }
 
+  if (binBase === 'agy-engine') {
+    if (!rest || hasHelpOrVersionFlag(rest)) return null;
+    if (/^lab-measure\b/i.test(rest)) {
+      return { tipo: 'Medição', peso: QUEUE_CAPACITY, tool: 'agy-engine lab-measure', gpu: true };
+    }
+    if (/^lab-smoke\b/i.test(rest) && !/\bfechar\b/i.test(rest)) {
+      return { tipo: 'Jogo', peso: 2, tool: 'agy-engine lab-smoke', gpu: true };
+    }
+    return null;
+  }
+
   // Direct compiled test/recomp/game executables (e.g. build/.../ps2x_tests.exe, target/debug/prisma.exe --test-...)
   const looksLikePath = /[\\/]/.test(binRaw) || /\.exe$/i.test(binRaw);
   if (looksLikePath && !hasHelpOrVersionFlag(rest)) {
-    if (binBase === 'agy-vision' || binBase === 'agy-probe' || binBase === 'ripwire') return null;
+    if (binBase === 'agy-vision' || binBase === 'agy-probe' || binBase === 'ripwire' || binBase === 'agy-engine') return null;
     const inBuildOut = /(?:^|[\\/])(?:build[^\\/]*|out|target[\\/](?:debug|release))[\\/]/i.test(binRaw);
     const isHeavyExeName = /(?:^|[_-])(?:tests?|bench|smoke|recomp)(?:$|[_-])/i.test(binBase);
     const hasTestFlags = /--test-(?:page|shot|w|h|en)\b/i.test(rest);

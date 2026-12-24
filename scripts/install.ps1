@@ -12,6 +12,7 @@ Options / Opções:
   -RemoveLegacy          Remove the 8 legacy split plugins (alias: -RemoverLegados).
   -ApplyConfigs          Safely merge/apply config templates with backups (alias: -AplicarConfigs).
   -WithOrchestrator      Clone/register Agy-gemini-orchestrator for Carbon Loop (alias: -InstalarOrquestrador).
+  -LegacyExternalTools   Also install legacy external ai-memory / rtk / Ponytail / ripwire tools (retired by native agy-engine + built-in checklists).
   -Yes                   Non-interactive mode (accept defaults without prompting; alias: -NaoInterativo).
 #>
 param(
@@ -35,6 +36,8 @@ param(
 
     [Alias('InstalarOrquestrador')]
     [switch]$WithOrchestrator,
+
+    [switch]$LegacyExternalTools,
 
     [Alias('NaoInterativo', 'NonInteractive')]
     [switch]$Yes
@@ -315,12 +318,109 @@ function Test-CommandExists([string]$Cmd, [string[]]$ArgsList = @('--version')) 
     }
 }
 
+function Resolve-AgyEngineExe {
+    $candidates = @(
+        (Join-Path $RepoRoot 'native\agy-engine\target\release\agy-engine.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\agy-engine\agy-engine.exe'),
+        (Join-Path $HOME '.cargo\bin\agy-engine.exe')
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+    }
+    $cmd = Get-Command agy-engine -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source) { return $cmd.Source }
+    return ''
+}
+
+function Copy-AgyEngineSafe([string]$SourceExe, [string]$DestExe) {
+    if ($SourceExe -ieq $DestExe) { return $true }
+    $destDir = Split-Path -Parent $DestExe
+    New-Item -ItemType Directory -Force $destDir | Out-Null
+
+    if (Test-Path -LiteralPath $DestExe) {
+        try {
+            $srcTime = (Get-Item -LiteralPath $SourceExe).LastWriteTimeUtc
+            $dstTime = (Get-Item -LiteralPath $DestExe).LastWriteTimeUtc
+            $srcLen = (Get-Item -LiteralPath $SourceExe).Length
+            $dstLen = (Get-Item -LiteralPath $DestExe).Length
+            if ($dstTime -ge $srcTime -and $dstLen -eq $srcLen) {
+                return $true
+            }
+        } catch {}
+    }
+
+    # Best-effort cleanup of stale .old* backups left by previous lock-safe swaps
+    Get-ChildItem -LiteralPath $destDir -Filter "$(Split-Path -Leaf $DestExe).old*" -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+
+    try {
+        Copy-Item -LiteralPath $SourceExe -Destination $DestExe -Force -ErrorAction Stop
+        return $true
+    } catch {
+        # Zero-downtime NTFS swap: rename locked binary aside without killing live MCP servers/workers
+        try {
+            $oldPath = "$DestExe.old.$PID"
+            Remove-Item -LiteralPath $oldPath -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $DestExe) {
+                Move-Item -LiteralPath $DestExe -Destination $oldPath -Force -ErrorAction Stop
+            }
+            Copy-Item -LiteralPath $SourceExe -Destination $DestExe -Force -ErrorAction Stop
+            return $true
+        } catch {
+            Write-Warning "[install] Could not replace $DestExe (binary in use): $($_.Exception.Message)"
+            return $false
+        }
+    }
+}
+
+function Install-AgyEngineNative {
+    $engineToml = Join-Path $RepoRoot 'native\agy-engine\Cargo.toml'
+    $releaseExe = Join-Path $RepoRoot 'native\agy-engine\target\release\agy-engine.exe'
+    $destProgramsDir = Join-Path $env:LOCALAPPDATA 'Programs\agy-engine'
+    $destProgramsExe = Join-Path $destProgramsDir 'agy-engine.exe'
+    $cargoBinDir = Join-Path $HOME '.cargo\bin'
+    $destCargoExe = Join-Path $cargoBinDir 'agy-engine.exe'
+
+    if (-not (Test-Path -LiteralPath $releaseExe) -and (Test-Path -LiteralPath $engineToml)) {
+        $cargoCmdObj = Get-Command cargo -ErrorAction SilentlyContinue
+        $cargoCmd = if ($cargoCmdObj) { $cargoCmdObj.Source } else {
+            $ch = Join-Path $HOME '.cargo\bin\cargo.exe'
+            if (Test-Path -LiteralPath $ch) { $ch } else { $null }
+        }
+        if ($cargoCmd) {
+            Write-Host "[install] $(T 'InstallingDep' @('agy-engine (native)'))" -ForegroundColor Cyan
+            try {
+                & $cargoCmd build --release --manifest-path $engineToml -j 2
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning "[install] $(T 'DepFailed' @('agy-engine (native)', "cargo exit $LASTEXITCODE"))"
+                }
+            } catch {
+                Write-Warning "[install] $(T 'DepFailed' @('agy-engine (native)', $_.Exception.Message))"
+            }
+        }
+    }
+
+    $srcExe = if (Test-Path -LiteralPath $releaseExe) { $releaseExe } else { Resolve-AgyEngineExe }
+    if (-not $srcExe) { return $false }
+
+    $okProg = Copy-AgyEngineSafe $srcExe $destProgramsExe
+    if (Test-Path -LiteralPath $cargoBinDir) {
+        $null = Copy-AgyEngineSafe $srcExe $destCargoExe
+    }
+    Add-ToUserPath $destProgramsDir
+    if ($okProg) {
+        Write-Host "[install] $(T 'DepInstalled' @('agy-engine (native)'))" -ForegroundColor Green
+    }
+    return $okProg
+}
+
 function Get-DependencyStatus {
     $localApp = $env:LOCALAPPDATA
-    $rgOk = (Test-CommandExists 'rg') -or (Test-Path (Join-Path $localApp 'Microsoft\WinGet\Links\rg.exe'))
-    $fdOk = (Test-CommandExists 'fd') -or (Test-Path (Join-Path $localApp 'Microsoft\WinGet\Links\fd.exe'))
+    $agyEngineOk = [bool](Resolve-AgyEngineExe)
+    $rgOk = $agyEngineOk -or (Test-CommandExists 'rg') -or (Test-Path (Join-Path $localApp 'Microsoft\WinGet\Links\rg.exe'))
+    $fdOk = $agyEngineOk -or (Test-CommandExists 'fd') -or (Test-Path (Join-Path $localApp 'Microsoft\WinGet\Links\fd.exe'))
 
-    $ffmpegOk = Test-CommandExists 'ffmpeg' @('-version')
+    $ffmpegOk = $agyEngineOk -or (Test-CommandExists 'ffmpeg' @('-version'))
     if (-not $ffmpegOk) {
         $wgPkgs = Join-Path $localApp 'Microsoft\WinGet\Packages'
         if (Test-Path $wgPkgs) {
@@ -331,18 +431,21 @@ function Get-DependencyStatus {
         }
     }
 
-    $pillowOk = $false
-    $pyExe = Resolve-PythonExe
-    if ($pyExe) {
-        try {
-            $null = & $pyExe -I -c "import PIL" 2>&1
-            if ($LASTEXITCODE -eq 0) { $pillowOk = $true }
-        } catch {}
+    $pillowOk = $agyEngineOk
+    if (-not $pillowOk) {
+        $pyExe = Resolve-PythonExe
+        if ($pyExe) {
+            try {
+                $null = & $pyExe -I -c "import PIL" 2>&1
+                if ($LASTEXITCODE -eq 0) { $pillowOk = $true }
+            } catch {}
+        }
     }
 
-    $ripwireOk = (Test-Path (Join-Path $localApp 'Programs\ripwire\ripwire.exe')) -or
-                 (Test-Path (Join-Path $HOME '.cargo\bin\ripwire.exe')) -or
-                 (Test-CommandExists 'ripwire')
+    $externalRipwireOk = (Test-Path (Join-Path $localApp 'Programs\ripwire\ripwire.exe')) -or
+                         (Test-Path (Join-Path $HOME '.cargo\bin\ripwire.exe')) -or
+                         (Test-CommandExists 'ripwire')
+    $ripwireOk = if ($LegacyExternalTools) { $externalRipwireOk } else { ($agyEngineOk -or $externalRipwireOk) }
 
     $agyVisionOk = (Test-Path (Join-Path $localApp 'Programs\agy-vision\agy-vision.exe')) -or
                    (Test-Path (Join-Path $HOME '.cargo\bin\agy-vision.exe')) -or
@@ -357,6 +460,7 @@ function Get-DependencyStatus {
             if ($ss -and ($ss | Where-Object { $_.type -eq 'command' })) { $aiMemHooksOk = $true }
         } catch {}
     }
+    $aiMemOk = if ($LegacyExternalTools) { $aiMemHooksOk } else { ($agyEngineOk -or $aiMemHooksOk) }
 
     $rtkBinOk = (Test-Path (Join-Path $localApp 'Programs\rtk\rtk.exe')) -or (Test-CommandExists 'rtk')
     $rtkCfgOk = $false
@@ -365,24 +469,34 @@ function Get-DependencyStatus {
         $txt = Get-Content -LiteralPath $rtkToml -Raw
         if ($txt -match 'exclude_commands\s*=\s*\[[^\]]*["'']ls["'']') { $rtkCfgOk = $true }
     }
+    $rtkOk = if ($LegacyExternalTools) { ($rtkBinOk -and $rtkCfgOk) } else { ($agyEngineOk -or ($rtkBinOk -and $rtkCfgOk)) }
 
+    $builtinPonytailOk = (
+        (Test-Path -LiteralPath (Join-Path $TargetDir 'skills\analise\references\ponytail-review.md')) -or
+        (Test-Path -LiteralPath (Join-Path $RepoRoot 'skills\analise\references\ponytail-review.md'))
+    ) -and (
+        (Test-Path -LiteralPath (Join-Path $TargetDir 'skills\auditoria\references\ponytail-audit.md')) -or
+        (Test-Path -LiteralPath (Join-Path $RepoRoot 'skills\auditoria\references\ponytail-audit.md'))
+    )
     $ponytailDir = Join-Path $PluginsDir 'ponytail'
     $ponytailCfg = Join-Path $env:APPDATA 'ponytail\config.json'
-    $ponytailOk = (Test-Path -LiteralPath (Join-Path $ponytailDir 'skills\ponytail-review\SKILL.md')) -and
-                  (Test-Path -LiteralPath (Join-Path $ponytailDir 'skills\ponytail-audit\SKILL.md')) -and
-                  (Test-Path -LiteralPath (Join-Path $ponytailDir 'rules\AGENTS.md')) -and
-                  (Test-Path -LiteralPath $ponytailCfg)
+    $externalPonytailOk = (Test-Path -LiteralPath (Join-Path $ponytailDir 'skills\ponytail-review\SKILL.md')) -and
+                          (Test-Path -LiteralPath (Join-Path $ponytailDir 'skills\ponytail-audit\SKILL.md')) -and
+                          (Test-Path -LiteralPath (Join-Path $ponytailDir 'rules\AGENTS.md')) -and
+                          (Test-Path -LiteralPath $ponytailCfg)
+    $ponytailOk = if ($LegacyExternalTools) { $externalPonytailOk } else { ($builtinPonytailOk -or $externalPonytailOk) }
 
     return @(
-        [pscustomobject]@{ Id = 'rg';        Label = 'ripgrep (rg)';         Ok = $rgOk }
-        [pscustomobject]@{ Id = 'fd';        Label = 'fd-find (fd)';         Ok = $fdOk }
-        [pscustomobject]@{ Id = 'ffmpeg';    Label = 'ffmpeg';               Ok = $ffmpegOk }
-        [pscustomobject]@{ Id = 'pillow';    Label = 'Python + Pillow';      Ok = $pillowOk }
-        [pscustomobject]@{ Id = 'ripwire';    Label = 'ripwire';             Ok = $ripwireOk }
-        [pscustomobject]@{ Id = 'agy-vision'; Label = 'agy-vision (QA MCP)'; Ok = $agyVisionOk }
-        [pscustomobject]@{ Id = 'ai-memory'; Label = 'ai-memory hooks';      Ok = $aiMemHooksOk }
-        [pscustomobject]@{ Id = 'rtk';       Label = 'rtk + config';         Ok = ($rtkBinOk -and $rtkCfgOk) }
-        [pscustomobject]@{ Id = 'ponytail';  Label = 'Ponytail (Full mode)'; Ok = $ponytailOk }
+        [pscustomobject]@{ Id = 'agy-engine'; Label = 'agy-engine (native)';    Ok = $agyEngineOk }
+        [pscustomobject]@{ Id = 'rg';         Label = 'ripgrep (rg)';           Ok = $rgOk }
+        [pscustomobject]@{ Id = 'fd';         Label = 'fd-find (fd)';           Ok = $fdOk }
+        [pscustomobject]@{ Id = 'ffmpeg';     Label = 'ffmpeg';                 Ok = $ffmpegOk }
+        [pscustomobject]@{ Id = 'pillow';     Label = 'Python + Pillow';        Ok = $pillowOk }
+        [pscustomobject]@{ Id = 'ripwire';    Label = 'agy-code / ripwire';     Ok = $ripwireOk }
+        [pscustomobject]@{ Id = 'agy-vision'; Label = 'agy-vision (QA MCP)';    Ok = $agyVisionOk }
+        [pscustomobject]@{ Id = 'ai-memory';  Label = 'agy-memory / ai-memory'; Ok = $aiMemOk }
+        [pscustomobject]@{ Id = 'rtk';        Label = 'agy-slim / rtk';         Ok = $rtkOk }
+        [pscustomobject]@{ Id = 'ponytail';   Label = 'review checklists';      Ok = $ponytailOk }
     )
 }
 
@@ -482,11 +596,17 @@ function Install-MissingDependencies($Deps) {
     $missingIds = @($Deps | Where-Object { -not $_.Ok } | ForEach-Object { $_.Id })
     if ($missingIds.Count -eq 0) { return }
 
-    if ($missingIds -contains 'rg')     { $null = Install-WingetPackage 'BurntSushi.ripgrep.MSVC' 'ripgrep (rg)' }
-    if ($missingIds -contains 'fd')     { $null = Install-WingetPackage 'sharkdp.fd' 'fd-find (fd)' }
-    if ($missingIds -contains 'ffmpeg') { $null = Install-WingetPackage 'Gyan.FFmpeg' 'ffmpeg' }
+    if ($missingIds -contains 'agy-engine') {
+        $null = Install-AgyEngineNative
+    }
 
-    if ($missingIds -contains 'pillow') {
+    $engineReadyNow = [bool](Resolve-AgyEngineExe)
+
+    if (-not $engineReadyNow -and ($missingIds -contains 'rg'))     { $null = Install-WingetPackage 'BurntSushi.ripgrep.MSVC' 'ripgrep (rg)' }
+    if (-not $engineReadyNow -and ($missingIds -contains 'fd'))     { $null = Install-WingetPackage 'sharkdp.fd' 'fd-find (fd)' }
+    if (-not $engineReadyNow -and ($missingIds -contains 'ffmpeg')) { $null = Install-WingetPackage 'Gyan.FFmpeg' 'ffmpeg' }
+
+    if (-not $engineReadyNow -and ($missingIds -contains 'pillow')) {
         $pyExe = Resolve-PythonExe
         if (-not $pyExe) {
             $null = Install-WingetPackage 'Python.Python.3.12' 'Python 3.12'
@@ -514,7 +634,7 @@ function Install-MissingDependencies($Deps) {
         }
     }
 
-    if ($missingIds -contains 'ripwire') {
+    if (($LegacyExternalTools -or (-not $engineReadyNow)) -and ($missingIds -contains 'ripwire')) {
         $null = Install-GitHubZipBinary 'redhat-et/ripwire' 'windows.*(x86_64|x64).*\.zip$' 'ripwire.exe' (Join-Path $env:LOCALAPPDATA 'Programs\ripwire') 'ripwire'
     }
 
@@ -554,7 +674,7 @@ function Install-MissingDependencies($Deps) {
         }
     }
 
-    if ($missingIds -contains 'ai-memory') {
+    if (($LegacyExternalTools -or (-not $engineReadyNow)) -and ($missingIds -contains 'ai-memory')) {
         $aiExe = Join-Path $env:LOCALAPPDATA 'Programs\ai-memory\ai-memory.exe'
         $aiCmd = if (Test-Path -LiteralPath $aiExe) { $aiExe } else {
             $aiCmdObj = Get-Command ai-memory -ErrorAction SilentlyContinue
@@ -578,7 +698,7 @@ function Install-MissingDependencies($Deps) {
         }
     }
 
-    if ($missingIds -contains 'rtk') {
+    if (($LegacyExternalTools -or (-not $engineReadyNow)) -and ($missingIds -contains 'rtk')) {
         $rtkExe = Join-Path $env:LOCALAPPDATA 'Programs\rtk\rtk.exe'
         $rtkCmd = if (Test-Path -LiteralPath $rtkExe) { $rtkExe } else {
             $rtkCmdObj = Get-Command rtk -ErrorAction SilentlyContinue
@@ -602,7 +722,7 @@ function Install-MissingDependencies($Deps) {
         Ensure-RtkConfig
     }
 
-    if ($missingIds -contains 'ponytail') {
+    if ($LegacyExternalTools -and ($missingIds -contains 'ponytail')) {
         $ponytailDir = Join-Path $PluginsDir 'ponytail'
         if (-not (Test-Path -LiteralPath (Join-Path $ponytailDir 'skills\ponytail-review\SKILL.md'))) {
             if (Get-Command agy -ErrorAction SilentlyContinue) {
@@ -813,6 +933,12 @@ if (-not $InstallDepsOnly) {
         }
     }
 
+    # Sync newer native agy-engine.exe whenever a release build is present in the repo
+    $repoReleaseExe = Join-Path $RepoRoot 'native\agy-engine\target\release\agy-engine.exe'
+    if (Test-Path -LiteralPath $repoReleaseExe) {
+        $null = Install-AgyEngineNative
+    }
+
     if ($AplicarConfigs) {
         $guardDest = Join-Path $ConfigDir 'agy-guard.json'
         $guardSrc = Join-Path $RepoRoot 'config-templates\agy-guard.json'
@@ -820,8 +946,12 @@ if (-not $InstallDepsOnly) {
             Backup-FileIfExists $guardDest
             Copy-Item -LiteralPath $guardSrc -Destination $guardDest -Force
         }
-        Merge-AiMemoryHooksTemplate
-        Ensure-RtkConfig
+        if ($LegacyExternalTools) {
+            Merge-AiMemoryHooksTemplate
+        }
+        if ($LegacyExternalTools -or (Test-Path -LiteralPath (Join-Path $env:APPDATA 'rtk\config.toml'))) {
+            Ensure-RtkConfig
+        }
         Write-Host "[install] $(T 'ConfigsApplied')"
     }
 

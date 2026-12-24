@@ -6,6 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { acquireQueueSlot, getFilaDir, inferJobWeightAndType, isPerfMeasurementJob, readQueueSnapshot } from './queue.mjs';
 import { spawnWithJobPriority } from '../../shared/priority.mjs';
 import { resolvePowerShellBin } from '../../shared/ps_resolve.mjs';
+import { resolveAgyEngineBin, tryCallEngineSync } from '../../shared/agy-engine-client.mjs';
 
 export { getFilaDir };
 
@@ -14,6 +15,22 @@ export function getScriptsDir() {
 }
 
 const BUNDLED_DIR = path.join(import.meta.dirname, '..', 'scripts');
+
+function hasUserScriptOverride(name) {
+  const scriptsDir = path.resolve(getScriptsDir());
+  const bundledDir = path.resolve(BUNDLED_DIR);
+  const sameDir =
+    process.platform === 'win32'
+      ? scriptsDir.toLowerCase() === bundledDir.toLowerCase()
+      : scriptsDir === bundledDir;
+  if (sameDir) return false;
+  return fs.existsSync(path.join(scriptsDir, name));
+}
+
+function resolveNativeLabEngine(scriptName) {
+  if (hasUserScriptOverride(scriptName)) return '';
+  return resolveAgyEngineBin();
+}
 
 // A script of the same name in the user's folder wins over the one shipped here.
 function resolveScript(name, bundledDir = BUNDLED_DIR) {
@@ -218,8 +235,28 @@ export function buildFilaCommandArgs({ name, ambiente = 'auto', peso, tipo, sozi
 
 const ZERO_ERROR_SUMMARY_RE = /\b(?:0\s+(?:errors?|failed|failures?|tests?\s+failed)|(?:errors?|failed|failures?)\s*[:=]\s*0)\b/i;
 
-export function parseDirectBuildOutput(rawText) {
-  const lines = String(rawText || '').split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
+export function parseDirectBuildOutput(rawText, opts = {}) {
+  const text = String(rawText || '');
+  const eng = tryCallEngineSync('slim_output', {
+    text,
+    command: opts.command || undefined,
+    exitCode: Number.isInteger(opts.exitCode) ? opts.exitCode : undefined,
+    maxChars: 2400,
+  });
+  if (eng.used && eng.ok && eng.result) {
+    const r = eng.result;
+    return {
+      totalLines: Number(r.rawLines || 0),
+      errors: Array.isArray(r.errors) ? r.errors.slice(0, 20) : [],
+      warnings: Array.isArray(r.warnings) ? r.warnings.slice(0, 10) : [],
+      tail: Array.isArray(r.tail) ? r.tail.slice(-25) : [],
+      slimSummary: typeof r.slimText === 'string' ? r.slimText : '',
+      savedBytes: Number(r.savedBytes || 0),
+      compressionRatio: Number(r.compressionRatio || 1),
+    };
+  }
+
+  const lines = text.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
   const errors = [];
   const warnings = [];
   const seenErr = new Set();
@@ -281,13 +318,13 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
   fs.mkdirSync(logDir, { recursive: true });
   const logPath = path.join(logDir, `build-${crypto.randomUUID().slice(0, 8)}.log`);
   fs.writeFileSync(logPath, combined, 'utf8');
-  const parsed = parseDirectBuildOutput(combined);
+  const parsed = parseDirectBuildOutput(combined, { command: fullCmd, exitCode: run.exitCode });
   const errors = [...parsed.errors];
   if (!run.ok && errors.length === 0) {
     if (run.errorMessage) errors.push(run.errorMessage);
     else if (parsed.tail.length) errors.push(...parsed.tail.slice(-5));
   }
-  return {
+  const out = {
     ok: run.ok,
     exitCode: run.exitCode,
     timedOut: run.timedOut,
@@ -303,6 +340,8 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
     warnings: parsed.warnings,
     tail: parsed.tail.slice(-20),
   };
+  if (parsed.slimSummary) out.slimSummary = parsed.slimSummary;
+  return out;
 }
 
 export async function buildAndTest(args = {}, runtimeOpts = {}) {
@@ -405,15 +444,30 @@ export function buildGameSmokeArgs(args = {}, { checkExists = false } = {}) {
     throw new Error('Informe ao menos um passo em `steps` (ex: ["esperar 120", "foto out.png"]).');
   }
 
+  const savesAbs = args.savesDir ? assertAbsDir(args.savesDir, 'savesDir') : '';
   const pyArgs = ['-I', getJogoScript(), '--porta', String(porta), 'roteiro', exe, ...steps];
   if (args.som) pyArgs.push('--som');
   if (args.renderer) pyArgs.push('--renderer', String(args.renderer));
-  if (args.savesDir) pyArgs.push('--saves', assertAbsDir(args.savesDir, 'savesDir'));
-  return { porta, exe, pyArgs };
+  if (savesAbs) pyArgs.push('--saves', savesAbs);
+
+  const nativeBin = resolveNativeLabEngine('jogo.py');
+  const nativeArgs = ['lab-smoke', '--porta', String(porta), 'roteiro', exe, ...steps];
+  if (args.som) nativeArgs.push('--som');
+  if (args.renderer) nativeArgs.push('--renderer', String(args.renderer));
+  if (savesAbs) nativeArgs.push('--saves', savesAbs);
+
+  return {
+    porta,
+    exe,
+    pyArgs,
+    runnerExe: nativeBin || 'python',
+    runnerArgs: nativeBin ? nativeArgs : pyArgs,
+    nativeEngine: Boolean(nativeBin),
+  };
 }
 
 export async function gameSmoke(args = {}, runtimeOpts = {}) {
-  const { porta, exe, pyArgs } = buildGameSmokeArgs(args, { checkExists: true });
+  const { porta, exe, runnerExe, runnerArgs, nativeEngine } = buildGameSmokeArgs(args, { checkExists: true });
   const cwd = args.cwd ? assertAbsDir(args.cwd, 'cwd') : path.dirname(exe);
   const diffTol = Math.trunc(parseFiniteNum(args.diffTol, 16, 'diffTol', 0, 255));
   const diffLimPct = parseFiniteNum(args.diffLimPct, 0.1, 'diffLimPct', 0, 100);
@@ -428,8 +482,8 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
       tipo: 'Jogo',
       peso: 2,
       resumo: false,
-      command: 'python',
-      args: pyArgs,
+      command: runnerExe,
+      args: runnerArgs,
     });
     const psBin = resolvePowerShellBin();
     if (!psBin) throw new Error('PowerShell executable not found (pwsh/powershell.exe).');
@@ -440,12 +494,12 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
       tipo: 'Jogo',
       peso: 2,
       gpu: true,
-      cmd: `python ${pyArgs.join(' ')}`,
+      cmd: `${runnerExe} ${runnerArgs.join(' ')}`,
       waitTimeoutMs: timeoutMs,
       signal: runtimeOpts.signal,
     });
     try {
-      run = await runSpawnAsync('python', pyArgs, {
+      run = await runSpawnAsync(runnerExe, runnerArgs, {
         cwd,
         timeout: timeoutMs,
         signal: runtimeOpts.signal,
@@ -458,7 +512,11 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
 
   // Only an interrupted run leaves a game behind; after a plain error the port may belong to another session's run.
   if (run.timedOut || run.exitCode === 130) {
-    await runSpawnAsync('python', ['-I', getJogoScript(), '--porta', String(porta), 'fechar'], { cwd, timeout: 10_000 });
+    if (nativeEngine) {
+      await runSpawnAsync(runnerExe, ['lab-smoke', '--porta', String(porta), 'fechar'], { cwd, timeout: 10_000 });
+    } else {
+      await runSpawnAsync('python', ['-I', getJogoScript(), '--porta', String(porta), 'fechar'], { cwd, timeout: 10_000 });
+    }
   }
 
   const tail = [run.stdout, run.stderr].filter(Boolean).join('\n').trim().split(/\r?\n/).slice(-20);
@@ -469,28 +527,69 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
   let goldenCompare = null;
   let previewPath = null;
   const captureExists = Boolean(capturePath && fs.existsSync(capturePath));
+  const useNativeImage = Boolean(resolveNativeLabEngine('imagem.py'));
 
   if (captureExists) {
     const prevOut = path.join(os.tmpdir(), `recomp-smoke-${crypto.randomUUID().slice(0, 8)}.png`);
-    const red = await runSpawnAsync('python', ['-I', getImagemScript(), 'reduzir', capturePath, prevOut, '--max', String(previewMax)], {
-      cwd,
-      timeout: 15_000,
-    });
-    if (red.ok && fs.existsSync(prevOut)) previewPath = prevOut;
+    let previewDone = false;
+    if (useNativeImage) {
+      const eng = tryCallEngineSync(
+        'lab_image',
+        { action: 'reduzir', entrada: capturePath, saida: prevOut, max: previewMax },
+        15_000,
+      );
+      if (eng.used) {
+        previewDone = true;
+        if (eng.ok && fs.existsSync(prevOut)) previewPath = prevOut;
+      }
+    }
+    if (!previewDone) {
+      const red = await runSpawnAsync('python', ['-I', getImagemScript(), 'reduzir', capturePath, prevOut, '--max', String(previewMax)], {
+        cwd,
+        timeout: 15_000,
+      });
+      if (red.ok && fs.existsSync(prevOut)) previewPath = prevOut;
+    }
 
     if (args.goldenPng) {
       const golden = path.resolve(String(args.goldenPng));
       const diffOut = path.join(os.tmpdir(), `recomp-diff-${crypto.randomUUID().slice(0, 8)}.png`);
-      const cmp = await runSpawnAsync(
-        'python',
-        ['-I', getImagemScript(), 'comparar', capturePath, golden, '--tol', String(diffTol), '--limiar', String(diffLimPct), '--dif', diffOut],
-        { cwd, timeout: 15_000 },
-      );
-      goldenCompare = {
-        passed: cmp.ok,
-        summary: [cmp.stdout, cmp.stderr].filter(Boolean).join(' ').trim(),
-        diffImage: fs.existsSync(diffOut) ? diffOut : null,
-      };
+      let cmpDone = false;
+      if (useNativeImage) {
+        const eng = tryCallEngineSync(
+          'lab_image',
+          { action: 'comparar', atual: capturePath, referencia: golden, tol: diffTol, limiar: diffLimPct, dif: diffOut },
+          15_000,
+        );
+        if (eng.used) {
+          cmpDone = true;
+          if (eng.ok && eng.result) {
+            goldenCompare = {
+              passed: Boolean(eng.result.passed),
+              summary: String(eng.result.summary || ''),
+              diffImage: fs.existsSync(diffOut) ? diffOut : null,
+            };
+          } else {
+            goldenCompare = {
+              passed: false,
+              summary: String(eng.error?.message || 'erro ao comparar imagens'),
+              diffImage: null,
+            };
+          }
+        }
+      }
+      if (!cmpDone) {
+        const cmp = await runSpawnAsync(
+          'python',
+          ['-I', getImagemScript(), 'comparar', capturePath, golden, '--tol', String(diffTol), '--limiar', String(diffLimPct), '--dif', diffOut],
+          { cwd, timeout: 15_000 },
+        );
+        goldenCompare = {
+          passed: cmp.ok,
+          summary: [cmp.stdout, cmp.stderr].filter(Boolean).join(' ').trim(),
+          diffImage: fs.existsSync(diffOut) ? diffOut : null,
+        };
+      }
     }
   } else if (args.goldenPng) {
     goldenCompare = {
@@ -517,19 +616,24 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
 export function buildPerfInvocationArgs(args = {}, jsonPath) {
   const n = Math.trunc(parseFiniteNum(args.n, 10, 'n', 1, 200));
   const aquecer = Math.trunc(parseFiniteNum(args.aquecer, 1, 'aquecer', 0, 50));
-  const medirArgs = ['-I', getMedirScript(), '-n', String(n), '--aquecer', String(aquecer), '--json', jsonPath];
-  if (args.regex) medirArgs.push('--regex', String(args.regex));
-  if (args.pegar) medirArgs.push('--pegar', String(args.pegar));
-  if (args.maiorMelhor) medirArgs.push('--maior-melhor');
-  if (args.cwd) medirArgs.push('--cwd', path.resolve(String(args.cwd)));
+  const measureFlags = ['-n', String(n), '--aquecer', String(aquecer), '--json', jsonPath];
+  if (args.regex) measureFlags.push('--regex', String(args.regex));
+  if (args.pegar) measureFlags.push('--pegar', String(args.pegar));
+  if (args.maiorMelhor) measureFlags.push('--maior-melhor');
+  if (args.cwd) measureFlags.push('--cwd', path.resolve(String(args.cwd)));
 
   if (args.cmdA && args.cmdB) {
-    medirArgs.push('--a', String(args.cmdA), '--b', String(args.cmdB));
+    measureFlags.push('--a', String(args.cmdA), '--b', String(args.cmdB));
   } else if (Array.isArray(args.command) && args.command.length > 0) {
-    medirArgs.push('--', ...args.command.map(String));
+    measureFlags.push('--', ...args.command.map(String));
   } else {
     throw new Error('Informe `cmdA` + `cmdB` (comparação A/B) ou `command` (array de comando único).');
   }
+
+  const medirArgs = ['-I', getMedirScript(), ...measureFlags];
+  const nativeBin = resolveNativeLabEngine('medir.py');
+  const perfCmdExe = nativeBin || 'python';
+  const perfCmdArgs = nativeBin ? ['lab-measure', ...measureFlags] : medirArgs;
 
   const filaArgs = [
     '-NoProfile',
@@ -540,13 +644,13 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
     '-Sozinho',
     '-Tipo',
     'Medição',
-    'python',
-    ...medirArgs,
+    perfCmdExe,
+    ...perfCmdArgs,
   ];
 
   const psBin = resolvePowerShellBin() || 'pwsh';
   if (args.skipPreflight === true) {
-    return { exe: psBin, argv: filaArgs, preflightUsed: false, medirArgs };
+    return { exe: psBin, argv: filaArgs, preflightUsed: false, medirArgs, perfCmdExe, perfCmdArgs, nativeEngine: Boolean(nativeBin) };
   }
 
   const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 30, 'janelaSegundos', 5, 3600));
@@ -562,7 +666,7 @@ export function buildPerfInvocationArgs(args = {}, jsonPath) {
     psBin,
     ...filaArgs,
   ];
-  return { exe: psBin, argv: preparoArgs, preflightUsed: true, medirArgs };
+  return { exe: psBin, argv: preparoArgs, preflightUsed: true, medirArgs, perfCmdExe, perfCmdArgs, nativeEngine: Boolean(nativeBin) };
 }
 
 export async function perfRun(args = {}, runtimeOpts = {}) {
@@ -574,7 +678,7 @@ export async function perfRun(args = {}, runtimeOpts = {}) {
     : path.join(outDir, `medir-${crypto.randomUUID().slice(0, 8)}.json`);
   const logPath = jsonPath.replace(/\.json$/i, '.log');
 
-  const { exe, argv, preflightUsed, medirArgs } = buildPerfInvocationArgs({ ...args, cwd }, jsonPath);
+  const { exe, argv, preflightUsed, perfCmdExe, perfCmdArgs } = buildPerfInvocationArgs({ ...args, cwd }, jsonPath);
   const timeoutMs = parseFiniteNum(args.timeoutSec, 1800, 'timeoutSec', 15, 3600) * 1000;
   let run;
   if (fs.existsSync(getFilaScript())) {
@@ -584,7 +688,7 @@ export async function perfRun(args = {}, runtimeOpts = {}) {
       nome: args.name || 'perf-run',
       tipo: 'Medição',
       sozinho: true,
-      cmd: `python ${medirArgs.join(' ')}`,
+      cmd: `${perfCmdExe} ${perfCmdArgs.join(' ')}`,
       waitTimeoutMs: timeoutMs,
       signal: runtimeOpts.signal,
     });
@@ -593,11 +697,11 @@ export async function perfRun(args = {}, runtimeOpts = {}) {
         const janela = Math.trunc(parseFiniteNum(args.janelaSegundos, 30, 'janelaSegundos', 5, 3600));
         run = await runSpawnAsync(
           exe,
-          ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'executar', '-JanelaSegundos', String(janela), '--', 'python', ...medirArgs],
+          ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'executar', '-JanelaSegundos', String(janela), '--', perfCmdExe, ...perfCmdArgs],
           { cwd, timeout: timeoutMs, signal: runtimeOpts.signal, perf: true, onSpawn: (pid) => slot.setChildPid(pid) },
         );
       } else {
-        run = await runSpawnAsync('python', medirArgs, {
+        run = await runSpawnAsync(perfCmdExe, perfCmdArgs, {
           cwd,
           perf: true,
           timeout: timeoutMs,

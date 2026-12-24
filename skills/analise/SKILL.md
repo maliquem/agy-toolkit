@@ -17,7 +17,7 @@ Aceita opcionalmente `<base>` (commit/ref base) como argumento.
   - **Modo Pós-sessão / Worktree (`git status --porcelain` não vazio):** materializar `git diff HEAD` (excluindo ruído abaixo) + conteúdo dos arquivos novos relevantes não rastreados (`git ls-files --others --exclude-standard`, excluindo lockfiles/build/artefatos não relacionados) em `<Artifact Directory Path>/scratch/analise-diff.patch` (ou usar o patch já gerado pelo orquestrador), junto do `git diff --stat HEAD` e lista dos arquivos novos.
   - **Modo Pós-commit / Pré-merge (árvore limpa):** definir `<base>..HEAD` conforme acima e gravar o diff limpo em `<Artifact Directory Path>/scratch/analise-diff.patch` junto do `git diff --stat <base>..HEAD`. Se o diff estiver vazio → avisar em 1 linha e parar.
 - **Exclusões de ruído no diff:** `:(exclude)*lock*`, `:(exclude)build*`, `:(exclude)target`, `:(exclude)_deps`, `:(exclude)vendor`, `:(exclude)third_party`, código gerado e binários.
-- **Pré-check determinístico (`agy-toolkit_code` / `ripwire`):** quando o repositório for suportado, rodar `quality_delta`, `affected` (nos arquivos alterados) e `doc_drift`; anexar a saída **bruta** (sem interpretações nem desculpas da sessão).
+- **Pré-check determinístico (`agy-toolkit_tools/review_diff` + `agy-toolkit_code` / `agy-code`):** rodar `agy-toolkit_tools/review_diff` sobre o repositório (escaneia hazards no diff, símbolos exportados alterados, callers externos afetados e arquivos sem teste em <20 ms) e `agy-toolkit_code` (`agy-code`: `diff_callers`, `quality_delta`, `affected`, `doc_drift`, `ffi_bridge`); anexar a saída **bruta** (sem interpretações nem desculpas da sessão).
 - **Pedido original da usuária:** copiar literal, sem resumir.
 - **Linguagens e Superfície Visual/L10N no diff** (`git diff --name-only` + arquivos novos relevantes no modo worktree):
   - `.rs` → `rust.md`; `.c`/`.h` → `c.md`; `.cpp`/`.hpp`/`.cc`/`.cxx` → `cpp.md`; `.js`/`.mjs`/`.cjs`/`.ts`/`.tsx` → `js-ts.md`; `.py` → `python.md`; `.ps1`/`.psm1` → `powershell.md`.
@@ -41,7 +41,7 @@ Diff salvo em: <Artifact Directory Path>/scratch/analise-diff.patch
 Resumo de arquivos (--stat):
 <saída de git diff --stat + arquivos novos se worktree>
 
-Pré-check ripwire (saída bruta, se disponível):
+Pré-check determinístico (`review_diff` + `ripwire` se disponível, saída bruta):
 <saída bruta ou "não aplicável">
 
 Pedido original dela:
@@ -49,8 +49,8 @@ Pedido original dela:
 
 Instruções:
 1. Leia antes ~/.gemini/config/plugins/agy-toolkit/skills/analise/references/guias/AVISOS.md e os guias das linguagens tocadas (<lista em .../references/guias/>). Se ~/.claude/pacotes/guias-revisao/ existir na máquina, leia-o também como complemento.
-2. Siga a skill ponytail-review (~/.gemini/config/plugins/ponytail/skills/ponytail-review/SKILL.md; fallback se ausente: ~/.gemini/config/plugins/agy-toolkit/skills/analise/references/ponytail-review.md) sobre o diff salvo e o código conectado (leia arquivos ao redor, callers e testes — não só as linhas +/- do diff).
-3. Use o pré-check ripwire (se presente) como pista verificável no código real.
+2. Siga o checklist nativo ~/.gemini/config/plugins/agy-toolkit/skills/analise/references/ponytail-review.md sobre o diff salvo e o código conectado (leia arquivos ao redor, callers e testes — não só as linhas +/- do diff).
+3. Use o pré-check determinístico (`review_diff` / `ripwire`, se presente) como pista verificável no código real.
 4. Regras: só leitura (não altere arquivos/git, não rode build, não abra subagentes nem chame /analise). Comentário `shortcut:` ou `ponytail:` NÃO dispensa atalhos de baixo rigor/qualidade (ex.: MVP ingênuo, blend linear com ghosting, polling lento) — só dispensa um ponto se houver restrição comprovada de hardware, API ou ambiente externo que torne a alternativa superior inviável e o limite declarado ainda não estiver ultrapassado. Todo achado exige `arquivo::função` (ou `arquivo:linha`), severidade (`Must`/`Should`/`Nice`) e caso concreto de falha — sem gosto pessoal nem preocupações vagas.
 5. Saída:
    - Se 0 pontos nas três partes: responda apenas `APROVADO — 0 pontos` (ou `APPROVED — 0 findings` em inglês) + 1 linha com o que foi conferido.

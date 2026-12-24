@@ -36,7 +36,7 @@ const SYNC_TOP_FILES = Object.freeze([
   'README.pt-BR.md',
 ]);
 
-const IGNORED_SYNC_NAMES = new Set(['.git', 'node_modules', '__pycache__', '.pytest_cache']);
+const IGNORED_SYNC_NAMES = new Set(['.git', 'node_modules', '__pycache__', '.pytest_cache', 'target']);
 
 let cachedStatus = null;
 let cachedAt = 0;

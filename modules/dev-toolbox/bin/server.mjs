@@ -4,8 +4,10 @@ import { binInspect } from '../lib/binary.mjs';
 import { dataQuery } from '../lib/data.mjs';
 import { imgContactSheet, imgInspect } from '../lib/images.mjs';
 import { quickOutline, readSlices } from '../lib/outline.mjs';
+import { reviewDiff } from '../lib/review.mjs';
 import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
+import { slimOutput } from '../lib/slim.mjs';
 import { logActivity } from '../../shared/activity.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
 
@@ -47,6 +49,16 @@ function summarizeToolActivity(name, args, data) {
   }
   if (name === 'read_session_clean') {
     return `${isEn ? 'Session' : 'Sessão'} ${String(args.conversationId || '').replace(/^conversation:\/\//, '').slice(0, 8)} (${args.mode || 'summary'})`;
+  }
+  if (name === 'slim_output') {
+    const ratio = data?.compressionRatio ? `${data.compressionRatio}x` : '1x';
+    const errs = Array.isArray(data?.errors) ? data.errors.length : 0;
+    return `${data?.rawLines ?? 0} → ${data?.slimLines ?? 0} ${isEn ? 'lines' : 'linhas'} (${ratio} · ${errs} err)`;
+  }
+  if (name === 'review_diff') {
+    const h = Array.isArray(data?.hazards) ? data.hazards.length : 0;
+    const f = Array.isArray(data?.filesChanged) ? data.filesChanged.length : 0;
+    return `${data?.mode || 'diff'} · ${f} ${isEn ? 'file(s)' : 'arquivo(s)'} · ${h} hazard(s)`;
   }
   return name;
 }
@@ -295,6 +307,35 @@ const TOOLS = [
       required: ['conversationId'],
     },
   },
+  {
+    name: 'slim_output',
+    description:
+      'Native structural distiller (`agy-slim`) for Cargo/rustc, Clang/MSVC/CMake/Ninja/CTest, Node TAP, Git, and PowerShell outputs: deduplicates repeated multi-TU header/compiler errors with (xN) counts and strips progress noise while preserving 100% of unique errors and failing tests (with spillPath when raw exceeds budget).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Raw command/build/test stdout+stderr text to distill.' },
+        command: { type: 'string', description: 'Optional command string hint (e.g., "cargo test", "cmake --build").' },
+        exitCode: { type: 'integer', description: 'Optional process exit code.' },
+        maxChars: { type: 'integer', description: 'Max UTF-8 chars for slimText (500..65536, default 12000).' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'review_diff',
+    description:
+      'Native deterministic pre-`/analise` diff auditor (`agy-review-gate`): scans worktree/range/commit diffs for concrete hazards (Rust/C++/JS/TS/Python/PowerShell), finds external callers of changed exported symbols via warm directory cache, and flags modified source files missing test coverage (<6KB JSON).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: { type: 'string', description: 'Absolute path to Git repository root.' },
+        baseRef: { type: 'string', description: 'Optional base git ref (e.g., "main", "HEAD~3") to diff `<baseRef>..HEAD`.' },
+        maxFindings: { type: 'integer', description: 'Maximum hazard findings returned (1..60, default 30).' },
+      },
+      required: ['cwd'],
+    },
+  },
 ];
 
 // Hosts with native search (Claude) list only the tools they lack.
@@ -327,7 +368,7 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'dev-toolbox', version: '1.0.0' },
+        serverInfo: { name: 'dev-toolbox', version: '2.0.0' },
       });
     } else if (method === 'notifications/initialized') {
       // no-op
@@ -350,6 +391,8 @@ rl.on('line', async (line) => {
         else if (name === 'data_query') data = dataQuery(args);
         else if (name === 'bin_inspect') data = binInspect(args);
         else if (name === 'read_session_clean') data = await readSessionClean(args);
+        else if (name === 'slim_output') data = slimOutput(args);
+        else if (name === 'review_diff') data = reviewDiff(args);
         else throw new Error(`Unknown tool: ${name}`);
       } catch (err) {
         logActivity({

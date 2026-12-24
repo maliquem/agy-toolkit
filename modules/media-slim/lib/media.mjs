@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { tryCallEngineSync } from '../../shared/agy-engine-client.mjs';
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp']);
 export const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.mkv']);
@@ -248,9 +249,35 @@ function buildFfmpegArgs(inputPath, outputPath, kind, outExt, maxEdge) {
 }
 
 export function compressToFile(inputPath, outputPath, { kind, outExt, maxEdge = 1280, timeoutMs = 12_000 }) {
+  const normExt = String(outExt || '').toLowerCase();
+  const explicitFfmpegOverride = Boolean(String(process.env.MEDIA_SLIM_FFMPEG || '').trim());
+  // Pure-Rust image-webp encodes lossless VP8L only; prefer ffmpeg lossy libwebp when available to avoid inflating lossy WebPs
+  const preferFfmpegForLossyWebp = kind === 'image' && normExt === '.webp' && Boolean(resolveFfmpegBin());
+  const engineSupported =
+    !explicitFfmpegOverride &&
+    !preferFfmpegForLossyWebp &&
+    ((kind === 'image' && IMAGE_EXTS.has(normExt)) || (kind === 'audio' && normExt === '.wav'));
+
+  if (engineSupported) {
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    const eng = tryCallEngineSync(
+      'media_compress',
+      { inputPath, outputPath, kind, outExt: normExt, maxEdge },
+      timeoutMs,
+    );
+    if (eng.used && eng.ok && eng.result?.ok && eng.result.size > 0) {
+      return { ok: true, size: eng.result.size };
+    }
+    try {
+      fs.rmSync(outputPath, { force: true });
+    } catch {
+      // ignore cleanup before fallback
+    }
+  }
+
   const ffmpeg = resolveFfmpegBin();
   if (!ffmpeg) return { ok: false, reason: 'ffmpeg_missing' };
-  const args = buildFfmpegArgs(inputPath, outputPath, kind, outExt, maxEdge);
+  const args = buildFfmpegArgs(inputPath, outputPath, kind, normExt, maxEdge);
   if (!args) return { ok: false, reason: 'unsupported_ext' };
 
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });

@@ -18,7 +18,7 @@
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/modules/shared/ripwire-launcher.mjs",
         "--mcp",
-        "--mcp-tools=for,find_symbol,find_referencing_symbols,fetch_body,impact,affected,slice,edit_check,quality_delta,doc_drift,batch"
+        "--mcp-tools=for,find_symbol,find_referencing_symbols,fetch_body,impact,affected,slice,edit_check,quality_delta,doc_drift,batch,ffi_bridge,recomp_symbol_map,diff_callers"
       ]
     },
     "perfhelper": {
@@ -39,6 +39,12 @@
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/modules/shared/agy-probe-launcher.mjs",
         "mcp"
+      ]
+    },
+    "memory": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/modules/shared/agy-memory-launcher.mjs"
       ]
     }
   }

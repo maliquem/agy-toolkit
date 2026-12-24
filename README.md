@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.3.0-3b82f6?style=flat-square" alt="Version 1.3.0" />
+  <img src="https://img.shields.io/badge/version-2.0.0-3b82f6?style=flat-square" alt="Version 2.0.0" />
   <img src="https://img.shields.io/badge/platform-Windows-0ea5e9?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
@@ -67,7 +67,7 @@ Switch seamlessly between **PT** and **EN** from the header toggle. When any dep
 
 ## Complete Feature Set
 
-AGY Toolkit unifies **6 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **11 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
+AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **11 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
 
 ### 1. Live Monitor MCP App (`modules/dashboard/` → `agy-toolkit_router/abrir_monitor`)
 - **Bilingual (`EN` / `PT-BR`)**: Header **PT | EN** switch + `Auto` mode persisted in `~/.gemini/config/agy-toolkit.json` and shared with `abrir-windows`.
@@ -114,18 +114,26 @@ AGY Toolkit unifies **6 MCP servers**, **6 lifecycle hooks** (including `Session
 | :--- | :--- |
 | `queue_status` | Instant read of `%LOCALAPPDATA%\fila-build` points, running/waiting jobs, and history. With `jobId`, waits for a long job and returns its result. |
 | `build_and_test` | Executes builds/tests via `fila-build.ps1 -Resumo`, returning lean JSON (unique errors, warnings, tail, log path) with guaranteed process-tree termination on timeout. After 150 s, this tool, `game_smoke` and `perf_run` answer with a `jobId` and keep running, so the client's 3-minute call limit no longer kills the build. |
-| `game_smoke` | Runs a script (`esperar 120`, `apertar start`, `foto shot.png`) on a hidden, muted psxrecomp (PS1) or PS2Recomp game through `jogo.py`, with an optional golden diff; port `4370` is refused. PS1 games need `PSX_DEBUG_TOOLS=ON` and play on a temporary copy of the saves; PS2Recomp games use their real memory card. |
-| `perf_run` | Chains `preparo-medicao.ps1` (30 s clean CPU/GPU window + power plan + GPU clock lock) + `fila-build.ps1 -Sozinho` + `medir.py`, guaranteeing power/GPU restoration on exit or timeout. |
+| `game_smoke` | Runs a script (`esperar 120`, `apertar start`, `foto shot.png`) on a hidden, muted psxrecomp (PS1) or PS2Recomp game via native `agy-engine v1.0.0` (`lab-smoke` + `lab_image`, falling back to bundled `jogo.py`/`imagem.py` on user override or `AGY_ENGINE_DISABLE=1`), with optional golden diff; port `4370` is refused. PS1 games need `PSX_DEBUG_TOOLS=ON` and play on a temporary copy of the saves; PS2Recomp games use their real memory card. |
+| `perf_run` | Chains `preparo-medicao.ps1` (30 s clean CPU/GPU window + power plan + GPU clock lock) + `fila-build.ps1 -Sozinho` + native `agy-engine v1.0.0` (`lab-measure`: exact small-sample Mann-Whitney U DP, paired ABAB Wilcoxon signed-rank `wilcoxon_p`, and Hodges-Lehmann shift, with `medir.py` fallback on user override or `AGY_ENGINE_DISABLE=1`), guaranteeing power/GPU restoration on exit or timeout. |
 
 **Low priority:** everything the queue starts runs at `BelowNormal`, and the agents are lowered too when a session starts, so the PC stays usable at 100% CPU. Measurements (`sozinho`, type `Medição`) stay at normal priority. `scripts/pc-leve.ps1` lowers what is already running; `-Normal` undoes it.
 
-### 8. Portable `ripwire` Code Intelligence (`modules/shared/ripwire-launcher.mjs` → `agy-toolkit_code`)
-- Lean 11-tool C++/Rust MCP server (`for`, `find_symbol`, `find_referencing_symbols`, `fetch_body`, `impact`, `affected`, `slice`, `edit_check`, `quality_delta`, `doc_drift`, `batch`).
-- Automatically locates `ripwire.exe` via `RIPWIRE_BIN`, `%LOCALAPPDATA%\Programs\ripwire`, Cargo, WinGet, or `PATH` — zero hardcoded paths or usernames.
+### 8. Native Polyglot `agy-code` Intelligence (`modules/shared/ripwire-launcher.mjs` → `agy-toolkit_code`)
+- Pure-Rust zero-`cc` 14-tool polyglot MCP server inside `agy-engine mcp-code` (`for`, `find_symbol`, `find_referencing_symbols`, `fetch_body`, `impact`, `affected`, `slice`, `edit_check`, `quality_delta`, `doc_drift`, `batch`, plus `ffi_bridge`, `recomp_symbol_map`, and `diff_callers`) across 8 language families (Rust, C/C++, JS/TS, Python, PowerShell, WGSL/HLSL/GLSL shaders, GDScript, and PS1/PS2 recomp symbol tables/TOML overlays) with incremental persistent disk + warm memory cache.
+- Routes automatically to `agy-engine` by default, with legacy `ripwire.exe` fallback via `RIPWIRE_FORCE_LEGACY=1`, `AGY_ENGINE_DISABLE=1`, or explicit `RIPWIRE_BIN`.
+
+### 8b. Native Dual-Hemisphere `agy-memory` (`modules/shared/agy-memory-launcher.mjs` → `agy-toolkit_memory`)
+- Pure-Rust zero-`cc` 9-tool dual-hemisphere memory MCP server inside `agy-engine mcp-memory` (`memory_search`, `memory_zoom`, `memory_timeline`, `memory_about`, `memory_vaccine`, `memory_inbox`, `memory_message_pop`, `memory_message_send`, `memory_stats`), retiring external `ai-memory.exe` and its `:49374` HTTP/SQLite daemon.
+- **Episodic hemisphere**: incremental watermarked readers for Antigravity transcripts, Carbon Loop `state.json`, and Claude Code logs; Refusal Shield; 768-bit 1-bit `POPCNT` Hamming shortlist + 256-entry byte LUT asymmetric reranking + BM25 RRF; isolated lanes (`transcript`, `tool`, `document`, `procedural`); `since_top` decision chains; `leanReply` byte-budget token sculptor; `Repeats` cross-session cluster detection; and in-process `memory_about` coupling to `agy-code`.
+- **Procedural hemisphere**: typed cross-project inbox with one-time non-destructive migration from legacy `memory.sqlite`, error-signature → verified-fix vaccines, and KV-cache-safe `SessionStart` checkpoint facts.
 
 ### 9. Portable `agy-vision` Deterministic QA (`modules/shared/agy-vision-launcher.mjs` → `agy-toolkit_vision`)
 - 10-tool deterministic video, audio, and localization QA MCP server (`av_check_dump`, `av_run_scene`, `av_run_batch`, `av_suite_status`, `av_diff_golden`, `av_promote_golden`, `av_build_gallery`, `av_check_l10n`, `av_plan_l10n`, `av_ocr_status`) auditing `--qa-dump` captures (`.rqabuf` intermediate GPU buffers, IEEE Float32 pre-clamp `.wav`, and `manifest.json`) and `.png` localization captures with dynamic PaddleOCR ONNX, `L10N_*` rules, `gametrans` integration (`insert_qa_vision` + pre-`xdelta` gate), 2×2 diagnostic boards (`diag_<RULE_ID>.png`), and a `qa_ledger.redb` anti-shortcut gate — complementing lightweight `img_inspect`/`img_contact_sheet` PNG checks.
 - Automatically picks the newest (`mtime`) `agy-vision.exe` across local installs (`%LOCALAPPDATA%\Programs\agy-vision`, Cargo, WinGet) and the sibling `agy-vision` release build (`AGY_VISION_BIN` overrides; falls back to `PATH`).
+
+### 9b. Native Focusless `agy-probe v0.2.0` + `agy-desktop` (`modules/shared/agy-probe-launcher.mjs` → `agy-toolkit_probe`)
+- 5-tool native Rust Win32 inspection & focusless UI Automation MCP server (`probe_binary`, `probe_run`, `probe_window`, plus `probe_ui_tree` and `probe_ui_act`): inspects and operates native Windows apps without stealing focus or writing plaintext snapshots to disk (in-memory `@s<snap>:e<id>` ring buffer, automatic `PrintWindow` + `agy-vision` GPU fallback, built-in `POLICY_DENIED` guard).
 
 ### 10. 11 Built-In Workflow Skills (`skills/`)
 | Skill | Workflow |
@@ -165,7 +173,7 @@ On **first-time installation**, `scripts/install.ps1` inspects every dependency 
 | **Pillow (`PIL`)** | `dev-toolbox` (`img_inspect`, `img_contact_sheet`) | `python -m pip install --upgrade --use-feature=truststore pillow` (with fallback) | [python-pillow.org](https://python-pillow.org/) |
 | **ripwire** | `agy-toolkit_code` (C++/Rust symbol & impact MCP) | Latest GitHub Release + SHA-256 → `%LOCALAPPDATA%\Programs\ripwire` | [redhat-et/ripwire](https://github.com/redhat-et/ripwire) |
 | **agy-vision (QA MCP)** | `agy-toolkit_vision` (deterministic `.rqabuf` + Float32 DSP QA MCP) | `cargo install` from sibling `agy-vision` checkout or GitHub (`-j 2 --locked`, with release fallback) | [maliquem/agy-vision](https://github.com/maliquem/agy-vision) |
-| **ai-memory** | `inbox-and-cache-guard` + Live Monitor Inbox + `hooks.json` | Latest GitHub Release + SHA-256 + `ai-memory setup --agent antigravity-cli` | [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory) |
+| **agy-memory (`ai-memory` retired)** | `agy-toolkit_memory` + `inbox-and-cache-guard` + Live Monitor Inbox | Native inside `agy-engine` (legacy external `ai-memory.exe` only with `-LegacyExternalTools`) | Native `agy-engine` |
 | **RTK (Rust Token Killer)** | Shell output compaction hooks + `%APPDATA%\rtk\config.toml` | Latest GitHub Release + SHA-256 + `rtk init -g --agent antigravity` | [rtk-ai/rtk](https://github.com/rtk-ai/rtk) |
 | **Ponytail (Full mode)** | `analise` (`ponytail-review`) & `auditoria` (`ponytail-audit`) skills | `agy plugin install https://github.com/DietrichGebert/ponytail` + Full mode rules | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) |
 

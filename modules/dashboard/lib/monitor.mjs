@@ -30,10 +30,11 @@ import { resolvePythonBin } from '../../shared/python.mjs';
 import { resolvePwshBin as resolveSharedPwshBin } from '../../shared/ps_resolve.mjs';
 import { resolveAgyVisionBin } from '../../shared/agy-vision-launcher.mjs';
 import { resolveAgyProbeBin } from '../../shared/agy-probe-launcher.mjs';
+import { resolveAgyEngineBin, tryCallEngineSync } from '../../shared/agy-engine-client.mjs';
 import { DEFAULT_CONFIG as MEDIA_DEFAULTS } from '../../media-slim/lib/media.mjs';
 import { DEFAULT_USER_CONFIG as ROUTER_DEFAULTS, normalizeRouterTier } from '../../model-router/lib/catalog.mjs';
 import { DEFAULT_CONFIG as CACHE_DEFAULTS } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
-import { getDefaultAiMemoryDbPath } from '../../inbox-and-cache-guard/lib/inbox.mjs';
+import { getDefaultAiMemoryDbPath, normalizeRepoPath, syncLegacyAiMemoryInbox } from '../../inbox-and-cache-guard/lib/inbox.mjs';
 import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
 import { isResourceOverloaded, resolveResourceThresholds, sampleSystemMetricsAsync } from '../../recomp-lab/lib/queue.mjs';
 import { getRuntimeActivity } from './runtime.mjs';
@@ -508,13 +509,40 @@ export async function getPowerAndPerfStatus(force = false) {
   return { activePlan, activeGuid, perfActive, perfState };
 }
 
-export function getAllPendingInbox(dbPath = getDefaultAiMemoryDbPath()) {
-  if (!dbPath || !fs.existsSync(dbPath)) {
+export function getAllPendingInbox(dbPath = undefined) {
+  const defaultDb = getDefaultAiMemoryDbPath();
+  const hasExplicitCustomDb =
+    dbPath !== undefined &&
+    dbPath !== null &&
+    String(dbPath).trim() !== '' &&
+    normalizeRepoPath(dbPath) !== normalizeRepoPath(defaultDb);
+
+  if (!hasExplicitCustomDb) {
+    syncLegacyAiMemoryInbox(defaultDb);
+    const nativeRes = tryCallEngineSync(
+      'memory_op',
+      {
+        tool: 'memory_inbox',
+        arguments: { action: 'list', state: 'pending', limit: 15 },
+      },
+      1500,
+    );
+    if (nativeRes.used && nativeRes.ok && nativeRes.result) {
+      return {
+        available: true,
+        count: Number(nativeRes.result.count || 0),
+        items: Array.isArray(nativeRes.result.items) ? nativeRes.result.items : [],
+      };
+    }
+  }
+
+  const targetDb = hasExplicitCustomDb ? dbPath : defaultDb;
+  if (!targetDb || !fs.existsSync(targetDb)) {
     return { available: false, count: 0, items: [] };
   }
   let db;
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true });
+    db = new DatabaseSync(targetDb, { readOnly: true });
     try {
       db.exec('PRAGMA busy_timeout = 250');
     } catch {
@@ -809,19 +837,70 @@ export async function getSystemHealth(force = false) {
   ]);
   const agyVision = resolveAgyVisionBin({ bypassCache: force });
   const agyProbe = resolveAgyProbeBin({ bypassCache: force });
+  const agyEngine = resolveAgyEngineBin({ bypassCache: force });
   const aiMem = checkAiMemoryHooks();
   const rtk = checkRtkConfig();
 
   cachedHealth = [
-    { id: 'rg', label: 'ripgrep (rg)', ok: Boolean(rg), detailCode: rg ? 'ready' : 'missing', detail: rg ? 'Pronto' : 'Não encontrado' },
-    { id: 'fd', label: 'fd-find (fd)', ok: Boolean(fd), detailCode: fd ? 'ready' : 'missing', detail: fd ? 'Pronto' : 'Não encontrado' },
-    { id: 'ripwire', label: 'ripwire', ok: Boolean(ripwire), detailCode: ripwire ? 'ripwire_ready' : 'missing', detail: ripwire ? 'MCP enxuto (11 tools)' : 'Ausente' },
+    {
+      id: 'rg',
+      label: 'ripgrep (rg)',
+      ok: Boolean(rg || agyEngine),
+      detailCode: rg ? 'ready' : agyEngine ? 'agy_engine_ready' : 'missing',
+      detail: agyEngine ? (rg ? 'agy-engine + rg' : 'agy-engine') : rg ? 'Pronto' : 'Não encontrado',
+    },
+    {
+      id: 'fd',
+      label: 'fd-find (fd)',
+      ok: Boolean(fd || agyEngine),
+      detailCode: fd ? 'ready' : agyEngine ? 'agy_engine_ready' : 'missing',
+      detail: agyEngine ? (fd ? 'agy-engine + fd' : 'agy-engine') : fd ? 'Pronto' : 'Não encontrado',
+    },
+    {
+      id: 'ripwire',
+      label: 'ripwire',
+      ok: Boolean(agyEngine || ripwire),
+      detailCode: agyEngine ? 'agy_code_ready' : ripwire ? 'ripwire_ready' : 'missing',
+      detail: agyEngine
+        ? ripwire
+          ? 'agy-code (14 tools) + ripwire'
+          : 'agy-code (14 tools)'
+        : ripwire
+          ? 'MCP enxuto (11 tools)'
+          : 'Ausente',
+    },
     { id: 'agy-vision', label: 'agy-vision', ok: Boolean(agyVision), detailCode: agyVision ? 'ready' : 'missing', detail: agyVision ? 'Pronto' : 'Ausente' },
-    { id: 'agy-probe', label: 'agy-probe', ok: Boolean(agyProbe), detailCode: agyProbe ? 'ready' : 'missing', detail: agyProbe ? 'Pronto' : 'Ausente' },
-    { id: 'ffmpeg', label: 'ffmpeg', ok: Boolean(ffmpeg), detailCode: ffmpeg ? 'ready' : 'missing', detail: ffmpeg ? 'Pronto' : 'Não encontrado' },
-    { id: 'pillow', label: 'Python + Pillow', ok: pillow.ok, detailCode: pillow.detailCode, detail: pillow.detail },
-    { id: 'ai-memory', label: 'ai-memory hooks', ok: aiMem.ok, detailCode: aiMem.detailCode, detail: aiMem.detail },
-    { id: 'rtk', label: 'rtk config', ok: rtk.ok, detailCode: rtk.detailCode, detail: rtk.detail },
+    { id: 'agy-probe', label: 'agy-probe', ok: Boolean(agyProbe), detailCode: agyProbe ? 'ready' : 'missing', detail: agyProbe ? 'agy-probe + agy-desktop (5 tools)' : 'Ausente' },
+    {
+      id: 'ffmpeg',
+      label: 'ffmpeg',
+      ok: Boolean(ffmpeg || agyEngine),
+      detailCode: ffmpeg ? 'ready' : agyEngine ? 'agy_engine_ready' : 'missing',
+      detail: ffmpeg ? (agyEngine ? 'agy-engine + ffmpeg' : 'Pronto') : agyEngine ? 'agy-engine (img/WAV)' : 'Não encontrado',
+    },
+    {
+      id: 'pillow',
+      label: 'Python + Pillow',
+      ok: Boolean(pillow.ok || agyEngine),
+      detailCode: pillow.ok ? pillow.detailCode : agyEngine ? 'agy_engine_ready' : pillow.detailCode,
+      detail: pillow.ok ? (agyEngine ? `${pillow.detail} + agy-engine` : pillow.detail) : agyEngine ? 'agy-engine' : pillow.detail,
+    },
+    {
+      id: 'ai-memory',
+      label: 'agy-memory / inbox',
+      ok: Boolean(agyEngine || aiMem.ok),
+      detailCode: agyEngine ? 'agy_memory_ready' : aiMem.detailCode,
+      detail: agyEngine
+        ? (aiMem.ok ? 'agy-memory (9 tools) + legacy hooks' : 'agy-memory (9 tools)')
+        : aiMem.detail,
+    },
+    {
+      id: 'rtk',
+      label: 'rtk config',
+      ok: Boolean(rtk.ok || agyEngine),
+      detailCode: rtk.ok ? rtk.detailCode : agyEngine ? 'agy_engine_ready' : rtk.detailCode,
+      detail: rtk.ok ? (agyEngine ? 'agy-engine + rtk' : rtk.detail) : agyEngine ? 'agy-engine' : rtk.detail,
+    },
   ];
   cachedHealthAt = now;
   return cachedHealth;
@@ -903,7 +982,7 @@ export function launchDepsInstaller(langPref) {
 }
 
 export function buildDiagnosticsText(snap) {
-  let version = '1.3.0';
+  let version = '2.0.0';
   try {
     const pkg = readJsonObjSafe(path.join(PLUGIN_ROOT, 'plugin.json'));
     if (pkg.version) version = String(pkg.version);
@@ -980,6 +1059,7 @@ export function summarizeEvents(allEvents = []) {
     } else if (mod === 'cache-guard') {
       alertsCount += 1;
       cacheAlerts += 1;
+      savedBytes += Math.max(0, Number(e.savedBytes || 0));
     } else if (mod === 'inbox') {
       alertsCount += 1;
       inboxAlerts += 1;

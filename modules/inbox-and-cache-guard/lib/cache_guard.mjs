@@ -119,7 +119,7 @@ const FAST_HELP_OR_SELFTEST_RE =
   /(?:^|\s)(-Acao\s+(?:selftest|restaurar)|--selftest|--help|-h|--version)(?:\s|$)/i;
 
 export const LONG_WAIT_CMD_RE =
-  /\b(preparo-medicao\.ps1|medir\.py|(?:fila-build\.ps1|fila-exec\.mjs)\b.*(?:-Sozinho|--sozinho|\b(?:cargo|cmake|ctest|ninja|msbuild|medir\.py|preparo-medicao\.ps1)\b)|cargo(?:\.exe)?\s+(?:[-+]\S+\s+)*(?:build|b|test|t|bench|check|clippy)\b|cmake(?:\.exe)?\s+--build\b|ctest(?:\.exe)?\b|ninja(?:\.exe)?\b|msbuild(?:\.exe)?\b)/i;
+  /\b(preparo-medicao\.ps1|medir\.py|agy-engine(?:\.exe)?\s+lab-(?:measure|smoke)\b|(?:fila-build\.ps1|fila-exec\.mjs)\b.*(?:-Sozinho|--sozinho|\b(?:cargo|cmake|ctest|ninja|msbuild|medir\.py|agy-engine(?:\.exe)?\s+lab-(?:measure|smoke)|preparo-medicao\.ps1)\b)|cargo(?:\.exe)?\s+(?:[-+]\S+\s+)*(?:build|b|test|t|bench|check|clippy)\b|cmake(?:\.exe)?\s+--build\b|ctest(?:\.exe)?\b|ninja(?:\.exe)?\b|msbuild(?:\.exe)?\b)/i;
 
 /**
  * Decodes the inner shell command when `recomp-lab` wraps `run_command` via `fila-exec.mjs --cmd-b64 <base64>`.

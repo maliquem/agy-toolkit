@@ -227,3 +227,162 @@ test('6. Base64-wrapped recomp-lab commands trigger cache-guard and unified hook
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('7. Native agy-guard deduplicates repeated unchanged reads, overwrites with stub at hardLoopLimit, resets on edit, and warns on command loops', async () => {
+  const { processPreToolUse: unifiedPreToolUse } = await import('../../shared/hooks/pre-tool-use.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-guard-test-'));
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-guard-state-'));
+  const prevPluginData = process.env.PLUGIN_DATA;
+  const prevActivity = process.env.AGY_TOOLKIT_DISABLE_ACTIVITY;
+  process.env.PLUGIN_DATA = stateDir;
+  process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
+  try {
+    const bigFile = path.join(tmp, 'large.js');
+    fs.writeFileSync(bigFile, 'export const line = "hello world";\n'.repeat(900), 'utf8');
+    const stubDir = path.join(stateDir, 'stubs');
+    const statePath = path.join(stateDir, 'guard_state_conv_dup.json');
+    const guardOptions = {
+      statePath,
+      stubDir,
+      config: {
+        enabled: true,
+        duplicateReadWindowTurns: 12,
+        commandOverwrite: true,
+        loopWarnThreshold: 3,
+        hardLoopLimit: 4,
+      },
+    };
+
+    // Stateless read (no conversationId/transcriptPath) never triggers guard
+    const stateless1 = unifiedPreToolUse({ toolCall: { name: 'read_file', args: { Path: bigFile } } }, { guardOptions });
+    const stateless2 = unifiedPreToolUse({ toolCall: { name: 'read_file', args: { Path: bigFile } } }, { guardOptions });
+    assert.deepEqual(stateless1, { decision: 'allow' });
+    assert.deepEqual(stateless2, { decision: 'allow' });
+
+    const readPayload = {
+      conversationId: 'conv_dup',
+      cwd: tmp,
+      toolCall: { name: 'read_file', args: { Path: bigFile, StartLine: 1, EndLine: 200 } },
+    };
+
+    // 1st read: silent allow
+    const r1 = unifiedPreToolUse(readPayload, { guardOptions });
+    assert.equal(r1.decision, 'allow');
+    assert.equal(r1.reason, undefined);
+    assert.equal(r1.overwrite, undefined);
+
+    // 2nd & 3rd identical unchanged read: warn with [agy-guard]
+    const r2 = unifiedPreToolUse(readPayload, { guardOptions });
+    assert.equal(r2.decision, 'allow');
+    assert.match(r2.reason || '', /\[agy-guard\]/);
+    assert.equal(r2.overwrite, undefined);
+
+    const r3 = unifiedPreToolUse(readPayload, { guardOptions });
+    assert.equal(r3.decision, 'allow');
+    assert.match(r3.reason || '', /\[agy-guard\]/);
+    assert.equal(r3.overwrite, undefined);
+
+    // 4th identical unchanged read: overwrite Path with compact stub and reset StartLine/EndLine/ByteOffset!
+    const rangedPayload = {
+      conversationId: 'conv_ranged',
+      cwd: tmp,
+      toolCall: { name: 'read_file', args: { Path: bigFile, StartLine: 500, EndLine: 700, ByteOffset: 46080 } },
+    };
+    const rangedOpts = { ...guardOptions, statePath: path.join(stateDir, 'guard_state_ranged.json') };
+    assert.equal(unifiedPreToolUse(rangedPayload, { guardOptions: rangedOpts }).overwrite, undefined);
+    assert.equal(unifiedPreToolUse(rangedPayload, { guardOptions: rangedOpts }).overwrite, undefined);
+    assert.equal(unifiedPreToolUse(rangedPayload, { guardOptions: rangedOpts }).overwrite, undefined);
+    const r4Ranged = unifiedPreToolUse(rangedPayload, { guardOptions: rangedOpts });
+    assert.equal(r4Ranged.overwrite?.StartLine, 1, 'stub overwrite must reset StartLine to 1');
+    assert.equal(r4Ranged.overwrite?.EndLine, 10, 'stub overwrite must reset EndLine to 10');
+    assert.equal(r4Ranged.overwrite?.ByteOffset, 0, 'stub overwrite must reset ByteOffset to 0');
+
+    // Paginated non-text documents (PDF with DocumentOptions) must NEVER be replaced with a .txt stub
+    const pdfFile = path.join(tmp, 'manual.pdf');
+    fs.writeFileSync(pdfFile, '%PDF-1.4 dummy', 'utf8');
+    const pdfPayload = {
+      conversationId: 'conv_pdf',
+      cwd: tmp,
+      toolCall: { name: 'read_file', args: { Path: pdfFile, DocumentOptions: { StartPage: 1, EndPage: 10 } } },
+    };
+    for (let i = 0; i < 5; i++) {
+      assert.deepEqual(unifiedPreToolUse(pdfPayload, { guardOptions }), { decision: 'allow' });
+    }
+
+    // UTF-8 BOM agy-guard.json loads cleanly
+    const { loadGuardConfig } = await import('../lib/agy_guard.mjs');
+    const bomCfgDir = path.join(stateDir, 'bom-cfg');
+    fs.mkdirSync(bomCfgDir, { recursive: true });
+    fs.writeFileSync(path.join(bomCfgDir, 'agy-guard.json'), '\uFEFF{"hardLoopLimit":7,"enabled":true}', 'utf8');
+    const prevCfgDir = process.env.AGY_TOOLKIT_CONFIG_DIR;
+    process.env.AGY_TOOLKIT_CONFIG_DIR = bomCfgDir;
+    try {
+      assert.equal(loadGuardConfig().hardLoopLimit, 7);
+    } finally {
+      if (prevCfgDir === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+      else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfgDir;
+    }
+
+    const r4 = unifiedPreToolUse(readPayload, { guardOptions });
+    assert.equal(r4.decision, 'allow');
+    assert.ok(r4.overwrite?.Path && fs.existsSync(r4.overwrite.Path), 'expected stub file overwrite');
+    assert.equal(r4.overwrite?.StartLine, 1);
+    const stubContent = fs.readFileSync(r4.overwrite.Path, 'utf8');
+    assert.match(stubContent, /\[agy-guard\] large\.js/);
+    assert.ok(stubContent.length < 400, 'stub must be tiny');
+
+    // [force-read] bypasses guard completely
+    const forced = unifiedPreToolUse({ ...readPayload, lastUserInput: 're-read [force-read]' }, { guardOptions });
+    assert.deepEqual(forced, { decision: 'allow' });
+
+    // Edit file on disk -> resets counter and allows full read cleanly
+    const waitUntil = Date.now() + 25;
+    while (Date.now() < waitUntil) {
+      // NTFS mtime tick
+    }
+    fs.writeFileSync(bigFile, 'export const line = "updated";\n'.repeat(905), 'utf8');
+    const r5 = unifiedPreToolUse(readPayload, { guardOptions });
+    assert.equal(r5.decision, 'allow');
+    assert.equal(r5.reason, undefined);
+    assert.equal(r5.overwrite, undefined);
+
+    // Command loop guard: warns on 3rd consecutive identical command without workspace changes
+    const cmdPayload = {
+      conversationId: 'conv_cmd',
+      cwd: tmp,
+      toolCall: { name: 'run_command', args: { CommandLine: 'node --version' } },
+    };
+    const cmdGuardOpts = {
+      statePath: path.join(stateDir, 'guard_state_cmd.json'),
+      config: guardOptions.config,
+    };
+    assert.equal(unifiedPreToolUse(cmdPayload, { guardOptions: cmdGuardOpts }).reason, undefined);
+    assert.equal(unifiedPreToolUse(cmdPayload, { guardOptions: cmdGuardOpts }).reason, undefined);
+    const c3 = unifiedPreToolUse(cmdPayload, { guardOptions: cmdGuardOpts });
+    assert.equal(c3.decision, 'allow');
+    assert.match(c3.reason || '', /\[agy-guard\] Loop detectado/);
+
+    // Editing a deeply nested file at depth 4 in cwd breaks the loop streak
+    const deepDir = path.join(tmp, 'modules', 'dev-toolbox', 'lib');
+    fs.mkdirSync(deepDir, { recursive: true });
+    const deepFile = path.join(deepDir, 'nested.mjs');
+    fs.writeFileSync(deepFile, 'export const a = 1;\n', 'utf8');
+    assert.equal(unifiedPreToolUse(cmdPayload, { guardOptions: cmdGuardOpts }).reason, undefined);
+    assert.equal(unifiedPreToolUse(cmdPayload, { guardOptions: cmdGuardOpts }).reason, undefined);
+    assert.match(unifiedPreToolUse(cmdPayload, { guardOptions: cmdGuardOpts }).reason || '', /Loop detectado/);
+    const waitUntil2 = Date.now() + 25;
+    while (Date.now() < waitUntil2) {
+      // NTFS mtime tick
+    }
+    fs.writeFileSync(deepFile, 'export const a = 2;\n// edited at depth 4\n', 'utf8');
+    const c4 = unifiedPreToolUse(cmdPayload, { guardOptions: cmdGuardOpts });
+    assert.equal(c4.reason, undefined);
+  } finally {
+    if (prevPluginData === undefined) delete process.env.PLUGIN_DATA;
+    else process.env.PLUGIN_DATA = prevPluginData;
+    if (prevActivity === undefined) delete process.env.AGY_TOOLKIT_DISABLE_ACTIVITY;
+    else process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = prevActivity;
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});

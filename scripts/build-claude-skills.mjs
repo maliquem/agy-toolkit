@@ -10,7 +10,8 @@ const SUB_HAIKU = [/([Ss]ubagentes?) `(?:gemini-helium|gemini-4-hydrogen)`/g, '$
 
 export const SKILLS = {
   'agent-desktop': [
-    ['# agent-desktop 1.3.1 (instalação fixa)\n', '# agent-desktop 1.3.1 (instalação fixa)\n\nSe o exe abaixo não existir: avisar a usuária e usar o computer use do Claude (`mcp__computer-use__*`), sem baixar nada.\n'],
+    ['# agy-desktop via `agy-toolkit_probe` (`agy-probe` v0.2.0 — primário)\n', '# agy-desktop via MCP `probe` (`agy-probe` v0.2.0 — primário)\n\nSe o MCP `probe` / `agy-probe` não estiver disponível: avisar a usuária e usar o computer use do Claude (`mcp__computer-use__*`), sem baixar nada.\n'],
+    [/(?:MCP )?`agy-toolkit_probe`/g, 'MCP `probe` do agy-toolkit'],
     ['web pelo subagente `browser`', 'web pelo navegador embutido do Claude'],
   ],
   compactar: [

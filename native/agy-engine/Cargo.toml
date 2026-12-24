@@ -1,0 +1,27 @@
+[package]
+name = "agy-engine"
+version = "1.0.0"
+edition = "2024"
+description = "Pure-Rust zero-cc persistent native search, media, polyglot code-intelligence, dual-hemisphere memory & recomp-lab engine for agy-toolkit"
+
+[dependencies]
+aho-corasick = "1.1"
+clap = { version = "4.5", features = ["derive"] }
+globset = "0.4"
+hound = "3.5"
+ignore = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "pnm"] }
+rayon = "1.10"
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3.15"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = "symbols"

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { writeSpill } from './spill.mjs';
+import { isAgyEngineAvailable, tryCallEngineSync } from '../../shared/agy-engine-client.mjs';
 
 const binCache = new Map();
 const MAX_BATCH_QUERIES = 15;
@@ -264,9 +265,6 @@ function runReadOnlyGit(pattern, targetPath, { maxMatches = 60, byteLimit = INLI
 }
 
 function runSingleRgSearch(args, { byteLimit = INLINE_BUDGET_BYTES, fallbackBase = '', includeRootBudget = true } = {}) {
-  const rg = resolveNativeBin('rg');
-  if (!rg) throw new Error('Binário `rg` (ripgrep) não encontrado no PATH nem no WinGet.');
-
   const pattern = String(args.pattern || '');
   if (!pattern) throw new Error('O campo `pattern` é obrigatório.');
   const targetPath = assertDirOrFile(args.path, fallbackBase);
@@ -274,6 +272,34 @@ function runSingleRgSearch(args, { byteLimit = INLINE_BUDGET_BYTES, fallbackBase
   const maxMatches = Math.max(1, Math.min(150, Number(args.maxMatches) || 60));
   const maxPerFile = Math.max(1, Math.min(50, Number(args.maxPerFile) || 15));
   const filesOnly = Boolean(args.filesOnly);
+
+  const eng = tryCallEngineSync('fast_search', {
+    path: targetPath,
+    pattern,
+    maxMatches,
+    maxPerFile,
+    filesOnly,
+    fixedStrings: Boolean(args.fixedStrings || args.type === 'text'),
+    caseSensitive: typeof args.caseSensitive === 'boolean' ? args.caseSensitive : undefined,
+    glob: args.glob,
+    byteLimit,
+    includeRootBudget,
+  });
+  if (eng.used) {
+    if (!eng.ok) throw eng.error;
+    const r = eng.result;
+    return {
+      root: r.root ?? targetPath,
+      totalFound: r.totalFound ?? 0,
+      totalReturned: r.totalReturned ?? 0,
+      truncated: Boolean(r.truncated),
+      matches: Array.isArray(r.matches) ? r.matches : [],
+      rawLines: Array.isArray(r.rawLines) ? r.rawLines : Array.isArray(r.matches) ? r.matches : [],
+    };
+  }
+
+  const rg = resolveNativeBin('rg');
+  if (!rg) throw new Error('Binário `rg` (ripgrep) não encontrado no PATH nem no WinGet.');
 
   const rgArgs = [
     '--no-heading',
@@ -363,17 +389,102 @@ function runBatchSearch(args) {
   const basePath = args.path || args.cwd ? assertDirOrFile(args.path, args.cwd) : '';
   const perQueryBudget = Math.max(480, Math.floor((INLINE_BUDGET_BYTES - 400) / queries.length));
 
-  const results = [];
-  const spillSections = [];
+  const results = new Array(queries.length);
+  const spillSections = new Array(queries.length).fill('');
   let totalReturned = 0;
   let anyTruncated = false;
 
+  // Fast single-pass Rust batch path: group all non-git queries in 1 IPC call
+  let engineBatchMap = null;
+  if (isAgyEngineAvailable()) {
+    const engineSpecs = [];
+    for (let i = 0; i < queries.length; i++) {
+      const q = queries[i] && typeof queries[i] === 'object' ? queries[i] : {};
+      const qType = String(q.type || 'regex').toLowerCase();
+      if (qType === 'git') continue;
+      try {
+        const target = assertDirOrFile(q.path, basePath);
+        engineSpecs.push({
+          index: i,
+          type: qType,
+          path: target,
+          pattern: String(q.pattern || ''),
+          maxMatches: q.maxMatches ? Number(q.maxMatches) : undefined,
+          maxPerFile: q.maxPerFile ? Number(q.maxPerFile) : undefined,
+          filesOnly: Boolean(q.filesOnly),
+          fixedStrings: Boolean(q.fixedStrings || qType === 'text'),
+          caseSensitive: typeof q.caseSensitive === 'boolean' ? q.caseSensitive : undefined,
+          glob: q.glob,
+          byteLimit: perQueryBudget,
+          ext: q.ext,
+          entryType: q.entryType,
+          maxDepth: Number.isInteger(q.maxDepth) ? q.maxDepth : undefined,
+          useGlob: typeof q.useGlob === 'boolean' ? q.useGlob : undefined,
+          maxResults: q.maxResults ? Number(q.maxResults) : undefined,
+        });
+      } catch (err) {
+        const shortPat = String(q.pattern || '').slice(0, 140);
+        results[i] = {
+          index: i,
+          type: qType,
+          pattern: shortPat,
+          error: String(err?.message || err).slice(0, 220),
+        };
+      }
+    }
+    if (engineSpecs.length > 0) {
+      const batchEng = tryCallEngineSync('fast_search_batch', { queries: engineSpecs });
+      if (batchEng.used && batchEng.ok && Array.isArray(batchEng.result?.results)) {
+        engineBatchMap = new Map();
+        for (const item of batchEng.result.results) {
+          engineBatchMap.set(item.index, item);
+        }
+      }
+    }
+  }
+
   for (let i = 0; i < queries.length; i++) {
+    if (results[i]) continue;
     const q = queries[i] && typeof queries[i] === 'object' ? queries[i] : {};
     const qType = String(q.type || 'regex').toLowerCase();
     const shortPat = String(q.pattern || '').slice(0, 140);
     const label = q.name || `${qType}:${shortPat.slice(0, 40)}`;
     try {
+      if (engineBatchMap && engineBatchMap.has(i)) {
+        const item = engineBatchMap.get(i);
+        if (item.error) {
+          results[i] = {
+            index: i,
+            type: qType,
+            pattern: shortPat,
+            error: String(item.error).slice(0, 220),
+          };
+        } else if (item.type === 'glob') {
+          const files = Array.isArray(item.files) ? item.files : [];
+          const trunc = Boolean(item.truncated);
+          if (trunc) anyTruncated = true;
+          totalReturned += files.length;
+          results[i] = { index: i, type: 'glob', pattern: shortPat, totalReturned: files.length, truncated: trunc, files };
+          spillSections[i] = `=== [${i}] ${label} ===\n${(item.rawLines || files).join('\n')}`;
+        } else {
+          const matches = Array.isArray(item.matches) ? item.matches : [];
+          const trunc = Boolean(item.truncated);
+          if (trunc) anyTruncated = true;
+          totalReturned += matches.length;
+          results[i] = {
+            index: i,
+            type: item.type === 'text' ? 'text' : 'regex',
+            pattern: shortPat,
+            totalFound: item.totalFound ?? matches.length,
+            totalReturned: matches.length,
+            truncated: trunc,
+            matches,
+          };
+          spillSections[i] = `=== [${i}] ${label} ===\n${(item.rawLines || matches).join('\n')}`;
+        }
+        continue;
+      }
+
       if (qType === 'glob' || qType === 'find') {
         const target = assertDirOrFile(q.path, basePath);
         const pat = String(q.pattern || '.');
@@ -404,8 +515,8 @@ function runBatchSearch(args) {
         }
         if (trunc) anyTruncated = true;
         totalReturned += items.length;
-        results.push({ index: i, type: 'glob', pattern: shortPat, totalReturned: items.length, truncated: trunc, files: items });
-        spillSections.push(`=== [${i}] ${label} ===\n${(res.rawFiles || res.files).join('\n')}`);
+        results[i] = { index: i, type: 'glob', pattern: shortPat, totalReturned: items.length, truncated: trunc, files: items };
+        spillSections[i] = `=== [${i}] ${label} ===\n${(res.rawFiles || res.files).join('\n')}`;
       } else if (qType === 'git') {
         const target = assertDirOrFile(q.path, basePath);
         const res = runReadOnlyGit(q.pattern, target, {
@@ -414,7 +525,7 @@ function runBatchSearch(args) {
         });
         if (res.truncated) anyTruncated = true;
         totalReturned += res.totalReturned;
-        results.push({
+        results[i] = {
           index: i,
           type: 'git',
           pattern: shortPat,
@@ -422,8 +533,8 @@ function runBatchSearch(args) {
           totalReturned: res.totalReturned,
           truncated: res.truncated,
           matches: res.matches,
-        });
-        spillSections.push(`=== [${i}] ${label} ===\n${res.rawLines.join('\n')}`);
+        };
+        spillSections[i] = `=== [${i}] ${label} ===\n${res.rawLines.join('\n')}`;
       } else {
         const res = runSingleRgSearch(
           { ...q, fixedStrings: q.fixedStrings || qType === 'text' },
@@ -431,7 +542,7 @@ function runBatchSearch(args) {
         );
         if (res.truncated) anyTruncated = true;
         totalReturned += res.totalReturned;
-        results.push({
+        results[i] = {
           index: i,
           type: qType === 'text' ? 'text' : 'regex',
           pattern: shortPat,
@@ -439,16 +550,16 @@ function runBatchSearch(args) {
           totalReturned: res.totalReturned,
           truncated: res.truncated,
           matches: res.matches,
-        });
-        spillSections.push(`=== [${i}] ${label} ===\n${res.rawLines.join('\n')}`);
+        };
+        spillSections[i] = `=== [${i}] ${label} ===\n${res.rawLines.join('\n')}`;
       }
     } catch (err) {
-      results.push({
+      results[i] = {
         index: i,
         type: qType,
         pattern: shortPat,
         error: String(err?.message || err).slice(0, 220),
-      });
+      };
     }
   }
 
@@ -481,7 +592,7 @@ function runBatchSearch(args) {
   }
 
   if (anyTruncated) {
-    const spill = writeSpill('batch-search', spillSections.join('\n\n'));
+    const spill = writeSpill('batch-search', spillSections.filter(Boolean).join('\n\n'));
     if (spill) payload.spillPath = spill.spillPath;
   }
 
@@ -501,11 +612,41 @@ export function fastSearch(args = {}) {
 }
 
 export function fastFind(args = {}) {
+  const targetPath = assertDirOrFile(args.path);
+  const maxResults = Math.max(1, Math.min(200, Number(args.maxResults) || 80));
+
+  const eng = tryCallEngineSync('fast_find', {
+    path: targetPath,
+    pattern: String(args.pattern || '.'),
+    glob: Boolean(args.glob),
+    ext: args.ext,
+    type: args.type,
+    maxDepth: Number.isInteger(args.maxDepth) && args.maxDepth > 0 ? args.maxDepth : undefined,
+    maxResults,
+    _returnRaw: Boolean(args._returnRaw),
+  });
+  if (eng.used) {
+    if (!eng.ok) throw eng.error;
+    const r = eng.result;
+    const files = Array.isArray(r.files) ? r.files : [];
+    const relRaw = Array.isArray(r.rawFiles) ? r.rawFiles : files;
+    const out = {
+      root: r.root ?? targetPath,
+      totalReturned: files.length,
+      truncated: Boolean(r.truncated),
+      files,
+    };
+    if (args._returnRaw) out.rawFiles = relRaw;
+    if (out.truncated && !args._skipSpill) {
+      const spill = writeSpill('find', relRaw.join('\n'));
+      if (spill) out.spillPath = spill.spillPath;
+    }
+    return out;
+  }
+
   const fd = resolveNativeBin('fd');
   if (!fd) throw new Error('Binário `fd` não encontrado no PATH nem no WinGet.');
 
-  const targetPath = assertDirOrFile(args.path);
-  const maxResults = Math.max(1, Math.min(200, Number(args.maxResults) || 80));
   const scanCap = args._returnRaw ? Math.max(maxResults + 1, 500) : maxResults + 1;
 
   const fdArgs = [

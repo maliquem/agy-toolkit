@@ -13,7 +13,7 @@ Modos opcionais no pedido: `novo` (só arquivos alterados desde a última base +
 - Registro: `docs/AUDITORIA.md` (sem pasta `docs`, `AUDITORIA.md` na raiz). Se existir, ler inteiro. Se não, criar com o modelo da seção 5.
 - Área: o argumento, ou o repositório inteiro. Ficam sempre de fora: `build*`, `target`, `_deps`, `vendor`, `third_party`, lockfiles, código gerado (saída do recompilador), dados de jogo, fotos.
 - Dividir: até ~150 arquivos de código, um auditor. Mais que isso, um por área grande (pastas de topo ou módulos), no máximo 4 ao mesmo tempo. O que ficou "não lido" na rodada anterior entra primeiro.
-- Pré-check determinístico opcional (`agy-toolkit_code` / `ripwire`, nos repos suportados): rodar `doc_drift` (e `quality_delta` no modo `novo`) e incluir a saída bruta no brief da área.
+- Pré-check determinístico (`agy-toolkit_tools/review_diff` + `agy-toolkit_code` / `agy-code`): no modo `novo`, rodar `agy-toolkit_tools/review_diff` (hazards + callers + arquivos sem teste) e `agy-toolkit_code` (`agy-code`: `diff_callers`, `quality_delta`, `affected`, `doc_drift`, `ffi_bridge`) e incluir a saída bruta no brief da área.
 - Linguagens na área: `.rs` → `rust.md`; `.c`/`.h` → `c.md`; `.cpp`/`.hpp`/`.cc`/`.cxx` → `cpp.md`; `.js`/`.mjs`/`.cjs`/`.ts`/`.tsx` → `js-ts.md`; `.py` → `python.md`; `.ps1`/`.psm1` → `powershell.md`.
 
 ## 2. Auditores (subagentes)
@@ -27,9 +27,9 @@ Para cada área, invoque `invoke_subagent` em paralelo (`TypeName: "research"`, 
 ```text
 Auditoria de repositório (ponytail-audit).
 Repositório <raiz>, commit <hash>. Área: <pastas>. Fora: <exclusões>.
-Pré-check ripwire (se disponível): <saída bruta ou "não aplicável">
+Pré-check determinístico (`review_diff` / `ripwire`, se disponível): <saída bruta ou "não aplicável">
 1. Leia antes ~/.gemini/config/plugins/agy-toolkit/skills/analise/references/guias/AVISOS.md e os guias das linguagens da área (<lista em .../references/guias/>). Se ~/.claude/pacotes/guias-revisao/ existir na máquina, leia-o também como complemento.
-2. Siga a skill ponytail-audit (~/.gemini/config/plugins/ponytail/skills/ponytail-audit/SKILL.md; fallback se ausente: ~/.gemini/config/plugins/agy-toolkit/skills/auditoria/references/ponytail-audit.md) sobre a área.
+2. Siga o checklist nativo ~/.gemini/config/plugins/agy-toolkit/skills/auditoria/references/ponytail-audit.md sobre a área.
 3. Pontos já registrados em <caminho do registro>: não repita os que estão `aberto`, `ok`, `falso` ou `adiado`.
 4. Confira se estas correções continuam no código: <linhas `ok` da área: id|arquivo::função|como>. A que sumiu ou voltou a falhar é regressão: relate com o id antigo e o caso concreto.
 (Modo `novo`: a área é a lista de arquivos que mudaram; leia quem os chama quando precisar.)

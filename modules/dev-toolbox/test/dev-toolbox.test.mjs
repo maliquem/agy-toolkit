@@ -198,9 +198,11 @@ test('5. MCP stdio server handshake, tools/list, and live tool call pass', () =>
     .split(/\r?\n/)
     .map((l) => JSON.parse(l));
   assert.equal(msgs[0].result.serverInfo.name, 'dev-toolbox');
-  assert.equal(msgs[1].result.tools.length, 9);
+  assert.equal(msgs[1].result.tools.length, 11);
   assert.ok(msgs[1].result.tools.some((t) => t.name === 'quick_outline'));
   assert.ok(msgs[1].result.tools.some((t) => t.name === 'read_slices'));
+  assert.ok(msgs[1].result.tools.some((t) => t.name === 'slim_output'));
+  assert.ok(msgs[1].result.tools.some((t) => t.name === 'review_diff'));
   assert.ok(!msgs[2].result.content[0].text.includes('\n  '), 'MCP JSON output must be compact');
   const findRes = JSON.parse(msgs[2].result.content[0].text);
   assert.ok(findRes.files.some((f) => f.includes('img_helper.py')));
@@ -501,4 +503,35 @@ test('9. read_slices reads multi-file ranges, clamps 250 lines, enforces UTF-8 m
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('10. slim_output distills multi-TU C++/Rust/TAP logs with spill support and review_diff audits git diffs', async () => {
+  const { slimOutput } = await import('../lib/slim.mjs');
+  const { reviewDiff } = await import('../lib/review.mjs');
+
+  const cppLines = [];
+  for (let i = 1; i <= 40; i++) {
+    cppLines.push(`[${i}/40] Building CXX object obj/u${i}.cpp.obj`);
+    cppLines.push(`In file included from src/u${i}.cpp:3:`);
+    cppLines.push(`include/math.hpp(42,10): error C2065: 'bad_sym': undeclared identifier`);
+  }
+  const slimRes = slimOutput({
+    text: cppLines.join('\n'),
+    command: 'cmake --build build-dev',
+    exitCode: 1,
+    maxChars: 1000.7,
+  });
+  assert.equal(slimRes.errors.length, 1);
+  assert.match(slimRes.errors[0], /\(x40 TUs\)/);
+  assert.ok(slimRes.compressionRatio >= 10, `expected >=10x ratio, got ${slimRes.compressionRatio}`);
+  assert.ok(slimRes.spillPath && fs.existsSync(slimRes.spillPath), 'expected spillPath when raw exceeds maxChars');
+  fs.rmSync(slimRes.spillPath, { force: true });
+
+  const rev = reviewDiff({ cwd: path.resolve(PLUGIN_ROOT, '..', '..') });
+  assert.ok(['worktree', 'commit', 'range', 'clean'].includes(rev.mode));
+  assert.ok(Array.isArray(rev.hazards));
+  assert.ok(Array.isArray(rev.affectedCallers));
+  assert.ok(Array.isArray(rev.untestedFiles));
+  assert.ok(JSON.stringify(rev).length < 6200, 'review_diff JSON must stay compact (<6KB)');
+  assert.throws(() => reviewDiff({ cwd: path.resolve(PLUGIN_ROOT, '..', '..'), baseRef: '--output=evil.txt' }), /baseRef/);
 });

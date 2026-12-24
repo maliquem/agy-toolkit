@@ -7,6 +7,7 @@ import { logActivity } from '../activity.mjs';
 import { publishLsBridgeFromEnv } from '../ls_bridge.mjs';
 import { lowerAgentHosts } from '../priority.mjs';
 import { loadToolkitSettings } from '../settings.mjs';
+import { tryCallEngineSync } from '../agy-engine-client.mjs';
 
 const MAX_STDIN_BYTES = 256 * 1024;
 const DEFAULT_MAX_BYTES = 1500;
@@ -324,6 +325,26 @@ export function buildWorkspaceSnapshot(workspaceDir, options = {}) {
   if (oversized.length > 0) {
     const list = oversized.map((f) => `${f.path} (${f.kb} KB)`).join(', ');
     lines.push(`rule-size warn (>16 KB): ${list}`);
+  }
+
+  if (options.memoryCheckpoint !== false && process.env.AGY_TOOLKIT_MEMORY_CHECKPOINT !== '0') {
+    const branchMatch = gitLine.match(/branch=([^\s|]+)/);
+    const dirtyMatch = gitLine.match(/dirty=(\d+)/);
+    const memRes = tryCallEngineSync(
+      'memory_op',
+      {
+        tool: 'checkpoint_facts',
+        arguments: {
+          workspaceDir,
+          gitBranch: branchMatch ? branchMatch[1] : undefined,
+          dirtyCount: dirtyMatch ? Number(dirtyMatch[1]) : 0,
+        },
+      },
+      300,
+    );
+    if (memRes.used && memRes.ok && memRes.result?.line) {
+      lines.push(memRes.result.line);
+    }
   }
 
   return truncateUtf8(lines.join('\n'), maxBytes);
