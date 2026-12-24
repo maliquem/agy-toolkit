@@ -34,14 +34,13 @@ export function spawnWithJobPriority(spawnFn, { perf = false } = {}) {
   }
 }
 
-/** Lowers the agent processes in the background, so commands they run outside the queue start low too. */
-export function lowerAgentHosts() {
+/** Lowers the agents and what they opened, in the background, so commands outside the queue start low too. */
+export function lowerAgentHosts(script = SCRIPT) {
   if (process.platform !== 'win32') return;
-  const child = spawn(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-SoAgentes'],
-    { detached: true, stdio: 'ignore', windowsHide: true },
-  );
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-SoAgentes'];
+  // A detached powershell.exe has no console and exits without running the script; a detached node can run it.
+  const code = `require('node:child_process').spawnSync('powershell.exe', ${JSON.stringify(args)}, { stdio: 'ignore', windowsHide: true })`;
+  const child = spawn(process.execPath, ['-e', code], { detached: true, stdio: 'ignore', windowsHide: true });
   child.on('error', () => {});
   child.unref();
 }

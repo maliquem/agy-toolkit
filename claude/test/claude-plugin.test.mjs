@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { processPreToolUse } from '../hooks/queue-build.mjs';
+import { lowerAgentHosts } from '../../modules/shared/priority.mjs';
 import { SKILLS, buildSkill } from '../../scripts/build-claude-skills.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -109,4 +110,16 @@ test('session start puts the low-priority rule in the context', () => {
   const out = JSON.parse(r.stdout).hookSpecificOutput;
   assert.equal(out.hookEventName, 'SessionStart');
   assert.match(out.additionalContext, /BelowNormal/);
+});
+
+test('session start really runs the priority script after the hook is gone', { skip: process.platform !== 'win32' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prio '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const script = path.join(dir, 'marker.ps1');
+  const marker = path.join(dir, 'ran.txt');
+  fs.writeFileSync(script, 'param([switch]$SoAgentes)\nSet-Content -LiteralPath (Join-Path $PSScriptRoot "ran.txt") -Value "$SoAgentes"');
+  lowerAgentHosts(script);
+  for (let i = 0; i < 300 && !fs.existsSync(marker); i++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'True');
 });
