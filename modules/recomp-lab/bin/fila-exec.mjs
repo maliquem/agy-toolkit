@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { acquireQueueSlot } from '../lib/queue.mjs';
+import { acquireQueueSlot, isPerfMeasurementJob } from '../lib/queue.mjs';
 import { publishLsBridgeFromEnv } from '../../shared/ls_bridge.mjs';
+import { spawnWithJobPriority } from '../../shared/priority.mjs';
 import { resolvePowerShellBin } from '../../shared/ps_resolve.mjs';
 
 function parseCliArgs(argv) {
@@ -112,8 +113,20 @@ async function main() {
     sozinho: opts.sozinho,
     prioridade: opts.prioridade,
     cmd: displayCmd,
-    onWaiting: ({ nome, peso }) => {
-      process.stderr.write(`[fila-build] Aguardando vaga na fila para "${nome}" (${peso} pt)...\n`);
+    onWaiting: ({ nome, tipo, reason, metrics }) => {
+      const mInfo = metrics
+        ? ` [CPU ${metrics.cpuPct ?? '?'}% · GPU ${metrics.gpuPct ?? '?'}% · RAM ${metrics.ramPct ?? '?'}%]`
+        : '';
+      const why = reason === 'overloaded'
+        ? `recursos >90%${mInfo}`
+        : reason === 'paused'
+          ? 'fila pausada'
+          : reason === 'perf_active' || reason === 'perf_ahead'
+            ? 'medição de performance em curso'
+            : reason === 'perf_waiting_drain'
+              ? 'aguardando tarefas terminarem para medir'
+              : (tipo || 'fila');
+      process.stderr.write(`[fila-build] Aguardando vaga na fila para "${nome}" (${why})...\n`);
     },
   });
 
@@ -147,14 +160,14 @@ async function main() {
     }
 
     exitCode = await new Promise((resolve) => {
-      child = spawn(inv.file, inv.args, {
+      child = spawnWithJobPriority(() => spawn(inv.file, inv.args, {
         cwd: process.cwd(),
         env: childEnv,
         stdio: 'inherit',
         windowsHide: true,
         detached: process.platform !== 'win32',
         windowsVerbatimArguments: Boolean(inv.windowsVerbatimArguments),
-      });
+      }), { perf: isPerfMeasurementJob({ sozinho: opts.sozinho, tipo: opts.tipo, cmd: displayCmd }) });
       if (child.pid) slot.setChildPid(child.pid);
       child.on('error', (err) => {
         process.stderr.write(`[fila-exec] Erro ao iniciar comando: ${err.message}\n`);

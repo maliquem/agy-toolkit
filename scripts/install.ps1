@@ -795,6 +795,10 @@ if (-not $InstallDepsOnly) {
         Write-Host "[install] $(T 'PreparoSynced' @($ClaudeScripts))"
     }
 
+    # Sync pc-leve.ps1 (low priority for agents and their jobs)
+    New-Item -ItemType Directory -Force $ClaudeScripts | Out-Null
+    Copy-Item -LiteralPath (Join-Path $RepoRoot 'scripts\pc-leve.ps1') -Destination (Join-Path $ClaudeScripts 'pc-leve.ps1') -Force
+
     if ($RemoverLegados) {
         foreach ($old in $Legados) {
             $p = Join-Path $PluginsDir $old

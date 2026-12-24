@@ -29,6 +29,7 @@ import { spawn } from 'node:child_process';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
+process.env.FILA_TEST_METRICS = JSON.stringify({ cpuPct: 20, gpuPct: 10, ramPct: 40 });
 
 test('1. queue_status reads mock queue directory (running, waiting, paused, history)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-q-'));
@@ -504,13 +505,17 @@ test('10. PreToolUse hook detects heavy unqueued builds, skips safe commands, an
   }
 });
 
-test('11. default Build/Teste jobs serialize exclusively (4/4), preserve cross-format FIFO, and recover stale claim locks', async () => {
+test('11. normal Build/Teste jobs run concurrently under <=90% load, perf waits & serializes exclusively, and stale claim locks recover', async () => {
   const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila3-'));
   const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-4pt-'));
   const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
   const prevFila = process.env.FILA_BUILD_DIR;
+  const prevMetrics = process.env.FILA_TEST_METRICS;
+  const prevStagger = process.env.FILA_ADMIT_STAGGER_MS;
   process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
   process.env.FILA_BUILD_DIR = tmpFila;
+  process.env.FILA_TEST_METRICS = JSON.stringify({ cpuPct: 20, gpuPct: 15, ramPct: 40 });
+  process.env.FILA_ADMIT_STAGGER_MS = '0';
 
   try {
     // Seed a stale .claim.lock owned by a dead PID -> must recover cleanly
@@ -535,51 +540,60 @@ test('11. default Build/Teste jobs serialize exclusively (4/4), preserve cross-f
     fs.rmSync(path.join(fichasDir, 'z-later.json'));
     fs.rmSync(path.join(fichasDir, 'a-earlier.json'));
 
-    // Two concurrent default jobs (no peso passed) must NOT overlap (4/4 exclusive)
+    // Two concurrent normal Build/Teste jobs MUST overlap when CPU/GPU/RAM <= 90%
     const eventsFile = path.join(tmpFila, 'events2.jsonl');
     const script =
       'const fs=require("fs");' +
       'const [file,tag]=process.argv.slice(1);' +
       'fs.appendFileSync(file, JSON.stringify({tag, ev:"start", ts:Date.now()})+"\\n");' +
-      'setTimeout(()=>{fs.appendFileSync(file, JSON.stringify({tag, ev:"end", ts:Date.now()})+"\\n");}, 150);';
+      'setTimeout(()=>{fs.appendFileSync(file, JSON.stringify({tag, ev:"end", ts:Date.now()})+"\\n");}, 450);';
 
     const p1 = buildAndTest({ cwd: PLUGIN_ROOT, name: 'build-1', tipo: 'Build', command: 'node', args: ['-e', script, eventsFile, 'B1'], timeoutSec: 30 });
-    await new Promise((r) => setTimeout(r, 40));
     const p2 = buildAndTest({ cwd: PLUGIN_ROOT, name: 'test-2', tipo: 'Teste', command: 'node', args: ['-e', script, eventsFile, 'T2'], timeoutSec: 30 });
 
-    await new Promise((r) => setTimeout(r, 40));
-    const mid = queueStatus();
-    assert.equal(mid.usedPoints, 4);
-    assert.equal(mid.runningCount, 1);
-    assert.equal(mid.waitingCount, 1);
-    assert.notEqual(mid.running[0].pid, process.pid, 'Monitor should see spawned childPid while running');
+    let mid = queueStatus();
+    const midDeadline = Date.now() + 1000;
+    while (Date.now() < midDeadline && mid.runningCount < 2) {
+      await new Promise((r) => setTimeout(r, 25));
+      mid = queueStatus();
+    }
+    assert.equal(mid.runningCount, 2);
+    assert.equal(mid.waitingCount, 0);
+    assert.ok(mid.running.some((r) => r.pid !== process.pid), 'Monitor should see spawned childPid while running');
 
     const [r1, r2] = await Promise.all([p1, p2]);
     assert.equal(r1.ok, true);
     assert.equal(r2.ok, true);
 
     const evs = fs.readFileSync(eventsFile, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l));
+    const b1Start = evs.find((e) => e.tag === 'B1' && e.ev === 'start').ts;
     const b1End = evs.find((e) => e.tag === 'B1' && e.ev === 'end').ts;
     const t2Start = evs.find((e) => e.tag === 'T2' && e.ev === 'start').ts;
-    assert.ok(t2Start >= b1End, `Expected T2 (${t2Start}) to wait until B1 ended (${b1End})`);
+    const t2End = evs.find((e) => e.tag === 'T2' && e.ev === 'end').ts;
+    assert.ok(t2Start < b1End && b1Start < t2End, 'Expected B1 and T2 to overlap concurrently');
 
-    // Head-of-line order: a 2pt job arriving after a 4pt waiter must NOT jump ahead while a 2pt job runs
+    // Performance measurement (Medição) waits for running jobs, and subsequent normal jobs wait behind Medição
     const order = [];
-    const holder = await acquireQueueSlot({ nome: 'holder-2', peso: 2, pollMs: 30 });
-    const waiter4 = acquireQueueSlot({ nome: 'waiter-4', peso: 4, pollMs: 30 }).then((s) => {
-      order.push('waiter-4');
+    const holder = await acquireQueueSlot({ nome: 'holder-build', tipo: 'Build', peso: 4, pollMs: 25, admitStaggerMs: 0 });
+    const perfWaiter = acquireQueueSlot({ nome: 'perf-medicao', tipo: 'Medição', pollMs: 25 }).then((s) => {
+      order.push('perf');
+      return s;
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    const normalAfterPerf = acquireQueueSlot({ nome: 'after-perf', tipo: 'Teste', peso: 2, pollMs: 25, admitStaggerMs: 0 }).then((s) => {
+      order.push('normal');
       s.release(0);
     });
-    await new Promise((r) => setTimeout(r, 45));
-    const waiter2 = acquireQueueSlot({ nome: 'waiter-2', peso: 2, pollMs: 30 }).then((s) => {
-      order.push('waiter-2');
-      s.release(0);
-    });
-    await new Promise((r) => setTimeout(r, 60));
-    assert.deepEqual(order, [], 'waiter-2 must not jump ahead of earlier waiter-4');
+    await new Promise((r) => setTimeout(r, 70));
+    assert.deepEqual(order, [], 'perf must wait for holder, and normal job must wait behind perf');
     holder.release(0);
-    await Promise.all([waiter4, waiter2]);
-    assert.deepEqual(order, ['waiter-4', 'waiter-2']);
+    const perfSlot = await perfWaiter;
+    assert.deepEqual(order, ['perf'], 'normal job must remain blocked while perf is running');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(order, ['perf']);
+    perfSlot.release(0);
+    await normalAfterPerf;
+    assert.deepEqual(order, ['perf', 'normal']);
 
     // Pre-aborted signal returns cancelled without spawning
     const preCtrl = new AbortController();
@@ -592,6 +606,10 @@ test('11. default Build/Teste jobs serialize exclusively (4/4), preserve cross-f
     else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
     if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
     else process.env.FILA_BUILD_DIR = prevFila;
+    if (prevMetrics === undefined) delete process.env.FILA_TEST_METRICS;
+    else process.env.FILA_TEST_METRICS = prevMetrics;
+    if (prevStagger === undefined) delete process.env.FILA_ADMIT_STAGGER_MS;
+    else process.env.FILA_ADMIT_STAGGER_MS = prevStagger;
     fs.rmSync(emptyScripts, { recursive: true, force: true });
     fs.rmSync(tmpFila, { recursive: true, force: true });
   }
@@ -600,17 +618,17 @@ test('11. default Build/Teste jobs serialize exclusively (4/4), preserve cross-f
 test('12. MCP notifications/cancelled terminates running build_and_test and releases queue slot immediately', async () => {
   const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-nofila4-'));
   const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-cancel-'));
+  const child = spawn(process.execPath, ['bin/server.mjs'], {
+    cwd: PLUGIN_ROOT,
+    env: {
+      ...process.env,
+      FILA_BUILD_DIR: tmpFila,
+      RECOMP_LAB_SCRIPTS_DIR: emptyScripts,
+      AGY_TOOLKIT_DISABLE_ACTIVITY: '1',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   try {
-    const child = spawn(process.execPath, ['bin/server.mjs'], {
-      cwd: PLUGIN_ROOT,
-      env: {
-        ...process.env,
-        FILA_BUILD_DIR: tmpFila,
-        RECOMP_LAB_SCRIPTS_DIR: emptyScripts,
-        AGY_TOOLKIT_DISABLE_ACTIVITY: '1',
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
 
     const lines = [];
     let buf = '';
@@ -703,6 +721,7 @@ test('12. MCP notifications/cancelled terminates running build_and_test and rele
     child.stdin.end();
     await new Promise((r) => child.once('close', r));
   } finally {
+    child.kill();
     fs.rmSync(emptyScripts, { recursive: true, force: true });
     fs.rmSync(tmpFila, { recursive: true, force: true });
   }
@@ -931,6 +950,8 @@ test('16. recomp-lab prunes finished background jobs by max cap and TTL without 
       RECOMP_LAB_REPLY_MS: '120',
       RECOMP_LAB_MAX_FINISHED_JOBS: '2',
       RECOMP_LAB_JOB_TTL_MS: '600',
+      FILA_ADMIT_STAGGER_MS: '0',
+      FILA_TEST_METRICS: JSON.stringify({ cpuPct: 20, gpuPct: 10, ramPct: 40 }),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
@@ -1105,7 +1126,8 @@ test('18. fila-build v2: smart tiered weights, GPU exclusive channel + safe back
   });
   assert.match(gpuHook.overwrite?.CommandLine || '', /--tipo Jogo --peso 2 --gpu --cmd-b64 /);
 
-  // 2. Multi-channel concurrency: GPU channel serializes (capacity 1) while light non-GPU job runs & safely backfills
+  // 2. Resource-gated concurrency: normal jobs (including GPU) run together when CPU/GPU/RAM <= 90%,
+  //    stop admitting whenever ANY of CPU/GPU/RAM > 90%, and exempt performance measurements (Medição)
   const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-v2-nofila-'));
   const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-v2-fila-'));
   const tmpProbe = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-v2-probe-'));
@@ -1116,77 +1138,88 @@ test('18. fila-build v2: smart tiered weights, GPU exclusive channel + safe back
   process.env.FILA_BUILD_DIR = tmpFila;
 
   try {
-    const gpu1 = await acquireQueueSlot({ nome: 'gpu-1', tipo: 'Jogo', peso: 2, gpu: true, pollMs: 25 });
-    assert.equal(gpu1.gpu, true);
+    let mockMetrics = { cpuPct: 30, gpuPct: 25, ramPct: 50, freeRamMb: 16384, totalRamMb: 32768 };
+    const gpu1 = await acquireQueueSlot({ nome: 'gpu-1', tipo: 'Jogo', peso: 2, gpu: true, pollMs: 25, admitStaggerMs: 0, metricsFn: () => mockMetrics });
+    const gpu2 = await acquireQueueSlot({ nome: 'gpu-2', tipo: 'Jogo', peso: 2, gpu: true, pollMs: 25, admitStaggerMs: 0, metricsFn: () => mockMetrics });
+    const build1 = await acquireQueueSlot({ nome: 'build-1', tipo: 'Build', peso: 4, pollMs: 25, admitStaggerMs: 0, metricsFn: () => mockMetrics });
     const snap1 = queueStatus();
-    assert.equal(snap1.usedPoints, 2);
-    assert.equal(snap1.gpuUsed, 1);
-    assert.equal(snap1.gpuCapacity, 1);
+    assert.equal(snap1.mode, 'resource_90');
+    assert.equal(snap1.runningCount, 3, 'all normal jobs run concurrently while CPU/GPU/RAM <= 90%');
+    assert.equal(snap1.gpuUsed, 2);
     assert.ok(Number.isFinite(snap1.freeRamMb) && snap1.freeRamMb > 0);
     assert.ok(Number.isFinite(snap1.totalRamMb) && snap1.totalRamMb > 0);
-
-    // Second GPU job must wait on the exclusive GPU channel
-    let gpu2Started = false;
-    const gpu2Promise = acquireQueueSlot({ nome: 'gpu-2', tipo: 'Jogo', peso: 2, gpu: true, pollMs: 25 }).then((s) => {
-      gpu2Started = true;
-      return s;
-    });
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(gpu2Started, false, 'second GPU job must serialize on gpuCapacity=1');
-
-    // A 1-pt non-GPU job arriving AFTER gpu-2 safely backfills and runs concurrently with gpu-1!
-    const cpuLight = await acquireQueueSlot({ nome: 'cpu-1', tipo: 'Teste', peso: 1, gpu: false, pollMs: 25 });
-    assert.equal(cpuLight.gpu, false);
-    const snapMid = queueStatus();
-    assert.equal(snapMid.usedPoints, 3);
-    assert.equal(snapMid.gpuUsed, 1);
-    assert.equal(snapMid.runningCount, 2);
-    assert.equal(snapMid.waitingCount, 1);
-    assert.equal(gpu2Started, false);
-
-    // Release gpu-1 -> gpu-2 can now start even while cpu-1 (1 pt) is still running (1 + 2 <= 4)
     gpu1.release(0);
-    const gpu2 = await gpu2Promise;
-    assert.equal(gpu2Started, true);
-    assert.equal(queueStatus().usedPoints, 3);
-    cpuLight.release(0);
     gpu2.release(0);
+    build1.release(0);
 
-    // 3. Deadlock-free Free-RAM guard: waits while running job exists or during grace, then admits with ramThrottled=true
-    const holder = await acquireQueueSlot({ nome: 'ram-holder', peso: 1, pollMs: 25 });
-    let lowRamAdmitted = false;
-    const lowRamPromise = acquireQueueSlot({
-      nome: 'heavy-low-ram',
-      tipo: 'Build',
-      peso: 4,
-      pollMs: 25,
-      minFreeRamMb: 2048,
-      freeRamBytesFn: () => 512 * 1024 * 1024,
-      ramGuardGraceMs: 120,
-    }).then((s) => {
-      lowRamAdmitted = true;
+    // Stop admitting normal jobs whenever CPU > 90%, GPU > 90%, or RAM > 90%; resume as soon as all drop <= 90%
+    for (const [label, highMetrics] of [
+      ['CPU', { cpuPct: 91.5, gpuPct: 10, ramPct: 40, freeRamMb: 16384, totalRamMb: 32768 }],
+      ['GPU', { cpuPct: 15, gpuPct: 94.0, ramPct: 40, freeRamMb: 16384, totalRamMb: 32768 }],
+      ['RAM', { cpuPct: 15, gpuPct: 10, ramPct: 92.3, freeRamMb: 2500, totalRamMb: 32768 }],
+    ]) {
+      mockMetrics = highMetrics;
+      let admitted = false;
+      const blockedPromise = acquireQueueSlot({
+        nome: `blocked-${label}`,
+        tipo: 'Build',
+        peso: 4,
+        pollMs: 25,
+        admitStaggerMs: 0,
+        metricsFn: () => mockMetrics,
+      }).then((s) => {
+        admitted = true;
+        return s;
+      });
+      await new Promise((r) => setTimeout(r, 90));
+      assert.equal(admitted, false, `must stop admitting normal job when ${label} > 90%`);
+
+      // Performance measurement is the sole exception to the >90% queue gate (when running is empty and ahead is empty or in perf-only path)
+      const perfBypass = await acquireQueueSlot({
+        nome: `perf-during-${label}`,
+        tipo: 'Medição',
+        pollMs: 25,
+        metricsFn: () => mockMetrics,
+      });
+      assert.equal(perfBypass.sozinho, true);
+      perfBypass.release(0);
+
+      mockMetrics = { cpuPct: 40, gpuPct: 35, ramPct: 55, freeRamMb: 14700, totalRamMb: 32768 };
+      const unblocked = await blockedPromise;
+      assert.equal(admitted, true, `must admit normal job once ${label} drops <= 90%`);
+      unblocked.release(0);
+    }
+
+    // Admission stagger prevents simultaneous burst of waiting jobs and prunes stale corrupt fichas
+    const fichasDir = path.join(tmpFila, 'fichas');
+    const corruptPath = path.join(fichasDir, 'corrupt-old.json');
+    fs.writeFileSync(corruptPath, '\u0000\u0000\u0000bad', 'utf8');
+    const oldTime = new Date(Date.now() - 120_000);
+    fs.utimesSync(corruptPath, oldTime, oldTime);
+
+    const s1 = await acquireQueueSlot({ nome: 'stagger-1', tipo: 'Build', pollMs: 25, admitStaggerMs: 140, metricsFn: () => mockMetrics });
+    let s2Admitted = false;
+    const s2Promise = acquireQueueSlot({ nome: 'stagger-2', tipo: 'Build', pollMs: 25, admitStaggerMs: 140, metricsFn: () => mockMetrics }).then((s) => {
+      s2Admitted = true;
       return s;
     });
-    await new Promise((r) => setTimeout(r, 150));
-    assert.equal(lowRamAdmitted, false, 'low-RAM heavy job must wait while another job is running');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(s2Admitted, false, 'second job waits briefly for admission stagger');
+    const s2 = await s2Promise;
+    assert.equal(s2Admitted, true);
+    assert.equal(fs.existsSync(corruptPath), false, 'stale corrupt ficha must be pruned');
+    s1.release(0);
+    s2.release(0);
 
-    holder.release(0);
-    const lowRamSlot = await lowRamPromise;
-    assert.equal(lowRamAdmitted, true);
-    assert.equal(lowRamSlot.ramThrottled, true);
-    assert.equal(lowRamSlot.recommendedJobs, 2);
-    assert.equal(lowRamSlot.freeRamMb, 512);
-    lowRamSlot.release(0);
-
-    // build_and_test injects CARGO_BUILD_JOBS=2 & CMAKE_BUILD_PARALLEL_LEVEL=2 when FILA_MIN_FREE_RAM_MB triggers after grace
+    // 3. Optional minFreeRamMb parallelism throttle when RAM <= 90% (build_and_test injects CARGO_BUILD_JOBS=2 & CMAKE_BUILD_PARALLEL_LEVEL=2)
     const prevMinRam = process.env.FILA_MIN_FREE_RAM_MB;
-    const prevRamGrace = process.env.FILA_RAM_GUARD_GRACE_MS;
     const prevCargoJobs = process.env.CARGO_BUILD_JOBS;
     const prevCmakePar = process.env.CMAKE_BUILD_PARALLEL_LEVEL;
+    const prevTestMetrics = process.env.FILA_TEST_METRICS;
     delete process.env.CARGO_BUILD_JOBS;
     delete process.env.CMAKE_BUILD_PARALLEL_LEVEL;
-    process.env.FILA_MIN_FREE_RAM_MB = '99999999';
-    process.env.FILA_RAM_GUARD_GRACE_MS = '50';
+    process.env.FILA_TEST_METRICS = JSON.stringify({ cpuPct: 20, gpuPct: 10, ramPct: 50, freeRamMb: 4096, totalRamMb: 32768 });
+    process.env.FILA_MIN_FREE_RAM_MB = '8192';
     try {
       const throttledRes = await buildAndTest({
         cwd: PLUGIN_ROOT,
@@ -1209,12 +1242,12 @@ test('18. fila-build v2: smart tiered weights, GPU exclusive channel + safe back
     } finally {
       if (prevMinRam === undefined) delete process.env.FILA_MIN_FREE_RAM_MB;
       else process.env.FILA_MIN_FREE_RAM_MB = prevMinRam;
-      if (prevRamGrace === undefined) delete process.env.FILA_RAM_GUARD_GRACE_MS;
-      else process.env.FILA_RAM_GUARD_GRACE_MS = prevRamGrace;
       if (prevCargoJobs === undefined) delete process.env.CARGO_BUILD_JOBS;
       else process.env.CARGO_BUILD_JOBS = prevCargoJobs;
       if (prevCmakePar === undefined) delete process.env.CMAKE_BUILD_PARALLEL_LEVEL;
       else process.env.CMAKE_BUILD_PARALLEL_LEVEL = prevCmakePar;
+      if (prevTestMetrics === undefined) delete process.env.FILA_TEST_METRICS;
+      else process.env.FILA_TEST_METRICS = prevTestMetrics;
     }
 
     // 4. resolveAgyProbeBin picks newest candidate & MCP configs register "probe"
@@ -1240,6 +1273,73 @@ test('18. fila-build v2: smart tiered weights, GPU exclusive channel + safe back
     assert.equal(claudeMcp.mcpServers?.probe?.command, 'node');
     assert.deepEqual(claudeMcp.mcpServers?.probe?.args, ['${CLAUDE_PLUGIN_ROOT}/modules/shared/agy-probe-launcher.mjs', 'mcp']);
     assert.ok(claudeMcp.mcpServers?.vision, 'claude/mcp.json must preserve vision server');
+
+    // 5. Real sampleSystemMetricsAsync (without FILA_TEST_METRICS) returns valid CPU/RAM telemetry,
+    //    forceFresh performs a fresh sample, GPU stdout parser handles [N/A]/empty lines, 90.0 vs 90.1 boundary,
+    //    isPerfMeasurementJob ignores cargo build --bin perfhelper, and hooks emit --sozinho for Medição.
+    const savedTestMetrics = process.env.FILA_TEST_METRICS;
+    delete process.env.FILA_TEST_METRICS;
+    try {
+      const { isPerfMeasurementJob, parseGpuUtilizationStdout, sampleSystemMetricsAsync } = await import('../lib/queue.mjs');
+      assert.equal(parseGpuUtilizationStdout('[N/A]\r\n'), null);
+      assert.equal(parseGpuUtilizationStdout('\r\n'), null);
+      assert.equal(parseGpuUtilizationStdout('25\r\n40\r\n'), 40);
+
+      assert.equal(isPerfMeasurementJob({ tipo: 'Build', cmd: 'cargo build --release --bin perfhelper' }), false);
+      assert.equal(isPerfMeasurementJob({ tipo: 'Teste', cmd: 'cargo test -p perfhelper' }), false);
+      assert.equal(isPerfMeasurementJob({ cmd: 'perfhelper profile --repo x' }), true);
+      assert.equal(isPerfMeasurementJob({ tipo: 'Medição', cmd: 'node x.mjs' }), true);
+
+      const perfHook = processPreToolUse({
+        cwd: '/tmp/bof4',
+        toolCall: { name: 'run_command', args: { CommandLine: 'python scripts/medir.py -n 5 -- echo 1' } },
+      });
+      assert.match(perfHook.overwrite?.CommandLine || '', /--tipo Medição.*--sozinho/);
+
+      const exact90 = await acquireQueueSlot({
+        nome: 'exact-90',
+        tipo: 'Build',
+        pollMs: 25,
+        admitStaggerMs: 0,
+        metricsFn: () => ({ cpuPct: 90.0, gpuPct: 90.0, ramPct: 90.0, freeRamMb: 4096, totalRamMb: 32768 }),
+      });
+      exact90.release(0);
+
+      let over90Blocked = true;
+      let waitingReasons = [];
+      let m90 = { cpuPct: 90.1, gpuPct: 10, ramPct: 40, freeRamMb: 16384, totalRamMb: 32768 };
+      const over90P = acquireQueueSlot({
+        nome: 'over-90',
+        tipo: 'Build',
+        pollMs: 25,
+        admitStaggerMs: 0,
+        metricsFn: () => m90,
+        onWaiting: ({ reason }) => waitingReasons.push(reason),
+      }).then((s) => {
+        over90Blocked = false;
+        return s;
+      });
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(over90Blocked, true);
+      assert.ok(waitingReasons.includes('overloaded'));
+      m90 = { cpuPct: 20, gpuPct: 10, ramPct: 40, freeRamMb: 16384, totalRamMb: 32768 };
+      const over90Slot = await over90P;
+      assert.equal(over90Blocked, false);
+      over90Slot.release(0);
+
+      const liveMetrics = await sampleSystemMetricsAsync({ queueDir: tmpFila, forceFresh: true });
+      assert.ok(Number.isFinite(liveMetrics.cpuPct) && liveMetrics.cpuPct >= 0 && liveMetrics.cpuPct <= 100);
+      assert.ok(Number.isFinite(liveMetrics.ramPct) && liveMetrics.ramPct > 0 && liveMetrics.ramPct <= 100);
+      assert.ok(liveMetrics.gpuPct === null || (Number.isFinite(liveMetrics.gpuPct) && liveMetrics.gpuPct >= 0 && liveMetrics.gpuPct <= 100));
+
+      const t0 = Date.now();
+      const fresh2 = await sampleSystemMetricsAsync({ queueDir: tmpFila, forceFresh: true });
+      assert.ok(Date.now() - t0 >= 200, 'forceFresh must measure a fresh CPU window instead of reusing stale totals');
+      assert.ok(Number.isFinite(fresh2.cpuPct));
+    } finally {
+      if (savedTestMetrics === undefined) delete process.env.FILA_TEST_METRICS;
+      else process.env.FILA_TEST_METRICS = savedTestMetrics;
+    }
   } finally {
     if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
     else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
@@ -1309,4 +1409,40 @@ test('19. a busy claim lock keeps requests waiting in order, honors waitTimeoutM
     }
     fs.rmSync(tmpFila, { recursive: true, force: true });
   }
+});
+
+test('20. jobs start below normal priority; measurements start at normal even from a lowered agent', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-prio-'));
+  const saved = { RECOMP_LAB_SCRIPTS_DIR: process.env.RECOMP_LAB_SCRIPTS_DIR, FILA_BUILD_DIR: process.env.FILA_BUILD_DIR };
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.RECOMP_LAB_SCRIPTS_DIR = dir;
+  process.env.FILA_BUILD_DIR = path.join(dir, 'fila');
+  const { PRIORITY_NORMAL, PRIORITY_BELOW_NORMAL } = os.constants.priority;
+
+  // The job opens a grandchild, which is what compilers and games do.
+  const neto = path.join(dir, 'neto.mjs');
+  fs.writeFileSync(neto, 'import os from "node:os"; console.log("prio=" + os.getPriority());');
+  const job = path.join(dir, 'job.mjs');
+  fs.writeFileSync(job, `import { spawnSync } from 'node:child_process'; spawnSync(process.execPath, [${JSON.stringify(neto)}], { stdio: 'inherit' });`);
+  const read = (text) => Number(String(text).match(/prio=(-?\d+)/)?.[1]);
+
+  const before = os.getPriority();
+  const viaMcp = await buildAndTest({ cwd: dir, command: process.execPath, args: [job], timeoutSec: 60 });
+  assert.equal(read(viaMcp.tail.join('\n')), PRIORITY_BELOW_NORMAL);
+  assert.equal(os.getPriority(), before, 'the server keeps its own priority');
+
+  const fila = path.join(PLUGIN_ROOT, 'bin/fila-exec.mjs');
+  const viaCli = (...flags) => read(spawnSync(process.execPath, [fila, '--nome', 'prio', ...flags, '--', process.execPath, job], { encoding: 'utf8' }).stdout);
+  assert.equal(viaCli('--tipo', 'Build'), PRIORITY_BELOW_NORMAL);
+  if (process.platform !== 'win32') return; // raising the priority back needs root there
+
+  const lowered = path.join(dir, 'agente.mjs');
+  fs.writeFileSync(lowered, `import os from 'node:os'; import { spawnSync } from 'node:child_process';
+os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
+spawnSync(process.execPath, process.argv.slice(2), { stdio: 'inherit' });`);
+  const solo = spawnSync(process.execPath, [lowered, fila, '--nome', 'prio', '--tipo', 'Medição', '--sozinho', '--', process.execPath, job], { encoding: 'utf8' });
+  assert.equal(read(solo.stdout), PRIORITY_NORMAL, solo.stderr);
 });

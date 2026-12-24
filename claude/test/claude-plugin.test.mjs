@@ -58,7 +58,7 @@ test('queue prefix runs exe and .cmd tools, keeping arguments and exit code', { 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'ferramenta.cmd'), '@node "%~dp0eco.mjs" %*\r\n');
   fs.writeFileSync(path.join(dir, 'eco.mjs'), 'console.log(JSON.stringify(process.argv.slice(2))); process.exit(7);');
-  const env = { ...process.env, FILA_BUILD_DIR: path.join(dir, 'fila') };
+  const env = { ...process.env, FILA_BUILD_DIR: path.join(dir, 'fila'), FILA_TEST_METRICS: JSON.stringify({ cpuPct: 20, gpuPct: 10, ramPct: 40 }) };
   const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path');
   env[pathKey] = `${dir};${env[pathKey]}`;
   const args = ['a b', "it's", 'it\u2019s', '--x=1'];
@@ -100,4 +100,13 @@ test('claude/mcp.json registers vision server via portable agy-vision-launcher',
   ]);
   const marketplace = json('.claude-plugin/marketplace.json').plugins[0];
   assert.match(marketplace.description, /\bvision\b/);
+});
+
+test('session start puts the low-priority rule in the context', () => {
+  const { command } = json('.claude-plugin/marketplace.json').plugins[0].hooks.SessionStart[0].hooks[0];
+  const file = path.join(ROOT, command.match(/\$\{CLAUDE_PLUGIN_ROOT\}\/([^"]+)/)[1]);
+  const r = spawnSync(process.execPath, ['--no-warnings', file], { input: '{}', encoding: 'utf8' });
+  const out = JSON.parse(r.stdout).hookSpecificOutput;
+  assert.equal(out.hookEventName, 'SessionStart');
+  assert.match(out.additionalContext, /BelowNormal/);
 });

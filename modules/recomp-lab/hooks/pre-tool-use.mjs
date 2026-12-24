@@ -40,7 +40,8 @@ export function processPreToolUse(payload = {}, options = {}) {
   const nome = sanitizeJobName(payload?.cwd, hit.tool);
   const cmdB64 = Buffer.from(cmdLine, 'utf8').toString('base64');
   const gpuFlag = hit.gpu ? ' --gpu' : '';
-  const wrapped = `node "${filaExecPath}" --nome ${nome} --tipo ${hit.tipo} --peso ${hit.peso}${gpuFlag} --cmd-b64 ${cmdB64}`;
+  const soloFlag = hit.tipo === 'Medição' ? ' --sozinho' : '';
+  const wrapped = `node "${filaExecPath}" --nome ${nome} --tipo ${hit.tipo} --peso ${hit.peso}${gpuFlag}${soloFlag} --cmd-b64 ${cmdB64}`;
 
   const isEn = resolveLanguage() === 'en';
   logActivity({
@@ -54,8 +55,8 @@ export function processPreToolUse(payload = {}, options = {}) {
   return {
     decision: 'allow',
     reason: isEn
-      ? `[recomp-lab] Heavy command (${hit.tool}) auto-enqueued (${hit.peso}/4 pts) to prevent concurrent heavy processes.`
-      : `[recomp-lab] Comando pesado (${hit.tool}) colocado automaticamente na fila (${hit.peso}/4 pts) para evitar processos pesados simultâneos.`,
+      ? `[recomp-lab] Heavy command (${hit.tool}) auto-enqueued (runs concurrently while CPU/GPU/RAM <= 90%; exclusive only for perf measurements).`
+      : `[recomp-lab] Comando pesado (${hit.tool}) colocado automaticamente na fila (roda em paralelo enquanto CPU/GPU/RAM <= 90%; exclusivo só em medições de performance).`,
     overwrite: {
       CommandLine: wrapped,
     },

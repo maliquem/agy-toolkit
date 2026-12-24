@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import readline from 'node:readline';
 import { buildAndTest, gameSmoke, perfRun, queueStatus } from '../lib/runners.mjs';
+import { isResourceOverloaded, resolveResourceThresholds, sampleSystemMetricsAsync } from '../lib/queue.mjs';
 import { logActivity } from '../../shared/activity.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
 
@@ -34,15 +35,16 @@ function pruneFinishedJobs(now = Date.now()) {
 function summarizeLabActivity(name, args, data) {
   const isEn = resolveLanguage() === 'en';
   if (name === 'queue_status') {
-    const used = data?.usedPoints ?? 0;
-    const max = data?.capacity ?? 4;
-    const gpuUsed = data?.gpuUsed ?? 0;
-    const gpuMax = data?.gpuCapacity ?? 1;
     const run = Array.isArray(data?.running) ? data.running.length : 0;
     const wait = Array.isArray(data?.waiting) ? data.waiting.length : 0;
+    const cpu = data?.cpuPct != null ? `${data.cpuPct}%` : '—';
+    const gpu = data?.gpuPct != null ? `${data.gpuPct}%` : '—';
+    const ram = data?.ramPct != null ? `${data.ramPct}%` : '—';
+    const perfTag = data?.perfActive ? (isEn ? ' · perf solo' : ' · medição solo') : '';
+    const pauseTag = data?.paused ? (isEn ? ' (paused)' : ' (pausada)') : '';
     return isEn
-      ? `${used}/${max} pts · GPU ${gpuUsed}/${gpuMax} · ${run} running, ${wait} waiting${data?.paused ? ' (paused)' : ''}`
-      : `${used}/${max} pts · GPU ${gpuUsed}/${gpuMax} · ${run} rodando, ${wait} aguardando${data?.paused ? ' (pausada)' : ''}`;
+      ? `CPU ${cpu} · GPU ${gpu} · RAM ${ram} · ${run} running, ${wait} waiting${perfTag}${pauseTag}`
+      : `CPU ${cpu} · GPU ${gpu} · RAM ${ram} · ${run} rodando, ${wait} aguardando${perfTag}${pauseTag}`;
   }
   if (name === 'build_and_test') {
     return `${args.command || 'build'} · ${data?.ok ? (isEn ? 'passed' : 'passou') : `exit ${data?.exitCode ?? '?'}`}`;
@@ -60,7 +62,7 @@ const TOOLS = [
   {
     name: 'queue_status',
     description:
-      'Instant read of the local build queue (%LOCALAPPDATA%/fila-build): used points, running/waiting jobs, pause flag, and recent history without opening the panel. With `jobId`, waits for that job and returns its result.',
+      'Instant read of the local build queue (%LOCALAPPDATA%/fila-build): CPU/GPU/RAM %, 90% gate status, running/waiting jobs, pause flag, and recent history without opening the panel. With `jobId`, waits for that job and returns its result.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -72,7 +74,7 @@ const TOOLS = [
   {
     name: 'build_and_test',
     description:
-      'Runs a build or test through fila-build.ps1 with -Resumo (avoiding PowerShell escaping issues), returning lean JSON with unique errors, warnings, tail lines, and full log path.',
+      'Runs a build or test through the shared build queue (runs concurrently while CPU/GPU/RAM <= 90%, pausing new admissions above 90%; exclusive only when `sozinho: true` or `tipo: "Medição"`), returning lean JSON with unique errors, warnings, tail lines, and full log path.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -85,10 +87,10 @@ const TOOLS = [
           enum: ['auto', 'recomp', 'msvc', 'cargo', 'nenhum'],
           description: 'Automatic toolchain setup (default "auto").',
         },
-        peso: { type: 'integer', description: 'Queue weight from 1 to 4 (optional; auto-inferred).' },
-        tipo: { type: 'string', description: 'Optional job type (Build, Teste, Jogo, Outro).' },
-        gpu: { type: 'boolean', description: 'If true, reserves the exclusive GPU/display channel.' },
-        sozinho: { type: 'boolean', description: 'If true, reserves the full machine (4 pts).' },
+        peso: { type: 'integer', description: 'Optional legacy weight hint (1-4); concurrency is governed by the 90% CPU/GPU/RAM gate unless `sozinho: true`.' },
+        tipo: { type: 'string', description: 'Optional job type (Build, Teste, Jogo, Medição, Outro).' },
+        gpu: { type: 'boolean', description: 'Optional hint that the job uses the GPU.' },
+        sozinho: { type: 'boolean', description: 'If true (for performance measurements), reserves the queue exclusively (waits for 0 other jobs).' },
         timeoutSec: { type: 'integer', description: 'Timeout in seconds (default 600).' },
       },
       required: ['cwd', 'command'],
@@ -126,7 +128,7 @@ const TOOLS = [
   {
     name: 'perf_run',
     description:
-      'Runs performance measurement reserving all 4 queue slots (-Sozinho) and chaining preparo-medicao.ps1 (30s clean CPU/GPU window + power plan + max GPU) + medir.py, returning median, noise, and Mann-Whitney verdict in JSON.',
+      'Runs performance measurement exclusively (`-Sozinho` / `Medição`) and chains preparo-medicao.ps1 (30s clean CPU/GPU window + power plan + max GPU) + medir.py, returning median, noise, and Mann-Whitney verdict in JSON.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -212,6 +214,20 @@ async function callTool(name, args, ctrl) {
     return resultOrJobId(job);
   }
   const data = queueStatus(args);
+  if (data.cpuPct === null || data.gpuPct === null) {
+    const fresh = await sampleSystemMetricsAsync({ cacheTtlMs: 2000 }).catch(() => null);
+    if (fresh) {
+      data.cpuPct = fresh.cpuPct ?? data.cpuPct;
+      data.gpuPct = fresh.gpuPct ?? data.gpuPct;
+      data.ramPct = fresh.ramPct ?? data.ramPct;
+      data.freeRamMb = fresh.freeRamMb ?? data.freeRamMb;
+      data.totalRamMb = fresh.totalRamMb ?? data.totalRamMb;
+      data.resourceOverloaded = isResourceOverloaded(
+        { cpuPct: data.cpuPct, gpuPct: data.gpuPct, ramPct: data.ramPct },
+        data.thresholds || resolveResourceThresholds(),
+      );
+    }
+  }
   logActivity({ module: 'lab', action: name, status: 'ok', title: `lab · ${name}`, detail: summarizeLabActivity(name, args, data) });
   return data;
 }

@@ -510,10 +510,19 @@ rl.on('line', async (line) => {
           forceHealth: false,
         });
         const s = snap.summary;
+        const q = snap.queue || {};
+        const qRun = Array.isArray(q.running) ? q.running.length : 0;
+        const qWait = Array.isArray(q.waiting) ? q.waiting.length : 0;
+        const resParts = [
+          q.cpuPct != null ? `CPU ${Math.round(q.cpuPct)}%` : null,
+          q.gpuPct != null ? `GPU ${Math.round(q.gpuPct)}%` : null,
+          q.ramPct != null ? `RAM ${Math.round(q.ramPct)}%` : null,
+        ].filter(Boolean).join(' · ');
+        const qLabel = resParts ? `${qRun}r/${qWait}w (${resParts})` : `${qRun}r/${qWait}w`;
         const summaryText =
           snap.language === 'en'
-            ? `AGY Toolkit Monitor: ${s.totalEvents} event(s), ${s.savedLabel} media saved, ${s.routedCount} routing(s), ${s.alertsCount} alert(s), queue ${snap.queue.usedPoints}/${snap.queue.maxPoints} pts.`
-            : `AGY Toolkit Monitor: ${s.totalEvents} evento(s), ${s.savedLabel} economizados em mídia, ${s.routedCount} roteamento(s), ${s.alertsCount} alerta(s), fila ${snap.queue.usedPoints}/${snap.queue.maxPoints} pts.`;
+            ? `AGY Toolkit Monitor: ${s.totalEvents} event(s), ${s.savedLabel} media saved, ${s.routedCount} routing(s), ${s.alertsCount} alert(s), queue ${qLabel}.`
+            : `AGY Toolkit Monitor: ${s.totalEvents} evento(s), ${s.savedLabel} economizados em mídia, ${s.routedCount} roteamento(s), ${s.alertsCount} alerta(s), fila ${qLabel}.`;
         writeResponse(id, {
           content: [{ type: 'text', text: summaryText }],
           structuredContent: snap,

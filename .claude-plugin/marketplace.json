@@ -21,6 +21,17 @@
         "./claude/skills/watcher"
       ],
       "hooks": {
+        "SessionStart": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node --no-warnings \"${CLAUDE_PLUGIN_ROOT}/claude/hooks/session-start.mjs\"",
+                "timeout": 10
+              }
+            ]
+          }
+        ],
         "PreToolUse": [
           {
             "matcher": "Bash|PowerShell",

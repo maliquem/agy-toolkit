@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { acquireQueueSlot, getFilaDir, inferJobWeightAndType, readQueueSnapshot } from './queue.mjs';
+import { acquireQueueSlot, getFilaDir, inferJobWeightAndType, isPerfMeasurementJob, readQueueSnapshot } from './queue.mjs';
+import { spawnWithJobPriority } from '../../shared/priority.mjs';
 import { resolvePowerShellBin } from '../../shared/ps_resolve.mjs';
 
 export { getFilaDir };
@@ -47,6 +48,7 @@ function killProcessTree(pid) {
 /**
  * Spawns a subprocess with guaranteed full process-tree termination on timeout
  * (preventing orphaned pwsh/build/game/medir children on Windows).
+ * Starts below normal priority unless `opts.perf`.
  */
 export function runSpawnAsync(file, args, opts = {}) {
   if (opts.signal?.aborted) {
@@ -69,13 +71,13 @@ export function runSpawnAsync(file, args, opts = {}) {
     let timedOut = false;
     let settled = false;
 
-    const child = spawn(file, args, {
+    const child = spawnWithJobPriority(() => spawn(file, args, {
       cwd: opts.cwd,
       env: { ...process.env, PYTHONUTF8: '1', ...(opts.env || {}) },
       windowsHide: true,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    }), { perf: opts.perf });
     if (child.pid && typeof opts.onSpawn === 'function') {
       opts.onSpawn(child.pid);
     }
@@ -265,6 +267,7 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
     run = await runSpawnAsync(cmd, cmdArgs, {
       cwd,
       env: throttleEnv,
+      perf: isPerfMeasurementJob({ sozinho: queueOpts.sozinho, tipo: queueOpts.tipo, cmd: fullCmd }),
       timeout: timeoutMs,
       signal: runtimeOpts.signal,
       onSpawn: (pid) => slot.setChildPid(pid),
@@ -338,7 +341,8 @@ export async function buildAndTest(args = {}, runtimeOpts = {}) {
 
   const psBin = resolvePowerShellBin();
   if (!psBin) throw new Error('PowerShell executable not found (pwsh/powershell.exe).');
-  const run = await runSpawnAsync(psBin, pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
+  const perf = isPerfMeasurementJob({ sozinho: args.sozinho, tipo: args.tipo, cmd: [cmd, ...cmdArgs].join(' ') });
+  const run = await runSpawnAsync(psBin, pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal, perf });
   const combined = [run.stdout, run.stderr].filter(Boolean).join('\n');
   const parsed = parseFilaResumo(combined);
   const ok = run.ok && (parsed.reportedExit === null || parsed.reportedExit === 0);
@@ -574,7 +578,7 @@ export async function perfRun(args = {}, runtimeOpts = {}) {
   const timeoutMs = parseFiniteNum(args.timeoutSec, 1800, 'timeoutSec', 15, 3600) * 1000;
   let run;
   if (fs.existsSync(getFilaScript())) {
-    run = await runSpawnAsync(exe, argv, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal });
+    run = await runSpawnAsync(exe, argv, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal, perf: true });
   } else {
     const slot = await acquireQueueSlot({
       nome: args.name || 'perf-run',
@@ -590,11 +594,12 @@ export async function perfRun(args = {}, runtimeOpts = {}) {
         run = await runSpawnAsync(
           exe,
           ['-NoProfile', '-File', getPreparoScript(), '-Acao', 'executar', '-JanelaSegundos', String(janela), '--', 'python', ...medirArgs],
-          { cwd, timeout: timeoutMs, signal: runtimeOpts.signal, onSpawn: (pid) => slot.setChildPid(pid) },
+          { cwd, timeout: timeoutMs, signal: runtimeOpts.signal, perf: true, onSpawn: (pid) => slot.setChildPid(pid) },
         );
       } else {
         run = await runSpawnAsync('python', medirArgs, {
           cwd,
+          perf: true,
           timeout: timeoutMs,
           signal: runtimeOpts.signal,
           onSpawn: (pid) => slot.setChildPid(pid),

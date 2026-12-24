@@ -2,14 +2,293 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
 import { loadToolkitSettings } from '../../shared/settings.mjs';
 
 export const QUEUE_CAPACITY = 4;
 export const GPU_CAPACITY = 1;
 export const DEFAULT_HEAVY_MIN_FREE_RAM_MB = 1536;
+export const DEFAULT_MAX_CPU_PCT = 90;
+export const DEFAULT_MAX_GPU_PCT = 90;
+export const DEFAULT_MAX_RAM_PCT = 90;
+const DEFAULT_ADMIT_STAGGER_MS = 1500;
+const METRICS_CACHE_TTL_MS = 900;
+const CORRUPT_FICHA_PRUNE_MS = 60_000;
 const CLAIM_LOCK_STALE_MS = 15_000;
 const DEFAULT_POLL_MS = 200;
 const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
+
+let lastCpuTotals = null;
+const inFlightMetrics = new Map();
+let nvidiaSmiMissingUntil = 0;
+
+function normalizeTipoText(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+export function isPerfMeasurementJob(job = {}) {
+  if (!job || typeof job !== 'object') return false;
+  if (Boolean(job.sozinho)) return true;
+  const tipo = normalizeTipoText(job.tipo ?? job.Tipo ?? job.type ?? '');
+  if (tipo === 'medicao' || tipo === 'measurement' || tipo === 'perf' || tipo === 'benchmark') {
+    return true;
+  }
+  // Never misclassify explicit Build/Teste/Jogo jobs (e.g. `cargo test -p perfhelper`)
+  if (tipo === 'build' || tipo === 'teste' || tipo === 'test' || tipo === 'jogo' || tipo === 'game' || tipo === 'lock') {
+    return false;
+  }
+  const cmd = String(job.cmd ?? job.Cmd ?? job.command ?? '');
+  return (
+    /(?:^|[\\/\s"'])medir\.py(?:\s|["']|$)/i.test(cmd) ||
+    /(?:^|[\\/\s"'])preparo-medicao\.ps1\b[\s\S]*(?:-Acao\s+executar\b|\s--(?:\s|$))/i.test(cmd) ||
+    /(?:^|[\\/\s"'])perfhelper(?:\.exe)?\s+(?:profile|compare|sweep|plan|hitches|run)\b/i.test(cmd)
+  );
+}
+
+function readCpuTotals() {
+  const cpus = os.cpus();
+  let idle = 0;
+  let total = 0;
+  for (const c of cpus) {
+    const t = c?.times;
+    if (!t) continue;
+    idle += Number(t.idle) || 0;
+    total += (Number(t.user) || 0) + (Number(t.nice) || 0) + (Number(t.sys) || 0) + (Number(t.idle) || 0) + (Number(t.irq) || 0);
+  }
+  return { idle, total, at: Date.now() };
+}
+
+function computeCpuPct(prev, curr) {
+  if (!prev || !curr) return null;
+  const dTotal = curr.total - prev.total;
+  const dIdle = Math.max(0, curr.idle - prev.idle);
+  if (dTotal <= 0) return null;
+  return Number(Math.max(0, Math.min(100, (1 - dIdle / dTotal) * 100)).toFixed(1));
+}
+
+function readRamStats(opts = {}) {
+  const totalBytes = typeof opts.totalRamBytesFn === 'function' ? Number(opts.totalRamBytesFn()) : os.totalmem();
+  const freeBytes = typeof opts.freeRamBytesFn === 'function' ? Number(opts.freeRamBytesFn()) : os.freemem();
+  const freeRamMb = Math.round(Math.max(0, freeBytes) / (1024 * 1024));
+  const totalRamMb = Math.round(Math.max(0, totalBytes) / (1024 * 1024));
+  const ramPct = totalBytes > 0
+    ? Number(Math.max(0, Math.min(100, ((totalBytes - freeBytes) / totalBytes) * 100)).toFixed(1))
+    : 0;
+  return { freeRamMb, totalRamMb, ramPct };
+}
+
+export function resolveResourceThresholds(opts = {}) {
+  const pickPct = (optVal, envKey, fallback) => {
+    const raw = optVal !== undefined ? optVal : process.env[envKey];
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 && n <= 100 ? n : fallback;
+  };
+  return {
+    cpuPct: pickPct(opts.maxCpuPct, 'FILA_MAX_CPU_PCT', DEFAULT_MAX_CPU_PCT),
+    gpuPct: pickPct(opts.maxGpuPct, 'FILA_MAX_GPU_PCT', DEFAULT_MAX_GPU_PCT),
+    ramPct: pickPct(opts.maxRamPct, 'FILA_MAX_RAM_PCT', DEFAULT_MAX_RAM_PCT),
+  };
+}
+
+function readMetricsCache(dir) {
+  const cachePath = path.join(dir, 'metrics-cache.json');
+  try {
+    if (!fs.existsSync(cachePath)) return null;
+    const parsed = JSON.parse(readTextAutoBom(cachePath));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeMetricsCache(dir, data) {
+  const cachePath = path.join(dir, 'metrics-cache.json');
+  try {
+    writeJsonAtomicSync(cachePath, data, { allowCopyFallback: false });
+  } catch {
+    // non-fatal cache write failure
+  }
+}
+
+export function parseGpuUtilizationStdout(stdout) {
+  if (!stdout) return null;
+  const vals = String(stdout)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 0 && n <= 100);
+  if (vals.length === 0) return null;
+  return Number(Math.max(...vals).toFixed(1));
+}
+
+function sampleGpuPctAsync(timeoutMs = 1500) {
+  if (Date.now() < nvidiaSmiMissingUntil) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    execFile(
+      'nvidia-smi',
+      ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits'],
+      { timeout: timeoutMs, windowsHide: true },
+      (err, stdout) => {
+        if (err) {
+          if (err.code === 'ENOENT') {
+            nvidiaSmiMissingUntil = Date.now() + 5 * 60_000;
+          }
+          resolve(null);
+          return;
+        }
+        resolve(parseGpuUtilizationStdout(stdout));
+      },
+    );
+  });
+}
+
+function parseTestMetricsEnv() {
+  const raw = process.env.FILA_TEST_METRICS;
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function sampleSystemMetricsAsync(opts = {}) {
+  const dir = opts.queueDir || getFilaDir();
+  const ram = readRamStats(opts);
+  const envMock = parseTestMetricsEnv();
+  if (typeof opts.metricsFn === 'function' || envMock) {
+    const custom = typeof opts.metricsFn === 'function' ? await opts.metricsFn() : envMock;
+    return {
+      cpuPct: custom?.cpuPct ?? null,
+      gpuPct: custom?.gpuPct ?? null,
+      ramPct: custom?.ramPct ?? ram.ramPct,
+      freeRamMb: custom?.freeRamMb ?? ram.freeRamMb,
+      totalRamMb: custom?.totalRamMb ?? ram.totalRamMb,
+      sampledAt: Date.now(),
+    };
+  }
+
+  const now = Date.now();
+  const maxAgeMs = opts.forceFresh ? 0 : (Number(opts.cacheTtlMs) || METRICS_CACHE_TTL_MS);
+  const cached = maxAgeMs > 0 ? readMetricsCache(dir) : null;
+  if (cached && Number.isFinite(cached.sampledAt) && now - cached.sampledAt <= maxAgeMs) {
+    return {
+      cpuPct: cached.cpuPct ?? null,
+      gpuPct: cached.gpuPct ?? null,
+      ramPct: ram.ramPct,
+      freeRamMb: ram.freeRamMb,
+      totalRamMb: ram.totalRamMb,
+      sampledAt: cached.sampledAt,
+    };
+  }
+
+  const canDedup = !opts.forceFresh && typeof opts.freeRamBytesFn !== 'function' && typeof opts.totalRamBytesFn !== 'function';
+  if (canDedup && inFlightMetrics.has(dir)) {
+    return inFlightMetrics.get(dir);
+  }
+
+  const runSample = async () => {
+    const prevSample = lastCpuTotals || (cached?.cpuSample && Number.isFinite(cached.cpuSample.at) ? cached.cpuSample : null);
+    const gpuPromise = sampleGpuPctAsync();
+    let cpuPct = null;
+    let currCpu = readCpuTotals();
+    if (!opts.forceFresh && prevSample && currCpu.at - prevSample.at >= 120 && currCpu.at - prevSample.at <= 2000) {
+      cpuPct = computeCpuPct(prevSample, currCpu);
+    }
+    if (cpuPct === null) {
+      await sleepMs(250);
+      const nextCpu = readCpuTotals();
+      cpuPct = computeCpuPct(currCpu, nextCpu);
+      currCpu = nextCpu;
+    }
+    lastCpuTotals = currCpu;
+    const gpuPct = await gpuPromise;
+
+    const freshRam = readRamStats(opts);
+    const snap = {
+      cpuPct,
+      gpuPct,
+      ramPct: freshRam.ramPct,
+      freeRamMb: freshRam.freeRamMb,
+      totalRamMb: freshRam.totalRamMb,
+      sampledAt: Date.now(),
+      cpuSample: currCpu,
+    };
+    writeMetricsCache(dir, snap);
+    return {
+      cpuPct: snap.cpuPct,
+      gpuPct: snap.gpuPct,
+      ramPct: snap.ramPct,
+      freeRamMb: snap.freeRamMb,
+      totalRamMb: snap.totalRamMb,
+      sampledAt: snap.sampledAt,
+    };
+  };
+
+  if (!canDedup) return runSample();
+  const promise = runSample().finally(() => {
+    inFlightMetrics.delete(dir);
+  });
+  inFlightMetrics.set(dir, promise);
+  return promise;
+}
+
+export function readSystemMetricsSync(opts = {}) {
+  const dir = opts.queueDir || getFilaDir();
+  const ram = readRamStats(opts);
+  const envMock = parseTestMetricsEnv();
+  if (envMock) {
+    return {
+      cpuPct: envMock.cpuPct ?? null,
+      gpuPct: envMock.gpuPct ?? null,
+      ramPct: envMock.ramPct ?? ram.ramPct,
+      freeRamMb: envMock.freeRamMb ?? ram.freeRamMb,
+      totalRamMb: envMock.totalRamMb ?? ram.totalRamMb,
+      sampledAt: Date.now(),
+    };
+  }
+  const cached = readMetricsCache(dir);
+  const now = Date.now();
+  let cpuPct = cached && Number.isFinite(cached.sampledAt) && now - cached.sampledAt <= 10_000
+    ? (cached.cpuPct ?? null)
+    : null;
+  if (cpuPct === null) {
+    const currCpu = readCpuTotals();
+    const prevSample = lastCpuTotals || (cached?.cpuSample && Number.isFinite(cached.cpuSample.at) ? cached.cpuSample : null);
+    if (prevSample && currCpu.at - prevSample.at >= 100 && currCpu.at - prevSample.at <= 30_000) {
+      cpuPct = computeCpuPct(prevSample, currCpu);
+    }
+    lastCpuTotals = currCpu;
+  }
+  const gpuPct = cached && Number.isFinite(cached.sampledAt) && now - cached.sampledAt <= 10_000
+    ? (cached.gpuPct ?? null)
+    : null;
+  return {
+    cpuPct,
+    gpuPct,
+    ramPct: ram.ramPct,
+    freeRamMb: ram.freeRamMb,
+    totalRamMb: ram.totalRamMb,
+    sampledAt: cached?.sampledAt || now,
+  };
+}
+
+export function isResourceOverloaded(metrics, thresholds) {
+  if (!metrics || !thresholds) return false;
+  if (Number.isFinite(metrics.cpuPct) && metrics.cpuPct > thresholds.cpuPct) return true;
+  if (Number.isFinite(metrics.gpuPct) && metrics.gpuPct > thresholds.gpuPct) return true;
+  if (Number.isFinite(metrics.ramPct) && metrics.ramPct > thresholds.ramPct) return true;
+  return false;
+}
 
 export function getFilaDir() {
   if (process.env.FILA_BUILD_DIR) return process.env.FILA_BUILD_DIR;
@@ -86,6 +365,7 @@ function normalizeFicha(raw, fallbackId = '') {
   const peso = Number.isFinite(pesoNum) && pesoNum >= 1 ? Math.min(QUEUE_CAPACITY, Math.trunc(pesoNum)) : 1;
   const tipo = String(raw.tipo ?? raw.Tipo ?? raw.type ?? '');
   const gpu = Boolean(raw.gpu ?? raw.Gpu ?? raw.gpuExclusive ?? (tipo.trim().toLowerCase() === 'jogo'));
+  const sozinho = Boolean(raw.sozinho ?? raw.Sozinho ?? isPerfMeasurementJob({ tipo, cmd: raw.cmd ?? raw.Cmd ?? raw.command }));
   const ramThrottled = Boolean(raw.ramThrottled);
   return {
     id: String(raw.id ?? raw.Id ?? fallbackId),
@@ -93,6 +373,7 @@ function normalizeFicha(raw, fallbackId = '') {
     tipo,
     peso,
     gpu,
+    sozinho,
     ramThrottled,
     pid: Number.isInteger(pid) && pid > 0 ? pid : null,
     childPid: Number.isInteger(childPid) && childPid > 0 ? childPid : null,
@@ -160,6 +441,7 @@ export function readQueueSnapshot(args = {}) {
         tipo: item.tipo,
         peso: item.peso,
         gpu: Boolean(item.gpu),
+        sozinho: Boolean(item.sozinho),
         pid: item.childPid || item.pid,
         ownerPid: item.pid,
         prioridade: item.prioridade,
@@ -207,18 +489,29 @@ export function readQueueSnapshot(args = {}) {
   }
 
   const gpuUsed = running.filter((r) => Boolean(r.gpu)).length;
-  const freeRamMb = Math.round(os.freemem() / (1024 * 1024));
-  const totalRamMb = Math.round(os.totalmem() / (1024 * 1024));
+  const metrics = readSystemMetricsSync({ queueDir: dir });
+  const thresholds = resolveResourceThresholds();
+  const resourceOverloaded = isResourceOverloaded(metrics, thresholds);
+  const perfActive = running.some((r) => Boolean(r.sozinho) || isPerfMeasurementJob(r));
+  const perfWaiting = waiting.some((w) => Boolean(w.sozinho) || isPerfMeasurementJob(w));
 
   return {
     queueDir: dir,
+    mode: 'resource_90',
     paused,
     usedPoints,
     capacity: QUEUE_CAPACITY,
     gpuUsed,
     gpuCapacity: GPU_CAPACITY,
-    freeRamMb,
-    totalRamMb,
+    cpuPct: metrics.cpuPct,
+    gpuPct: metrics.gpuPct,
+    ramPct: metrics.ramPct,
+    freeRamMb: metrics.freeRamMb,
+    totalRamMb: metrics.totalRamMb,
+    thresholds,
+    resourceOverloaded,
+    perfActive,
+    perfWaiting,
     runningCount: running.length,
     waitingCount: waiting.length,
     running,
@@ -327,8 +620,11 @@ function listLiveFichasAndPruneDead(fichasDir, selfId) {
     } catch (err) {
       try {
         const st = fs.statSync(full);
-        if (err?.code === 'EBUSY' || err?.code === 'EPERM' || Date.now() - st.mtimeMs < 5000) {
+        const ageMs = Date.now() - st.mtimeMs;
+        if (err?.code === 'EBUSY' || err?.code === 'EPERM' || ageMs < 5000) {
           hasUnreadableRecent = true;
+        } else if (ageMs > CORRUPT_FICHA_PRUNE_MS) {
+          fs.rmSync(full, { force: true });
         }
       } catch {
         // file removed concurrently
@@ -441,9 +737,15 @@ export async function acquireQueueSlot(opts = {}) {
   const nome = String(opts.nome || 'recomp-lab').slice(0, 80);
   const prioridade = Boolean(opts.prioridade);
   const cmd = String(opts.cmd || '').slice(0, 240);
+  const isPerf = isPerfMeasurementJob({ sozinho: opts.sozinho, tipo, cmd });
   const criado = new Date().toISOString();
   const pollMs = Math.max(40, Number(opts.pollMs) || DEFAULT_POLL_MS);
   const waitTimeoutMs = Number(opts.waitTimeoutMs) > 0 ? Number(opts.waitTimeoutMs) : 0;
+  const thresholds = resolveResourceThresholds(opts);
+  const rawStagger = opts.admitStaggerMs !== undefined
+    ? Number(opts.admitStaggerMs)
+    : (process.env.FILA_ADMIT_STAGGER_MS !== undefined ? Number(process.env.FILA_ADMIT_STAGGER_MS) : DEFAULT_ADMIT_STAGGER_MS);
+  const admitStaggerMs = Number.isFinite(rawStagger) && rawStagger >= 0 ? rawStagger : DEFAULT_ADMIT_STAGGER_MS;
 
   const baseFicha = {
     id,
@@ -451,6 +753,7 @@ export async function acquireQueueSlot(opts = {}) {
     tipo,
     peso,
     gpu,
+    sozinho: isPerf,
     estado: 'espera',
     pid: process.pid,
     prioridade,
@@ -463,9 +766,10 @@ export async function acquireQueueSlot(opts = {}) {
   let startedAtMs = 0;
   let promoted = false;
   let released = false;
-  let notifiedWaiting = false;
+  let lastNotifiedReason = null;
   let ramThrottled = false;
   let admittedFreeRamMb = 0;
+  let admittedMetrics = null;
 
   const cleanupFichaOnly = () => {
     if (released) return;
@@ -494,6 +798,7 @@ export async function acquireQueueSlot(opts = {}) {
           tipo,
           peso,
           gpu,
+          sozinho: isPerf,
           ramThrottled,
           codigo: Number.isFinite(Number(exitCode)) ? Number(exitCode) : 1,
           segundos,
@@ -507,42 +812,78 @@ export async function acquireQueueSlot(opts = {}) {
   };
 
   const waitStart = Date.now();
+  let forceFreshNext = false;
   try {
     while (true) {
       if (opts.signal?.aborted) {
         throw new Error('Build queue wait aborted.');
       }
 
+      const metrics = isPerf
+        ? null
+        : await sampleSystemMetricsAsync({
+            queueDir: dir,
+            forceFresh: forceFreshNext,
+            metricsFn: opts.metricsFn,
+            freeRamBytesFn: opts.freeRamBytesFn,
+            totalRamBytesFn: opts.totalRamBytesFn,
+          });
+      forceFreshNext = false;
+
       const tryClaim = (dryRun) => {
-        if (fs.existsSync(path.join(dir, 'pausa'))) return false;
+        if (fs.existsSync(path.join(dir, 'pausa'))) return { ok: false, reason: 'paused' };
         const { running, waiting, hasUnreadableRecent } = listLiveFichasAndPruneDead(fichasDir, id);
-        if (hasUnreadableRecent) return false;
-        const usedPoints =
-          countLegacyLockPoints(dir) + running.reduce((sum, item) => sum + item.peso, 0);
-        const gpuActive = running.some((item) => Boolean(item.gpu));
-
-        const cpuFits = (opts.sozinho || peso >= QUEUE_CAPACITY)
-          ? (usedPoints === 0 && !gpuActive)
-          : (usedPoints + peso <= QUEUE_CAPACITY);
-        const gpuFits = !gpu || !gpuActive;
-        if (!cpuFits || !gpuFits) return false;
-
-        // Enforce head-of-line order with safe non-GPU backfill behind GPU-blocked waiters
-        const orderedWaiting = sortWaitingQueue([...waiting, { id, prioridade, criado, peso, gpu }]);
+        if (hasUnreadableRecent) return { ok: false, reason: 'busy' };
+        const legacyPoints = countLegacyLockPoints(dir);
+        const orderedWaiting = sortWaitingQueue([
+          ...waiting,
+          { id, prioridade, criado, peso, gpu, tipo, cmd, sozinho: isPerf },
+        ]);
         const myIdx = orderedWaiting.findIndex((w) => w.id === id);
-        if (myIdx > 0) {
-          const ahead = orderedWaiting.slice(0, myIdx);
-          if (gpu || peso > 2 || !gpuActive || ahead.some((w) => !w.gpu || w.peso >= QUEUE_CAPACITY)) {
-            return false;
+        const ahead = myIdx > 0 ? orderedWaiting.slice(0, myIdx) : [];
+
+        if (isPerf) {
+          // Performance measurements are the sole exclusive exception: must run alone (0 running) and yield only to earlier perf jobs.
+          if (running.length > 0 || legacyPoints > 0) {
+            return { ok: false, reason: 'perf_waiting_drain' };
           }
-          const runningGpuPts = running.filter((r) => Boolean(r.gpu)).reduce((s, r) => s + r.peso, 0);
-          const usedPointsAfterGpu = (usedPoints - runningGpuPts) + peso;
-          if (usedPointsAfterGpu + Math.max(...ahead.map((w) => w.peso)) > QUEUE_CAPACITY) {
-            return false;
+          if (ahead.some((item) => isPerfMeasurementJob(item))) {
+            return { ok: false, reason: 'fifo' };
+          }
+        } else {
+          if (running.some((item) => isPerfMeasurementJob(item))) {
+            return { ok: false, reason: 'perf_active' };
+          }
+          if (ahead.some((item) => isPerfMeasurementJob(item))) {
+            return { ok: false, reason: 'perf_ahead' };
+          }
+          if (ahead.length > 0) {
+            return { ok: false, reason: 'fifo' };
+          }
+
+          const now = Date.now();
+          let latestStartMs = 0;
+          for (const r of running) {
+            const ts = parseTimestampMs(r.inicio);
+            if (Number.isFinite(ts) && ts < Number.MAX_SAFE_INTEGER && ts <= now && ts > latestStartMs) {
+              latestStartMs = ts;
+            }
+          }
+          if (running.length > 0 && admitStaggerMs > 0 && latestStartMs > 0) {
+            if (now - latestStartMs < admitStaggerMs) {
+              return { ok: false, reason: 'stagger' };
+            }
+            if ((metrics?.sampledAt || 0) < latestStartMs + Math.min(admitStaggerMs, 400)) {
+              return { ok: false, reason: 'refresh_metrics', forceFreshNow: true };
+            }
+          }
+
+          if (isResourceOverloaded(metrics, thresholds)) {
+            return { ok: false, reason: 'overloaded' };
           }
         }
 
-        // Deadlock-free Free-RAM guard
+        // Optional extra parallelism throttle if minFreeRamMb is configured above the 90% floor
         let minFreeRamMb;
         if (opts.minFreeRamMb !== undefined) {
           minFreeRamMb = Number(opts.minFreeRamMb);
@@ -563,23 +904,14 @@ export async function acquireQueueSlot(opts = {}) {
               : 0;
           }
         }
-        const freeRamBytes = typeof opts.freeRamBytesFn === 'function' ? opts.freeRamBytesFn() : os.freemem();
-        const freeRamMb = Math.round(freeRamBytes / (1024 * 1024));
-        const ramGuardGraceMs = opts.ramGuardGraceMs !== undefined
-          ? Number(opts.ramGuardGraceMs)
-          : (process.env.FILA_RAM_GUARD_GRACE_MS !== undefined ? Number(process.env.FILA_RAM_GUARD_GRACE_MS) : 4000);
-        let slotRamThrottled = false;
-        if (Number.isFinite(minFreeRamMb) && minFreeRamMb > 0 && freeRamMb < minFreeRamMb) {
-          if (usedPoints > 0 || Date.now() - waitStart < ramGuardGraceMs) {
-            return false;
-          }
-          slotRamThrottled = true;
-        }
+        const freeRamMb = metrics ? metrics.freeRamMb : readRamStats(opts).freeRamMb;
+        const slotRamThrottled = !isPerf && Number.isFinite(minFreeRamMb) && minFreeRamMb > 0 && freeRamMb < minFreeRamMb;
 
-        if (dryRun) return true;
+        if (dryRun) return { ok: true };
 
         ramThrottled = slotRamThrottled;
         admittedFreeRamMb = freeRamMb;
+        admittedMetrics = metrics;
         startedAtMs = Date.now();
         promoted = true;
         writeJsonAtomicSync(fichaPath, {
@@ -588,12 +920,15 @@ export async function acquireQueueSlot(opts = {}) {
           estado: 'rodando',
           inicio: new Date(startedAtMs).toISOString(),
         });
-        return true;
+        return { ok: true };
       };
       // Look without the lock first: only a request that can start now competes for it.
-      const claimed = tryClaim(true) && (await withClaimLock(lockDir, () => tryClaim(false)));
+      let claimResult = tryClaim(true);
+      if (claimResult.ok) {
+        claimResult = (await withClaimLock(lockDir, () => tryClaim(false))) ?? { ok: false, reason: 'busy' };
+      }
 
-      if (claimed) {
+      if (claimResult.ok) {
         const setChildPid = (childPid) => {
           if (released || !promoted) return;
           const cp = Number(childPid);
@@ -621,8 +956,10 @@ export async function acquireQueueSlot(opts = {}) {
           tipo,
           peso,
           gpu,
+          sozinho: isPerf,
           ramThrottled,
           freeRamMb: admittedFreeRamMb,
+          metrics: admittedMetrics,
           recommendedJobs: ramThrottled ? 2 : null,
           waitedMs: Date.now() - waitStart,
           setChildPid,
@@ -631,9 +968,19 @@ export async function acquireQueueSlot(opts = {}) {
         };
       }
 
-      if (!notifiedWaiting && typeof opts.onWaiting === 'function') {
-        notifiedWaiting = true;
-        opts.onWaiting({ id, nome, tipo, peso, gpu });
+      if (claimResult.forceFreshNow) {
+        forceFreshNext = true;
+        continue;
+      }
+
+      const transientReason = claimResult.reason === 'stagger' || claimResult.reason === 'busy' || claimResult.reason === 'fifo';
+      if (
+        typeof opts.onWaiting === 'function' &&
+        !transientReason &&
+        claimResult.reason !== lastNotifiedReason
+      ) {
+        lastNotifiedReason = claimResult.reason;
+        opts.onWaiting({ id, nome, tipo, peso, gpu, sozinho: isPerf, reason: claimResult.reason, metrics });
       }
 
       if (waitTimeoutMs > 0 && Date.now() - waitStart >= waitTimeoutMs) {

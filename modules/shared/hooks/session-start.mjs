@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { logActivity } from '../activity.mjs';
 import { publishLsBridgeFromEnv } from '../ls_bridge.mjs';
+import { lowerAgentHosts } from '../priority.mjs';
 import { loadToolkitSettings } from '../settings.mjs';
 
 const MAX_STDIN_BYTES = 256 * 1024;
@@ -444,6 +445,7 @@ function writeAndExit(text) {
 
 async function main() {
   try {
+    lowerAgentHosts();
     const raw = (await readStdin()).trim();
     if (!raw) {
       writeAndExit('{}\n');
