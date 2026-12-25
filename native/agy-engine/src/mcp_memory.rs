@@ -198,14 +198,14 @@ pub fn dispatch_memory_tool(
                     let cause = str_opt(&args, &["cause"]).unwrap_or("").to_string();
                     let fix = str_opt(&args, &["fix", "resolution"]).unwrap_or("").to_string();
                     let tags = string_vec_opt(&args, &["tags"]);
-                    state.memory_cache.with_store(mem_dir.as_deref(), |store| {
+                    state.memory_cache.with_procedural_store(mem_dir.as_deref(), |store| {
                         record_vaccine(store, &sig, &cause, &fix, &repo, tags)
                     })
                 }
                 "list" => {
                     let tag_filter = str_opt(&args, &["tag"]).map(|s| s.to_ascii_lowercase());
                     let repo_low = repo.to_ascii_lowercase();
-                    state.memory_cache.with_store(mem_dir.as_deref(), |store| {
+                    state.memory_cache.with_procedural_store(mem_dir.as_deref(), |store| {
                         let items: Vec<Value> = store
                             .procedural
                             .vaccines
@@ -232,7 +232,7 @@ pub fn dispatch_memory_tool(
                         .to_string();
                     let limit = usize_opt(&args, &["limit"], 5);
                     let repo_opt = if repo.is_empty() { None } else { Some(repo.as_str()) };
-                    state.memory_cache.with_store(mem_dir.as_deref(), |store| {
+                    state.memory_cache.with_procedural_store(mem_dir.as_deref(), |store| {
                         let matches = lookup_vaccines(store, &err_txt, repo_opt, limit);
                         Ok(json!({ "count": matches.len(), "matches": matches }))
                     })
@@ -291,7 +291,7 @@ fn handle_inbox_action(
             let kind = str_opt(args, &["kind"]);
             let subject = str_opt(args, &["subject"]).unwrap_or("");
             let body = str_opt(args, &["body", "message"]).unwrap_or("");
-            state.memory_cache.with_store(mem_dir, |store| {
+            state.memory_cache.with_procedural_store(mem_dir, |store| {
                 inbox_send(store, workspace, project, repo_path, from_agent, kind, subject, body)
             })
         }
@@ -301,7 +301,7 @@ fn handle_inbox_action(
             let project = str_opt(args, &["project"]);
             let st = str_opt(args, &["state"]);
             let limit = usize_opt(args, &["limit"], 50);
-            state.memory_cache.with_store(mem_dir, |store| {
+            state.memory_cache.with_procedural_store(mem_dir, |store| {
                 Ok(inbox_list(store, &cands, workspace, project, st, limit))
             })
         }
@@ -311,7 +311,7 @@ fn handle_inbox_action(
             let cands = string_vec_opt(args, &["candidatePaths", "candidate_paths", "repoPath", "repo_path"]);
             let limit = usize_opt(args, &["limit"], 20);
             let allow_all = bool_opt(args, &["all"], false);
-            state.memory_cache.with_store(mem_dir, |store| {
+            state.memory_cache.with_procedural_store(mem_dir, |store| {
                 inbox_pop(store, workspace, project, &cands, limit, allow_all)
             })
         }
@@ -319,13 +319,13 @@ fn handle_inbox_action(
             let ids = string_vec_opt(args, &["ids", "id"]);
             state
                 .memory_cache
-                .with_store(mem_dir, |store| inbox_ack(store, &ids))
+                .with_procedural_store(mem_dir, |store| inbox_ack(store, &ids))
         }
         "needs_legacy_import" => {
             let src = str_opt(args, &["sourcePath", "source_path"]).unwrap_or("");
             let mtime = args.get("sourceMtimeMs").or_else(|| args.get("mtimeMs")).and_then(Value::as_i64).unwrap_or(0);
             let size = args.get("sourceSize").or_else(|| args.get("size")).and_then(Value::as_u64).unwrap_or(0);
-            state.memory_cache.with_store(mem_dir, |store| {
+            state.memory_cache.with_procedural_store(mem_dir, |store| {
                 Ok(inbox_needs_legacy_import(store, src, mtime, size))
             })
         }
@@ -339,7 +339,7 @@ fn handle_inbox_action(
                 .map(serde_json::from_value)
                 .transpose()?
                 .unwrap_or_default();
-            state.memory_cache.with_store(mem_dir, |store| {
+            state.memory_cache.with_procedural_store(mem_dir, |store| {
                 inbox_import_legacy_batch(store, src, mtime, size, rows)
             })
         }
@@ -894,5 +894,93 @@ mod tests {
         assert!(o2_str.contains("Content-Length:"));
         assert!(o2_str.contains("\"id\":10"));
         assert!(o2_str.contains("Invalid Content-Length"));
+    }
+
+    #[test]
+    fn procedural_tools_keep_episodic_lazy_until_episodic_query() {
+        let dir = tempdir().unwrap();
+        let mem_dir = dir.path().join("mem");
+        let carbon = dir.path().join("state.json");
+        std::fs::write(
+            &carbon,
+            r#"{"cycles":[{"id":"c-lazy","repo":"agy-toolkit","task":"LazyCheck","summary":"Distinctive episodic token ZXQ_LAZY_91827 for lazy snapshot loading verification."}]}"#,
+        )
+        .unwrap();
+
+        // Populate episodic.agymem on disk using a separate EngineState
+        {
+            let seed_state = test_state(mem_dir.clone(), dir.path().join("code_seed"));
+            let seeded = dispatch_memory_tool(
+                &seed_state,
+                "memory_search",
+                json!({
+                    "query": "ZXQ_LAZY_91827",
+                    "sync": true,
+                    "sources": {
+                        "carbonLoopState": carbon.to_string_lossy(),
+                        "antigravityBrainDir": dir.path().join("empty_brain").to_string_lossy(),
+                        "claudeProjectsDir": dir.path().join("empty_claude").to_string_lossy()
+                    }
+                }),
+            )
+            .unwrap();
+            assert!(!seeded["hits"].as_array().unwrap().is_empty());
+            assert!(mem_dir.join("episodic.agymem").is_file());
+        }
+
+        // Fresh EngineState: procedural inbox & vaccine operations must NOT load episodic.agymem
+        let state = test_state(mem_dir.clone(), dir.path().join("code_fresh"));
+        assert!(!state.memory_cache.is_episodic_loaded(None));
+
+        let sent = dispatch_memory_tool(
+            &state,
+            "memory_inbox",
+            json!({"action": "send", "workspace": "default", "project": "demo", "subject": "Ping", "body": "Lazy check"}),
+        )
+        .unwrap();
+        assert_eq!(sent["ok"], true);
+        assert!(!state.memory_cache.is_episodic_loaded(None));
+
+        let listed = dispatch_memory_tool(
+            &state,
+            "memory_inbox",
+            json!({"action": "list", "state": "pending"}),
+        )
+        .unwrap();
+        assert_eq!(listed["count"], 1);
+        assert!(!state.memory_cache.is_episodic_loaded(None));
+
+        let vac_rec = dispatch_memory_tool(
+            &state,
+            "memory_vaccine",
+            json!({"action": "record", "signature": "E0507 move out of borrowed", "cause": "Moved field", "fix": "Borrow or clone", "repo": "demo"}),
+        )
+        .unwrap();
+        assert_eq!(vac_rec["ok"], true);
+        assert!(!state.memory_cache.is_episodic_loaded(None));
+
+        let vac_look = dispatch_memory_tool(
+            &state,
+            "memory_vaccine",
+            json!({"action": "lookup", "error": "E0507 move out of borrowed", "repo": "demo"}),
+        )
+        .unwrap();
+        assert_eq!(vac_look["count"], 1);
+        assert!(!state.memory_cache.is_episodic_loaded(None));
+
+        // Subsequent memory_search on the same EngineState loads episodic.agymem and finds the match
+        let found = dispatch_memory_tool(
+            &state,
+            "memory_search",
+            json!({"query": "ZXQ_LAZY_91827", "sync": false}),
+        )
+        .unwrap();
+        assert!(state.memory_cache.is_episodic_loaded(None));
+        let hits = found["hits"].as_array().unwrap();
+        assert!(!hits.is_empty(), "expected episodic hit after lazy load");
+        assert!(
+            hits.iter().any(|h| h["snippet"].as_str().unwrap_or("").contains("ZXQ_LAZY_91827")),
+            "expected ZXQ_LAZY_91827 in hits: {hits:?}"
+        );
     }
 }

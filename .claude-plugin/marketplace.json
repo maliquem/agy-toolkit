@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "agy-toolkit",
-      "description": "AGY Toolkit no Claude Desktop: fila de build compartilhada com o Antigravity, MCPs (windows, tools, lab, code, perfhelper, vision) e 9 skills.",
+      "description": "AGY Toolkit no Claude Desktop: fila de build compartilhada com o Antigravity, MCPs nativos (windows, tools, lab, agy-code, perfhelper, vision, agy-probe, agy-memory) e 10 skills.",
       "source": "./",
       "strict": false,
       "skills": [
@@ -14,6 +14,7 @@
         "./claude/skills/compactar",
         "./claude/skills/desempenho",
         "./claude/skills/documento",
+        "./skills/frontend-design",
         "./claude/skills/inserir-iso",
         "./claude/skills/ocr",
         "./skills/recomp",

@@ -6,16 +6,16 @@
 
 <p align="center">
   <strong>Unified Antigravity Mega-Plugin Suite for Windows (EN / PT-BR)</strong><br/>
-  Live MCP App monitor · Windows file shortcuts · Dynamic model router · Media compression · KV cache &amp; inbox guards · Native dev tools · Recomp lab · Portable <code>ripwire</code> &amp; <code>agy-vision</code> MCPs · 11 workflow skills
+  Live MCP App monitor · Windows file shortcuts · Dynamic model router · Media compression · KV cache &amp; <code>agy-memory</code> inbox guards · Native <code>agy-engine</code> (<code>agy-search</code>, <code>agy-find</code>, <code>agy-media</code>, <code>agy-slim</code>, <code>agy-guard</code>, <code>agy-review-gate</code>, <code>agy-code</code>, <code>agy-memory</code>, <code>agy-lab</code>) · Portable <code>agy-probe</code> &amp; <code>agy-vision</code> MCPs · 12 workflow skills
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.0.0-3b82f6?style=flat-square" alt="Version 2.0.0" />
+  <img src="https://img.shields.io/badge/version-2.1.0-3b82f6?style=flat-square" alt="Version 2.1.0" />
   <img src="https://img.shields.io/badge/platform-Windows-0ea5e9?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
   <img src="https://img.shields.io/badge/PowerShell-7%2B-1e40af?style=flat-square" alt="PowerShell 7+" />
-  <img src="https://img.shields.io/badge/tests-105%2F105%20passing-16a34a?style=flat-square" alt="Tests 105/105 passing" />
+  <img src="https://img.shields.io/badge/tests-128%2F128%20passing-16a34a?style=flat-square" alt="Tests 128/128 passing" />
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 ## Visual Tour
 
 ### Live Monitor — Dark Mode (English, Wide View)
-Real-time activity feed across all hooks and MCP servers, media savings KPIs, live build queue, active subagents, background tasks, Windows power plan, `ai-memory` inbox, 7/7 health checks, quick toggles, and instant settings:
+Real-time activity feed across all hooks and MCP servers, media savings KPIs, live build queue, active subagents, background tasks, Windows power plan, `agy-memory` inbox, 9/9 native health checks, quick toggles, and instant settings:
 
 <p align="center">
   <img src="assets/screenshots/monitor-en-dark.png" alt="AGY Toolkit Live Monitor — Dark Theme (English)" width="900" />
@@ -67,16 +67,16 @@ Switch seamlessly between **PT** and **EN** from the header toggle. When any dep
 
 ## Complete Feature Set
 
-AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **11 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
+AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **12 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
 
 ### 1. Live Monitor MCP App (`modules/dashboard/` → `agy-toolkit_router/abrir_monitor`)
 - **Bilingual (`EN` / `PT-BR`)**: Header **PT | EN** switch + `Auto` mode persisted in `~/.gemini/config/agy-toolkit.json` and shared with `abrir-windows`.
 - **Unified Activity Feed (`modules/shared/activity.mjs`)**: Live 2.5s stream of hook and MCP actions with module filter chips, instant search, automatic secret redaction, and safe log rotation.
 - **Live Environment (`modules/dashboard/lib/runtime.mjs`):** Reads local Antigravity state directly (`<5ms` cached) to display running/waiting build queue processes, active subagents (role, type, model, session), non-queued background tasks & timers, and the active Windows power plan / GPU lock status.
 - **Offline Session Metrics (`modules/dashboard/lib/transcript_metrics.mjs`):** Analyzes recent local `transcript.jsonl` files (`cache hit`, `turns / 10 ops`, `stalls >60s`, average tool return bytes) directly inside the Health pane and diagnostics output.
-- **Environment Health & Onboarding**: Verifies `ripgrep (rg)`, `fd`, `ripwire`, `ffmpeg`, `Python + Pillow`, `ai-memory hooks`, and `rtk config`. Displays an actionable banner + Health card button to launch the guided dependency installer whenever anything is missing.
+- **Environment Health & Onboarding**: Verifies all **9/9 native AGY checks** (`agy-search`, `agy-find`, `agy-code`, `agy-vision`, `agy-probe & desktop`, `agy-media`, `agy-lab`, `agy-memory & inbox`, `agy-slim & guard`, with optional legacy fallbacks). Displays an actionable banner + Health card button to launch the guided dependency installer whenever anything is missing.
 - **Carbon Loop Integration (`modules/dashboard/lib/carbon_loop.mjs` + `ls-bridge.json`):** Zero-config pairing with [Agy-gemini-orchestrator](https://github.com/maliquem/Agy-gemini-orchestrator) — automatic Antigravity LS bridge (`ls-bridge.json`), one-click **Start/Stop server** with live `/healthz` online detection, **Copy MCP URL** & pairing code, verified Tailscale Funnel detection + one-click activation, inline **Quick Setup** (`publicUrl`, Pareto `defaultExecutor`, and `Auto post-session /analise` toggle), and dedicated post-session `/analise` review card inside each cycle.
-- **Quick Controls, Settings & Diagnostics**: Toggle `Model Router`, `Media Slim`, `Cache Guard`, and `Inbox ai-memory` live; tune KV cache warning threshold (`80K`–`200K`), Media Slim max image edge (`768px`–`1920px`), and Router max tier (`Hydrogen High` → `Helium XHigh` → `Neon High` → `Neon XHigh` → `Carbon High`); open config/log folders in Explorer; or copy a secret-redacted diagnostics report (including Carbon Loop status) in one click.
+- **Quick Controls, Settings & Diagnostics**: Toggle `Model Router`, `Media Slim`, `Cache Guard`, and `Inbox agy-memory` live; tune KV cache warning threshold (`80K`–`200K`), Media Slim max image edge (`768px`–`1920px`), and Router max tier (`Hydrogen High` → `Helium XHigh` → `Neon High` → `Neon XHigh` → `Carbon High`); open config/log folders in Explorer; or copy a secret-redacted diagnostics report (including Carbon Loop status) in one click.
 
 ### 2. Windows Shortcuts (`modules/abrir-windows/` → `agy-toolkit_windows`)
 - `mostrar_atalhos`: Renders a compact inline chat card with **Open in Browser / Default App**, **Open in Explorer**, and **Copy** buttons. Accepts both English (`path`, `label`, `items`) and Portuguese (`caminho`, `rotulo`, `itens`) arguments.
@@ -93,15 +93,15 @@ AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `Session
 - **`PreToolUse` non-destructive previews**: Redirects `read_file` on large images (`>1280px`) to a cached preview while keeping original files **100% untouched byte-for-byte** (preserving PNG/WebP RGBA alpha and automatically skipping `ocr`, `golden`, and `full-res` folders).
 
 ### 5. Inbox & KV Cache Guard (`modules/inbox-and-cache-guard/` → `PreInvocation` + `PreToolUse`)
-- **Cross-Project `ai-memory` Inbox**: Automatically notifies interactive sessions (never subagents) when pending agent-to-agent messages exist for the active workspace.
+- **Cross-Project `agy-memory` Inbox**: Automatically notifies interactive sessions (never subagents) when pending agent-to-agent messages exist for the active workspace (emits `[agy-memory inbox]`, with automatic one-time migration from legacy `ai-memory` SQLite).
 - **5-Minute KV Cache Cliff Guard**: Tracks total active context (`input_tokens + cache_read_tokens`, resetting cleanly after `/compact` `CHECKPOINT` steps) and warns before running long blocking commands when context exceeds the configured threshold (`120K` default).
 - **Micro-Skills Extractor (`extract-micro-skills.mjs`)**: Scans session transcripts to extract recurring failed→succeeded retry patterns into `.agents/micro-skills.md`.
 
 ### 6. Dev Toolbox (`modules/dev-toolbox/` → `agy-toolkit_tools`)
 | Tool | Purpose |
 | :--- | :--- |
-| `fast_search` | Native `ripgrep` (`rg`) search (`eager: true`) with single or batch `queries[]` (up to 15 mixed `regex`, `text`, `glob`, and read-only `git` queries), `<8KB` cap, and spill-on-overflow (`spillPath`). |
-| `fast_find` | Native `fd` file/directory listing (`eager: true`, replaces slow shell `Get-ChildItem`/`ls`) with spill-on-overflow. |
+| `fast_search` | Native `agy-search` (`agy-engine`, with `rg`/`fd` fallback) search (`eager: true`) with single or batch `queries[]` (up to 15 mixed `regex`, `text`, `glob`, and read-only `git` queries), `<8KB` cap, and spill-on-overflow (`spillPath`). |
+| `fast_find` | Native `agy-find` (`agy-engine`, with `fd` fallback) file/directory listing (`eager: true`, replaces slow shell `Get-ChildItem`/`ls`) with spill-on-overflow. |
 | `quick_outline` | Zero-dep multi-language symbol/section outline (`outline` / `skeleton`) for 1–25 files (JS/TS, Python, C/C++/Rust/Go/Java/C#, PowerShell, Shell, HTML/Vue/Svelte, CSS, MD, JSON/YAML/TOML) under `<8.6KB` with spill-on-overflow. |
 | `data_query` | Reads JSON, JSONL, CSV and TSV without inline Python (`eager: true`), over one file or a glob: structure, filters, chosen fields, counts per group with sum/avg/min/max, sorting. Answers stay under `12KB`. |
 | `img_inspect` | Batch-inspects up to 24 images: RGBA alpha stats, non-transparent bbox, most frequent colors, and numeric diff vs. golden reference, whole or inside a region. `saveTo` crops, shrinks and converts. |
@@ -135,7 +135,7 @@ AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `Session
 ### 9b. Native Focusless `agy-probe v0.2.0` + `agy-desktop` (`modules/shared/agy-probe-launcher.mjs` → `agy-toolkit_probe`)
 - 5-tool native Rust Win32 inspection & focusless UI Automation MCP server (`probe_binary`, `probe_run`, `probe_window`, plus `probe_ui_tree` and `probe_ui_act`): inspects and operates native Windows apps without stealing focus or writing plaintext snapshots to disk (in-memory `@s<snap>:e<id>` ring buffer, automatic `PrintWindow` + `agy-vision` GPU fallback, built-in `POLICY_DENIED` guard).
 
-### 10. 11 Built-In Workflow Skills (`skills/`)
+### 10. 12 Built-In Workflow Skills (`skills/`)
 | Skill | Workflow |
 | :--- | :--- |
 | `agent-desktop` | Inspect and control native Windows apps via UI Accessibility tree without screenshots or focus stealing. |
@@ -144,6 +144,7 @@ AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `Session
 | `compactar` | Prepares a lean preservation anchor before running `/compact`. |
 | `desempenho` | Measurement-first CPU/GPU performance study and attack sheet before optimizing. |
 | `documento` | High-density technical documentation format optimized for AI consumption. |
+| `frontend-design` | High-craft web, native desktop (Rust GPUI, Iced wgpu, Slint, Direct2D), and WGSL UI design with OKLCH + APCA/WCAG contrast physics and deterministic `audit_ui_slop.py` checks. |
 | `inserir-iso` | Validated PS1/PS2 ISO/BIN+CUE translation reinsertion (pixel-width VWF, LBA/ECC integrity, dual 1x/4x textures, hidden smoke test, `.xdelta`/`.ppf`). |
 | `ocr` | Game texture OCR, graphical translation, RGBA rendering, and interactive side-by-side HTML review form. |
 | `recomp` | Takes a console game from disc to a native PC program: image x-ray (`disco.py`), tool selection, 13 gated phases, 78 requirements with proof (`painel.py`), 11 guides (PS1, PS2, other consoles, fidelity, pitfalls, testing, features, translation, release) and a package check against the disc (`confere_pacote.py`). |
@@ -164,7 +165,7 @@ On **first-time installation**, `scripts/install.ps1` inspects every dependency 
 | **Python** | `3.10+` | Runs `img_helper.py` (`Pillow`) and optional Recomp Lab scripts | [python.org](https://www.python.org/) |
 | **WinGet** | Built into Windows 10/11 | Auto-installs native CLI packages (`rg`, `fd`, `ffmpeg`, `Python`) | [microsoft/winget-cli](https://github.com/microsoft/winget-cli) |
 
-### Auto-Installed Dependencies (9 Checked by `install.ps1` · 7 Monitored Live)
+### Auto-Installed Dependencies (9 Checked by `install.ps1` · 9 Monitored Live)
 | Dependency | Used By | Auto-Install Method (`install.ps1`) | Official Reference |
 | :--- | :--- | :--- | :--- |
 | **ripgrep (`rg`)** | `dev-toolbox` (`fast_search`) | `winget install -e --id BurntSushi.ripgrep.MSVC` | [BurntSushi/ripgrep](https://github.com/BurntSushi/ripgrep) |
@@ -233,8 +234,8 @@ claude plugin install agy-toolkit@agy-toolkit
 ```
 
 - **Build queue hook:** heavy builds and tests run by Claude (Bash or PowerShell) use the same queue as Antigravity. Outside the queue, the hook blocks the command and gives Claude the `node …/fila-exec.mjs … --` prefix to put before the heavy part; nothing is rewritten, and the new command goes through normal permissions. Put `[no-queue]` in a comment inside the command to skip it.
-- **MCP servers:** `windows`, `tools` (`data_query`, `img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`ripwire`), `perfhelper` (needs `perfhelper` in `PATH`), and `vision` (`agy-vision`).
-- **9 skills:** all except `analise` and `auditoria`, which have their own Claude plugins. Generated from `skills/` by `node scripts/build-claude-skills.mjs`; run it after editing a source skill.
+- **MCP servers:** `windows`, `tools` (`data_query`, `img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`agy-code`), `perfhelper` (needs `perfhelper` in `PATH`), `vision` (`agy-vision`), `probe` (`agy-probe`), and `memory` (`agy-memory`).
+- **10 skills:** all except `analise` and `auditoria`, which have their own Claude plugins (`frontend-design` and `recomp` ship directly from `skills/`, while the remaining 8 are generated into `claude/skills/` by `node scripts/build-claude-skills.mjs`; run it after editing a generated source skill).
 - **Scripts:** `jogo.py`, `medir.py`, `imagem.py` and `preparo-medicao.ps1` come with the plugin; `game_smoke` and `perf_run` need nothing else in `~/.claude/scripts/`.
 - **Updates:** Claude reads the version from the root `plugin.json`. Bump it on every release, or installs from GitHub stay on the old copy.
 - **Antigravity only:** live monitor, model router, media slim, KV cache and inbox guards.
@@ -267,4 +268,4 @@ pwsh -NoProfile -File .\scripts\uninstall.ps1
 npm test
 ```
 
-Runs every test suite (`105` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.
+Runs every test suite (`128` unit and MCP stdio integration tests), including clean-PC fallback stubs for `recomp-lab`.

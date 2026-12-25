@@ -18,7 +18,7 @@ const CLAIM_LOCK_STALE_MS = 15_000;
 const DEFAULT_POLL_MS = 200;
 const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
-let lastCpuTotals = null;
+let lastCpuTotals = readCpuTotals();
 const inFlightMetrics = new Map();
 let nvidiaSmiMissingUntil = 0;
 
@@ -268,7 +268,9 @@ export function readSystemMetricsSync(opts = {}) {
     if (prevSample && currCpu.at - prevSample.at >= 100 && currCpu.at - prevSample.at <= 30_000) {
       cpuPct = computeCpuPct(prevSample, currCpu);
     }
-    lastCpuTotals = currCpu;
+    if (!prevSample || currCpu.at - prevSample.at >= 100) {
+      lastCpuTotals = currCpu;
+    }
   }
   const gpuPct = cached && Number.isFinite(cached.sampledAt) && now - cached.sampledAt <= 10_000
     ? (cached.gpuPct ?? null)

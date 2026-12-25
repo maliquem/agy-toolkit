@@ -34,9 +34,19 @@ import { resolveAgyEngineBin, tryCallEngineSync } from '../../shared/agy-engine-
 import { DEFAULT_CONFIG as MEDIA_DEFAULTS } from '../../media-slim/lib/media.mjs';
 import { DEFAULT_USER_CONFIG as ROUTER_DEFAULTS, normalizeRouterTier } from '../../model-router/lib/catalog.mjs';
 import { DEFAULT_CONFIG as CACHE_DEFAULTS } from '../../inbox-and-cache-guard/lib/cache_guard.mjs';
-import { getDefaultAiMemoryDbPath, normalizeRepoPath, syncLegacyAiMemoryInbox } from '../../inbox-and-cache-guard/lib/inbox.mjs';
+import {
+  getDefaultAiMemoryDbPath,
+  listPendingInboxFast,
+  normalizeRepoPath,
+  syncLegacyAiMemoryInbox,
+} from '../../inbox-and-cache-guard/lib/inbox.mjs';
 import { queueStatus } from '../../recomp-lab/lib/runners.mjs';
-import { isResourceOverloaded, resolveResourceThresholds, sampleSystemMetricsAsync } from '../../recomp-lab/lib/queue.mjs';
+import {
+  isResourceOverloaded,
+  readSystemMetricsSync,
+  resolveResourceThresholds,
+  sampleSystemMetricsAsync,
+} from '../../recomp-lab/lib/queue.mjs';
 import { getRuntimeActivity } from './runtime.mjs';
 import {
   controlCarbonLoop,
@@ -67,6 +77,12 @@ let cachedHealth = null;
 let cachedHealthAt = 0;
 let cachedPower = null;
 let cachedPowerAt = 0;
+let inFlightPower = null;
+let powerEpoch = 0;
+let cachedPillow = null;
+let cachedPillowAt = 0;
+let inFlightPillow = null;
+let lastBgSysMetricsAt = 0;
 
 export const TOGGLE_SPECS = Object.freeze({
   'gold-quality': {
@@ -185,7 +201,7 @@ export const TOGGLE_SPECS = Object.freeze({
     key: 'checkInbox',
     defaultVal: true,
     category: 'guards',
-    label: 'Inbox ai-memory',
+    label: 'Inbox agy-memory',
     desc: 'Notifica automaticamente mensagens pendentes entre projetos.',
     descEn: 'Automatically notifies pending cross-project agent messages.',
   },
@@ -464,7 +480,44 @@ export function getPreparoStatePath() {
   return path.join(stateDir, 'preparo-estado.json');
 }
 
-export async function getPowerAndPerfStatus(force = false) {
+function refreshPowerAsync(force = false) {
+  if (!force && inFlightPower) return inFlightPower;
+  const epoch = force ? ++powerEpoch : powerEpoch;
+  const p = (async () => {
+    const now = Date.now();
+    let activePlan = '';
+    let activeGuid = '';
+    if (process.platform === 'win32') {
+      try {
+        const { stdout } = await execFileAsync('powercfg.exe', ['/getactivescheme'], {
+          encoding: 'utf8',
+          timeout: 2500,
+          windowsHide: true,
+        });
+        const guidMatch = stdout.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+        const nameMatch = stdout.match(/\(([^)]+)\)\s*$/m);
+        if (guidMatch) activeGuid = guidMatch[1];
+        if (nameMatch) activePlan = nameMatch[1].trim();
+      } catch {
+        activePlan = '';
+      }
+    } else {
+      activePlan = process.platform;
+    }
+    const res = { activePlan, activeGuid };
+    if (epoch === powerEpoch) {
+      cachedPower = res;
+      cachedPowerAt = now;
+    }
+    return res;
+  })().finally(() => {
+    if (inFlightPower === p) inFlightPower = null;
+  });
+  inFlightPower = p;
+  return p;
+}
+
+export async function getPowerAndPerfStatus(force = false, { nonBlocking = false, allowBackground = true } = {}) {
   const statePath = getPreparoStatePath();
   let activePerfState = null;
   if (fs.existsSync(statePath)) {
@@ -484,29 +537,54 @@ export async function getPowerAndPerfStatus(force = false) {
     return { ...cachedPower, perfActive, perfState };
   }
 
-  let activePlan = '';
-  let activeGuid = '';
-  if (process.platform === 'win32') {
-    try {
-      const { stdout } = await execFileAsync('powercfg.exe', ['/getactivescheme'], {
-        encoding: 'utf8',
-        timeout: 2500,
-        windowsHide: true,
-      });
-      const guidMatch = stdout.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
-      const nameMatch = stdout.match(/\(([^)]+)\)\s*$/m);
-      if (guidMatch) activeGuid = guidMatch[1];
-      if (nameMatch) activePlan = nameMatch[1].trim();
-    } catch {
-      activePlan = '';
-    }
-  } else {
-    activePlan = process.platform;
+  if (process.platform !== 'win32') {
+    cachedPower = { activePlan: process.platform, activeGuid: '' };
+    cachedPowerAt = now;
+    return { ...cachedPower, perfActive, perfState };
   }
 
-  cachedPower = { activePlan, activeGuid };
-  cachedPowerAt = now;
-  return { activePlan, activeGuid, perfActive, perfState };
+  if (!force && nonBlocking) {
+    if (cachedPower) {
+      if (allowBackground) refreshPowerAsync().catch(() => {});
+      return { ...cachedPower, perfActive, perfState };
+    }
+    if (!allowBackground) {
+      if (!inFlightPower) {
+        return { activePlan: '', activeGuid: '', perfActive, perfState };
+      }
+      let timer;
+      try {
+        const res = await Promise.race([
+          inFlightPower.catch(() => ({ activePlan: '', activeGuid: '' })),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve({ activePlan: '', activeGuid: '' }), 35);
+            timer.unref();
+          }),
+        ]);
+        return { ...res, perfActive, perfState };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    const p = refreshPowerAsync().catch(() => ({ activePlan: '', activeGuid: '' }));
+    let timer;
+    try {
+      const res = await Promise.race([
+        p,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve({ activePlan: '', activeGuid: '' }), 35);
+          timer.unref();
+        }),
+      ]);
+      return { ...res, perfActive, perfState };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  const res = await refreshPowerAsync(force);
+  return { ...res, perfActive, perfState };
 }
 
 export function getAllPendingInbox(dbPath = undefined) {
@@ -519,6 +597,14 @@ export function getAllPendingInbox(dbPath = undefined) {
 
   if (!hasExplicitCustomDb) {
     syncLegacyAiMemoryInbox(defaultDb);
+    const fastRes = listPendingInboxFast({ state: 'pending', limit: 15 });
+    if (fastRes) {
+      return {
+        available: true,
+        count: Number(fastRes.count || 0),
+        items: Array.isArray(fastRes.items) ? fastRes.items : [],
+      };
+    }
     const nativeRes = tryCallEngineSync(
       'memory_op',
       {
@@ -652,9 +738,9 @@ async function probeBinAsync(key, exeNames, extraCandidates, versionArgs, force)
   if (!bin) bin = findExeOnPathFast(exeNames);
   if (!bin && key === 'ffmpeg') bin = findFfmpegFallbackPath();
 
-  // Only spawn a version probe when the binary was not resolved as a real non-empty file on disk
-  // (avoids 4 blocking CreateProcessW spawns per cold snapshot/refresh on Windows).
-  if (!bin) {
+  // On win32, findExeOnPathFast already checked every PATH directory for real files,
+  // so avoid redundant failed CreateProcessW spawns when no executable file was found.
+  if (!bin && process.platform !== 'win32') {
     for (const name of exeNames) {
       try {
         await execFileAsync(name, versionArgs, { timeout: 2500, windowsHide: true, encoding: 'utf8' });
@@ -707,7 +793,7 @@ function collectPythonCandidatesFast() {
   return out;
 }
 
-async function checkPythonPillowAsync(force = false) {
+async function runPythonPillowProbeAsync(force = false) {
   const now = Date.now();
   const cached = binPathCache.get('python');
   const hasFreshCache = !force && cached && now - cached.at < HEALTH_CACHE_MS;
@@ -770,6 +856,27 @@ async function checkPythonPillowAsync(force = false) {
   }
 }
 
+async function checkPythonPillowAsync(force = false) {
+  const now = Date.now();
+  if (!force && cachedPillow && now - cachedPillowAt < HEALTH_CACHE_MS) {
+    return cachedPillow;
+  }
+  if (!force && inFlightPillow) {
+    return inFlightPillow;
+  }
+  const p = runPythonPillowProbeAsync(force)
+    .then((res) => {
+      cachedPillow = res;
+      cachedPillowAt = Date.now();
+      return res;
+    })
+    .finally(() => {
+      if (inFlightPillow === p) inFlightPillow = null;
+    });
+  inFlightPillow = p;
+  return p;
+}
+
 function checkAiMemoryHooks() {
   const hooksPath = path.join(getConfigDir(), 'hooks.json');
   try {
@@ -804,11 +911,15 @@ function checkRtkConfig() {
   }
 }
 
-export async function getSystemHealth(force = false) {
+export async function getSystemHealth(force = false, { allowBackground = true } = {}) {
   const now = Date.now();
   if (!force && cachedHealth && now - cachedHealthAt < HEALTH_CACHE_MS) {
     return cachedHealth;
   }
+
+  const agyVision = resolveAgyVisionBin({ bypassCache: force });
+  const agyProbe = resolveAgyProbeBin({ bypassCache: force });
+  const agyEngine = resolveAgyEngineBin({ bypassCache: force });
 
   const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const win = process.platform === 'win32';
@@ -828,37 +939,45 @@ export async function getSystemHealth(force = false) {
   ].filter(Boolean);
   const wingetLinks = win ? path.join(localApp, 'Microsoft', 'WinGet', 'Links') : '';
 
+  let pillowPromise;
+  if (!force && agyEngine) {
+    const hasFreshPillow = Boolean(cachedPillow && now - cachedPillowAt < HEALTH_CACHE_MS);
+    if (!hasFreshPillow && allowBackground) {
+      checkPythonPillowAsync(false).catch(() => {});
+    }
+    pillowPromise = Promise.resolve(cachedPillow || { ok: false, detailCode: 'python_pending', detail: '' });
+  } else {
+    pillowPromise = checkPythonPillowAsync(force);
+  }
+
   const [rg, fd, ffmpeg, ripwire, pillow] = await Promise.all([
     probeBinAsync('rg', win ? ['rg.exe', 'rg'] : ['rg'], wingetLinks ? [path.join(wingetLinks, 'rg.exe')] : [], ['--version'], force),
     probeBinAsync('fd', win ? ['fd.exe', 'fd'] : ['fd'], wingetLinks ? [path.join(wingetLinks, 'fd.exe')] : [], ['--version'], force),
     probeBinAsync('ffmpeg', win ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg'], wingetLinks ? [path.join(wingetLinks, 'ffmpeg.exe')] : [], ['-version'], force),
     probeBinAsync('ripwire', win ? ['ripwire.exe', 'ripwire'] : ['ripwire'], ripwireCands, ['--version'], force),
-    checkPythonPillowAsync(force),
+    pillowPromise,
   ]);
-  const agyVision = resolveAgyVisionBin({ bypassCache: force });
-  const agyProbe = resolveAgyProbeBin({ bypassCache: force });
-  const agyEngine = resolveAgyEngineBin({ bypassCache: force });
   const aiMem = checkAiMemoryHooks();
   const rtk = checkRtkConfig();
 
   cachedHealth = [
     {
       id: 'rg',
-      label: 'ripgrep (rg)',
-      ok: Boolean(rg || agyEngine),
-      detailCode: rg ? 'ready' : agyEngine ? 'agy_engine_ready' : 'missing',
-      detail: agyEngine ? (rg ? 'agy-engine + rg' : 'agy-engine') : rg ? 'Pronto' : 'Não encontrado',
+      label: 'agy-search',
+      ok: Boolean(agyEngine || rg),
+      detailCode: agyEngine ? 'agy_engine_ready' : rg ? 'ready' : 'missing',
+      detail: agyEngine ? (rg ? 'agy-engine (agy-search) + rg' : 'agy-engine (agy-search)') : rg ? 'rg fallback' : 'Ausente',
     },
     {
       id: 'fd',
-      label: 'fd-find (fd)',
-      ok: Boolean(fd || agyEngine),
-      detailCode: fd ? 'ready' : agyEngine ? 'agy_engine_ready' : 'missing',
-      detail: agyEngine ? (fd ? 'agy-engine + fd' : 'agy-engine') : fd ? 'Pronto' : 'Não encontrado',
+      label: 'agy-find',
+      ok: Boolean(agyEngine || fd),
+      detailCode: agyEngine ? 'agy_engine_ready' : fd ? 'ready' : 'missing',
+      detail: agyEngine ? (fd ? 'agy-engine (agy-find) + fd' : 'agy-engine (agy-find)') : fd ? 'fd fallback' : 'Ausente',
     },
     {
       id: 'ripwire',
-      label: 'ripwire',
+      label: 'agy-code',
       ok: Boolean(agyEngine || ripwire),
       detailCode: agyEngine ? 'agy_code_ready' : ripwire ? 'ripwire_ready' : 'missing',
       detail: agyEngine
@@ -866,28 +985,40 @@ export async function getSystemHealth(force = false) {
           ? 'agy-code (14 tools) + ripwire'
           : 'agy-code (14 tools)'
         : ripwire
-          ? 'MCP enxuto (11 tools)'
+          ? 'ripwire fallback (11 tools)'
           : 'Ausente',
     },
-    { id: 'agy-vision', label: 'agy-vision', ok: Boolean(agyVision), detailCode: agyVision ? 'ready' : 'missing', detail: agyVision ? 'Pronto' : 'Ausente' },
-    { id: 'agy-probe', label: 'agy-probe', ok: Boolean(agyProbe), detailCode: agyProbe ? 'ready' : 'missing', detail: agyProbe ? 'agy-probe + agy-desktop (5 tools)' : 'Ausente' },
+    {
+      id: 'agy-vision',
+      label: 'agy-vision',
+      ok: Boolean(agyVision),
+      detailCode: agyVision ? 'agy_vision_ready' : 'missing',
+      detail: agyVision ? 'agy-vision (10 tools)' : 'Ausente',
+    },
+    {
+      id: 'agy-probe',
+      label: 'agy-probe & desktop',
+      ok: Boolean(agyProbe),
+      detailCode: agyProbe ? 'agy_probe_ready' : 'missing',
+      detail: agyProbe ? 'agy-probe + agy-desktop (5 tools)' : 'Ausente',
+    },
     {
       id: 'ffmpeg',
-      label: 'ffmpeg',
-      ok: Boolean(ffmpeg || agyEngine),
-      detailCode: ffmpeg ? 'ready' : agyEngine ? 'agy_engine_ready' : 'missing',
-      detail: ffmpeg ? (agyEngine ? 'agy-engine + ffmpeg' : 'Pronto') : agyEngine ? 'agy-engine (img/WAV)' : 'Não encontrado',
+      label: 'agy-media',
+      ok: Boolean(agyEngine || ffmpeg),
+      detailCode: agyEngine ? 'agy_media_ready' : ffmpeg ? 'ready' : 'missing',
+      detail: agyEngine ? (ffmpeg ? 'agy-engine (img/WAV) + ffmpeg' : 'agy-engine (img/WAV)') : ffmpeg ? 'ffmpeg fallback' : 'Ausente',
     },
     {
       id: 'pillow',
-      label: 'Python + Pillow',
-      ok: Boolean(pillow.ok || agyEngine),
-      detailCode: pillow.ok ? pillow.detailCode : agyEngine ? 'agy_engine_ready' : pillow.detailCode,
-      detail: pillow.ok ? (agyEngine ? `${pillow.detail} + agy-engine` : pillow.detail) : agyEngine ? 'agy-engine' : pillow.detail,
+      label: 'agy-lab',
+      ok: Boolean(agyEngine || pillow.ok),
+      detailCode: agyEngine ? 'agy_lab_ready' : pillow.detailCode,
+      detail: agyEngine ? (pillow.ok ? 'agy-engine (agy-lab) + ' + pillow.detail : 'agy-engine (agy-lab)') : pillow.detail,
     },
     {
       id: 'ai-memory',
-      label: 'agy-memory / inbox',
+      label: 'agy-memory & inbox',
       ok: Boolean(agyEngine || aiMem.ok),
       detailCode: agyEngine ? 'agy_memory_ready' : aiMem.detailCode,
       detail: agyEngine
@@ -896,10 +1027,10 @@ export async function getSystemHealth(force = false) {
     },
     {
       id: 'rtk',
-      label: 'rtk config',
-      ok: Boolean(rtk.ok || agyEngine),
-      detailCode: rtk.ok ? rtk.detailCode : agyEngine ? 'agy_engine_ready' : rtk.detailCode,
-      detail: rtk.ok ? (agyEngine ? 'agy-engine + rtk' : rtk.detail) : agyEngine ? 'agy-engine' : rtk.detail,
+      label: 'agy-slim & guard',
+      ok: Boolean(agyEngine || rtk.ok),
+      detailCode: agyEngine ? 'agy_slim_ready' : rtk.detailCode,
+      detail: agyEngine ? (rtk.ok ? 'agy-engine (slim/guard) + rtk' : 'agy-engine (slim/guard)') : rtk.detail,
     },
   ];
   cachedHealthAt = now;
@@ -982,7 +1113,7 @@ export function launchDepsInstaller(langPref) {
 }
 
 export function buildDiagnosticsText(snap) {
-  let version = '2.0.0';
+  let version = '2.1.0';
   try {
     const pkg = readJsonObjSafe(path.join(PLUGIN_ROOT, 'plugin.json'));
     if (pkg.version) version = String(pkg.version);
@@ -1083,17 +1214,46 @@ export function summarizeEvents(allEvents = []) {
   };
 }
 
-export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, forceHealth = false, togglesOverride = null, githubOverride = null } = {}) {
+export async function getDashboardSnapshot({
+  moduleFilter = 'all',
+  limit = 120,
+  forceHealth = false,
+  togglesOverride = null,
+  githubOverride = null,
+  allowBackground = true,
+} = {}) {
   const normFilter = String(moduleFilter || 'all').trim().toLowerCase() || 'all';
   // Launch out-of-process probes first so they overlap with synchronous disk/SQLite reads below.
   // Short-timeout loopback HTTP probes (Carbon /healthz & LS bridge) launch AFTER sync reads
   // so event-loop blocking never starves their AbortSignal timers and causes false offline flaps.
-  const powerPromise = getPowerAndPerfStatus(forceHealth);
-  const healthPromise = getSystemHealth(forceHealth);
-  const sysMetricsPromise = sampleSystemMetricsAsync({ cacheTtlMs: 2500 }).catch(() => null);
+  const powerPromise = getPowerAndPerfStatus(forceHealth, { nonBlocking: !forceHealth, allowBackground });
+  const healthPromise = getSystemHealth(forceHealth, { allowBackground });
+  let sysMetricsSync = null;
+  let sysMetricsPromise = null;
+  if (forceHealth) {
+    sysMetricsPromise = sampleSystemMetricsAsync({ cacheTtlMs: 2500 }).catch(() => null);
+  } else {
+    sysMetricsSync = readSystemMetricsSync();
+    const nowMs = Date.now();
+    const cacheStale =
+      !sysMetricsSync ||
+      sysMetricsSync.cpuPct === null ||
+      sysMetricsSync.gpuPct === null ||
+      nowMs - (sysMetricsSync.sampledAt || 0) > 2500;
+    if (allowBackground && cacheStale && nowMs - lastBgSysMetricsAt >= 2500) {
+      lastBgSysMetricsAt = nowMs;
+      sampleSystemMetricsAsync({ cacheTtlMs: 2500 }).catch(() => {});
+    }
+    sysMetricsPromise = Promise.resolve(sysMetricsSync);
+  }
   const githubPromise = githubOverride
     ? Promise.resolve(githubOverride)
-    : getGithubEcosystemStatus({ fetchRemote: false, force: false }).catch(() => ({
+    : getGithubEcosystemStatus({
+        fetchRemote: false,
+        force: Boolean(forceHealth),
+        nonBlocking: !forceHealth,
+        allowBackground,
+      }).catch(() => ({
         checkedAt: new Date().toISOString(),
         fetchRemote: false,
         repos: [],
@@ -1131,11 +1291,15 @@ export async function getDashboardSnapshot({ moduleFilter = 'all', limit = 120, 
   const sanitizedWaiting = Array.isArray(queue.waiting) ? queue.waiting.map(sanitizeProc) : [];
   const runtime = getRuntimeActivity({ queueItems: [...sanitizedRunning, ...sanitizedWaiting] });
   const inbox = getAllPendingInbox();
-  const metrics = getTranscriptMetrics({ force: forceHealth });
+  const metrics = getTranscriptMetrics({
+    force: forceHealth,
+    coldBudgetMs: forceHealth ? 0 : 25,
+    allowBackground,
+  });
   const toolkitSettings = loadToolkitSettings();
   const resolvedLang = resolveLanguage();
 
-  const carbonPromise = getCarbonLoopSnapshot();
+  const carbonPromise = getCarbonLoopSnapshot({ nonBlockingTailscale: !forceHealth, allowBackground });
   const [power, health, carbonLoop, github, sysMetrics] = await Promise.all([powerPromise, healthPromise, carbonPromise, githubPromise, sysMetricsPromise]);
 
   const queueCpuPct = sysMetrics?.cpuPct ?? queue.cpuPct ?? null;
@@ -1208,12 +1372,13 @@ function openDirInExplorer(dirPath) {
 
 export async function runDashboardAction(action, opts = {}) {
   const moduleFilter = opts.moduleFilter || 'all';
+  const allowBackground = opts.allowBackground !== false;
   if (action === 'clear_log') {
     const ok = clearActivityLog();
-    return { ok, action, snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }) };
+    return { ok, action, snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }) };
   }
   if (action === 'refresh_health') {
-    return { ok: true, action, snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: true }) };
+    return { ok: true, action, snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: true, allowBackground }) };
   }
   if (action === 'open_config_dir') {
     const opened = openDirInExplorer(getConfigDir());
@@ -1229,7 +1394,7 @@ export async function runDashboardAction(action, opts = {}) {
       ok: true,
       action,
       settings,
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }),
     };
   }
   if (action === 'set_setting') {
@@ -1238,7 +1403,7 @@ export async function runDashboardAction(action, opts = {}) {
       ok: true,
       action,
       settings,
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }),
     };
   }
   if (action === 'dismiss_onboarding') {
@@ -1248,7 +1413,7 @@ export async function runDashboardAction(action, opts = {}) {
       ok: true,
       action,
       dismissed,
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }),
     };
   }
   if (action === 'install_deps') {
@@ -1256,7 +1421,7 @@ export async function runDashboardAction(action, opts = {}) {
     return { ok: true, action, ...launch };
   }
   if (action === 'diagnostics') {
-    const snap = await getDashboardSnapshot({ moduleFilter: 'all', limit: 120, forceHealth: true });
+    const snap = await getDashboardSnapshot({ moduleFilter: 'all', limit: 120, forceHealth: true, allowBackground });
     return { ok: true, action, text: buildDiagnosticsText(snap), snapshot: snap };
   }
   if (action === 'apply_preset') {
@@ -1354,7 +1519,7 @@ export async function runDashboardAction(action, opts = {}) {
       preset,
       toggles: getToggleStates(),
       settings: getQuickSettings(),
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }),
     };
   }
   if (action === 'reset_quota_fallback') {
@@ -1374,7 +1539,7 @@ export async function runDashboardAction(action, opts = {}) {
       action,
       claudeQuotaExhausted: false,
       settings: getQuickSettings(),
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }),
     };
   }
   if (action === 'github_check') {
@@ -1387,11 +1552,11 @@ export async function runDashboardAction(action, opts = {}) {
       ok: true,
       action,
       github,
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, githubOverride: github }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, githubOverride: github, allowBackground }),
     };
   }
   if (action === 'github_update') {
-    const clSnap = await getCarbonLoopSnapshot();
+    const clSnap = await getCarbonLoopSnapshot({ nonBlockingTailscale: true, allowBackground });
     const activeRepoPaths = (clSnap.cycles || [])
       .filter((c) => c.status === 'executing' && c.repo)
       .map((c) => c.repo);
@@ -1421,6 +1586,7 @@ export async function runDashboardAction(action, opts = {}) {
       snapshot: await getDashboardSnapshot({
         moduleFilter,
         forceHealth: false,
+        allowBackground,
         ...(freshGithub ? { githubOverride: freshGithub } : {}),
       }),
     };
@@ -1434,7 +1600,7 @@ export async function runDashboardAction(action, opts = {}) {
       ok: true,
       action,
       syncResult,
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }),
     };
   }
   if (action === 'carbon_loop_control') {
@@ -1442,7 +1608,7 @@ export async function runDashboardAction(action, opts = {}) {
     return {
       ...res,
       action,
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }),
     };
   }
   if (action === 'save_carbon_config') {
@@ -1490,7 +1656,7 @@ export async function runDashboardAction(action, opts = {}) {
       config,
       restarted,
       restartDeferred,
-      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false }),
+      snapshot: await getDashboardSnapshot({ moduleFilter, forceHealth: false, allowBackground }),
     };
   }
   throw new Error(`Ação desconhecida / Unknown action: ${action}`);

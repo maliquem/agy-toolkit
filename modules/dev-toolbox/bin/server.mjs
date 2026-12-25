@@ -18,7 +18,7 @@ function summarizeToolActivity(name, args, data) {
     if (Array.isArray(args.queries)) {
       return `batch (${args.queries.length}) · ${hits} ${isEn ? 'match(es)' : 'resultado(s)'}${data?.truncated ? ' (spill)' : ''}`;
     }
-    return `rg "${String(args.pattern || '').slice(0, 40)}" · ${hits} ${isEn ? 'match(es)' : 'resultado(s)'}${data?.truncated ? ' (cap)' : ''}`;
+    return `agy-search "${String(args.pattern || '').slice(0, 40)}" · ${hits} ${isEn ? 'match(es)' : 'resultado(s)'}${data?.truncated ? ' (cap)' : ''}`;
   }
   if (name === 'quick_outline') {
     const n = data?.filesCount ?? (Array.isArray(args.paths) ? args.paths.length : 1);
@@ -30,7 +30,7 @@ function summarizeToolActivity(name, args, data) {
   }
   if (name === 'fast_find') {
     const count = data?.totalReturned ?? data?.files?.length ?? 0;
-    return `fd ${isEn ? 'in' : 'em'} ${path.basename(String(args.path || '')) || args.path} · ${count} ${isEn ? 'item(s)' : 'item(ns)'}`;
+    return `agy-find ${isEn ? 'in' : 'em'} ${path.basename(String(args.path || '')) || args.path} · ${count} ${isEn ? 'item(s)' : 'item(ns)'}`;
   }
   if (name === 'img_inspect') {
     const n = Array.isArray(data?.images) ? data.images.length : 1;
@@ -67,7 +67,7 @@ const TOOLS = [
   {
     name: 'fast_search',
     description:
-      'Fast text/regex search using native ripgrep (rg) with bounded output (<8KB) and spill-on-overflow. Also supports batch mode via `queries[]` (up to 15 mixed regex, text, glob/fd, and read-only git queries in 1 call).',
+      'Fast text/regex search powered by native agy-search (agy-engine, with rg/fd fallback), bounded output (<8KB), and spill-on-overflow. Also supports batch mode via `queries[]` (up to 15 mixed regex, text, glob, and read-only git queries in 1 call).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -155,7 +155,7 @@ const TOOLS = [
   },
   {
     name: 'fast_find',
-    description: 'Quickly lists files/folders using native fd (replaces Get-ChildItem/ls in shell).',
+    description: 'Quickly lists files/folders using native agy-find (agy-engine, with fd fallback; replaces Get-ChildItem/ls in shell).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -368,7 +368,7 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'dev-toolbox', version: '2.0.0' },
+        serverInfo: { name: 'dev-toolbox', version: '2.1.0' },
       });
     } else if (method === 'notifications/initialized') {
       // no-op

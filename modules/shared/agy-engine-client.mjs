@@ -56,6 +56,7 @@ export function resolveAgyEngineBin({ bypassCache = false } = {}) {
   const exeName = process.platform === 'win32' ? 'agy-engine.exe' : 'agy-engine';
   const candidates = [
     path.join(PLUGIN_ROOT, 'native', 'agy-engine', 'target', 'release', exeName),
+    path.join(PLUGIN_ROOT, 'native', 'agy-engine', 'target', 'x86_64-pc-windows-gnullvm', 'release', exeName),
   ];
 
   if (process.platform === 'win32') {

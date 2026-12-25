@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { extractMicroSkills } from '../bin/extract-micro-skills.mjs';
@@ -384,5 +385,224 @@ test('7. Native agy-guard deduplicates repeated unchanged reads, overwrites with
     else process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = prevActivity;
     fs.rmSync(tmp, { recursive: true, force: true });
     fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('8. PreInvocation emits [agy-memory inbox] notice when pending message matches cwd in temp inbox store', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-inbox-notice-'));
+  const prevActivity = process.env.AGY_TOOLKIT_DISABLE_ACTIVITY;
+  process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
+  try {
+    const dbPath = path.join(tmp, 'inbox.sqlite');
+    const statePath = path.join(tmp, 'state.json');
+    const repoDir = path.join(tmp, 'my-game');
+    fs.mkdirSync(repoDir, { recursive: true });
+
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE workspaces (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE projects (id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL, name TEXT NOT NULL, repo_path TEXT);
+      CREATE TABLE agent_messages (
+        id BLOB PRIMARY KEY,
+        to_workspace_id INTEGER NOT NULL,
+        to_project_id INTEGER NOT NULL,
+        subject TEXT,
+        body TEXT,
+        from_agent TEXT,
+        state TEXT,
+        created_at INTEGER
+      );
+    `);
+    db.prepare('INSERT INTO workspaces (id, name) VALUES (1, ?)').run('default');
+    db.prepare('INSERT INTO projects (id, workspace_id, name, repo_path) VALUES (1, 1, ?, ?)').run('my-game', repoDir);
+    db.prepare(
+      'INSERT INTO agent_messages (id, to_workspace_id, to_project_id, subject, body, from_agent, state, created_at) VALUES (?, 1, 1, ?, ?, ?, ?, ?)',
+    ).run(Buffer.from('01020304', 'hex'), 'Sync texture atlas', 'Body text', 'perf-worker', 'pending', 1700000000);
+    db.close();
+
+    const res = processPreInvocation(
+      { invocationNum: 0, conversationId: 'conv-inbox', cwd: repoDir, lastUserInput: 'check inbox' },
+      {
+        statePath,
+        dbPath,
+        config: { enabled: true, checkInbox: true, cacheWarnTokens: 120_000, cacheWarnStepTokens: 40_000 },
+      },
+    );
+    assert.equal(res.injectSteps?.length, 1);
+    const msg = res.injectSteps[0].systemMessage.systemMessage;
+    assert.match(msg, /\[agy-memory inbox\]/);
+    assert.equal(msg.includes('[ai-memory inbox]'), false);
+    assert.match(msg, /Sync texture atlas/);
+  } finally {
+    if (prevActivity === undefined) delete process.env.AGY_TOOLKIT_DISABLE_ACTIVITY;
+    else process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = prevActivity;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('9. readProceduralStoreFast and listPendingInboxFast replay WAL, honor lock & stat cache, and bypass cleanly when disabled', async () => {
+  const {
+    invalidateProceduralStoreCache,
+    listPendingInboxFast,
+    readProceduralStoreFast,
+    resolveAgyMemoryDir,
+    syncLegacyAiMemoryInbox,
+  } = await import('../lib/inbox.mjs');
+  const { resolveAgyEngineBin } = await import('../../shared/agy-engine-client.mjs');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-proc-fast-'));
+  const prevMemDir = process.env.AGY_MEMORY_DIR;
+  const prevDisable = process.env.AGY_ENGINE_DISABLE;
+  delete process.env.AGY_ENGINE_DISABLE;
+  resolveAgyEngineBin({ bypassCache: true });
+
+  try {
+    process.env.AGY_MEMORY_DIR = tmp;
+    assert.equal(resolveAgyMemoryDir(), tmp);
+    assert.equal(resolveAgyMemoryDir('C:\\custom\\mem'), 'C:\\custom\\mem');
+
+    const repoA = 'k:/src/recomp-a';
+    const repoB = 'k:/src/recomp-b';
+    fs.writeFileSync(
+      path.join(tmp, 'procedural.json'),
+      '\uFEFF' +
+        JSON.stringify({
+          version: 1,
+          messages: [
+            {
+              id: 'm1',
+              workspace: 'default',
+              project: 'recomp-a',
+              repoPath: repoA,
+              fromAgent: 'worker-1',
+              kind: 'handoff',
+              subject: 'Initial pending',
+              body: 'Body 1',
+              state: 'pending',
+              createdAt: 1000,
+            },
+            {
+              id: 'm2',
+              workspace: 'default',
+              project: 'recomp-a',
+              repoPath: repoA,
+              fromAgent: 'worker-2',
+              kind: 'info',
+              subject: 'Will be read by WAL',
+              body: 'Body 2',
+              state: 'pending',
+              createdAt: 2000,
+            },
+          ],
+          vaccines: [],
+          legacyImports: {},
+        }),
+      'utf8',
+    );
+
+    const walEntries = [
+      {
+        op: 'add_message',
+        message: {
+          id: 'm3',
+          workspace: 'default',
+          project: 'recomp-b',
+          repoPath: repoB,
+          fromAgent: 'worker-3',
+          kind: 'alert',
+          subject: 'WAL added pending',
+          body: 'Body 3',
+          state: 'pending',
+          createdAt: 3000,
+        },
+      },
+      { op: 'mark_read', ids: ['m2'], read_at: 3500 },
+      {
+        op: 'set_legacy_watermark',
+        key: 'c:/fake/memory.sqlite',
+        watermark: { mtimeMs: 12345, sizeBytes: 4096, importedCount: 1, importedAtMs: 3600 },
+      },
+    ];
+    fs.writeFileSync(
+      path.join(tmp, 'procedural.wal.jsonl'),
+      walEntries.map((e) => JSON.stringify(e)).join('\n') + '\nnot-valid-json\n',
+      'utf8',
+    );
+
+    invalidateProceduralStoreCache(tmp);
+    const store1 = readProceduralStoreFast(tmp);
+    assert.ok(store1);
+    assert.equal(store1.messages.length, 3);
+    assert.equal(store1.messages.find((m) => m.id === 'm2')?.state, 'read');
+    assert.equal(store1.legacyImports['c:/fake/memory.sqlite']?.mtimeMs, 12345);
+
+    // Cache hit returns identical object reference when unchanged
+    const store2 = readProceduralStoreFast(tmp);
+    assert.equal(store2, store1);
+
+    const allFast = listPendingInboxFast({ state: 'pending', limit: 15, memoryDir: tmp });
+    assert.ok(allFast);
+    assert.equal(allFast.available, true);
+    assert.equal(allFast.count, 2);
+    assert.deepEqual(
+      allFast.items.map((x) => x.id),
+      ['m3', 'm1'],
+    );
+
+    const filteredFast = listPendingInboxFast({
+      candidatePaths: ['K:\\src\\recomp-a\\src\\gs'],
+      state: 'pending',
+      limit: 15,
+      memoryDir: tmp,
+    });
+    assert.equal(filteredFast.count, 1);
+    assert.deepEqual(filteredFast.projects, ['default/recomp-a']);
+    assert.equal(filteredFast.pendingMessages[0].id, 'm1');
+
+    // Appending mark_read to WAL invalidates stat cache cleanly
+    const waitUntil = Date.now() + 25;
+    while (Date.now() < waitUntil) {
+      // NTFS mtime tick
+    }
+    fs.appendFileSync(
+      path.join(tmp, 'procedural.wal.jsonl'),
+      JSON.stringify({ op: 'mark_read', ids: ['m3'], read_at: 4000 }) + '\n',
+      'utf8',
+    );
+    const afterWal = listPendingInboxFast({ state: 'pending', limit: 15, memoryDir: tmp });
+    assert.equal(afterWal.count, 1);
+    assert.equal(afterWal.items[0].id, 'm1');
+
+    // Active lock (<30s old) causes fast reader & listPendingInboxFast to return null
+    const lockPath = path.join(tmp, 'procedural.lock');
+    fs.writeFileSync(lockPath, '1234', 'utf8');
+    assert.equal(readProceduralStoreFast(tmp), null);
+    assert.equal(listPendingInboxFast({ memoryDir: tmp }), null);
+
+    // Stale lock (>=30s old) is ignored cleanly
+    const staleDate = new Date(Date.now() - 35_000);
+    fs.utimesSync(lockPath, staleDate, staleDate);
+    assert.ok(readProceduralStoreFast(tmp));
+    fs.rmSync(lockPath, { force: true });
+
+    // AGY_ENGINE_DISABLE=1 returns null from listPendingInboxFast and { ran: false } from syncLegacyAiMemoryInbox
+    process.env.AGY_ENGINE_DISABLE = '1';
+    resolveAgyEngineBin({ bypassCache: true });
+    assert.equal(listPendingInboxFast({ memoryDir: tmp }), null);
+    const fakeSqlite = path.join(tmp, 'fake.sqlite');
+    fs.writeFileSync(fakeSqlite, 'nonempty', 'utf8');
+    assert.deepEqual(syncLegacyAiMemoryInbox(fakeSqlite, { memoryDir: tmp }), {
+      ran: false,
+      imported: 0,
+      skipped: 0,
+    });
+  } finally {
+    invalidateProceduralStoreCache(tmp);
+    if (prevMemDir === undefined) delete process.env.AGY_MEMORY_DIR;
+    else process.env.AGY_MEMORY_DIR = prevMemDir;
+    if (prevDisable === undefined) delete process.env.AGY_ENGINE_DISABLE;
+    else process.env.AGY_ENGINE_DISABLE = prevDisable;
+    resolveAgyEngineBin({ bypassCache: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -15,6 +15,8 @@ const parsedCache = new Map();
 let lastScanKey = '';
 let lastScanAt = 0;
 let lastScanResult = null;
+let lastScanComplete = false;
+let bgScanGeneration = 0;
 
 function round1(n) {
   return Math.round(n * 10) / 10;
@@ -61,9 +63,15 @@ export function parseTranscriptText(text, sessionId = '', updatedAt = '') {
   let turnInUserReq = 0;
   let prevStepMs = 0;
 
-  const lines = String(text || '').split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
+  const src = String(text || '');
+  const len = src.length;
+  let start = 0;
+  while (start < len) {
+    let end = src.indexOf('\n', start);
+    if (end === -1) end = len;
+    const rawEnd = end > start && src.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    const line = src.slice(start, rawEnd).trim();
+    start = end + 1;
     if (!line || line[0] !== '{') continue;
     let obj;
     try {
@@ -162,10 +170,82 @@ function parseTranscriptFileCached(filePath, sessionId, st) {
   return parsed;
 }
 
-export function getTranscriptMetrics({ brainDir = getBrainDir(), maxSessions = 15, force = false } = {}) {
+function createMetricsAcc() {
+  return {
+    sessionsAnalyzed: 0,
+    totalTurns: 0,
+    totalActions: 0,
+    cacheReadSum: 0,
+    uncachedInputSum: 0,
+    continuousTurns: 0,
+    stallsOver60s: 0,
+    toolReturnBytes: 0,
+    toolReturnCount: 0,
+    recentSessions: [],
+  };
+}
+
+function accumulateSession(acc, m) {
+  if (!m || m.turns === 0) return;
+  acc.sessionsAnalyzed += 1;
+  acc.totalTurns += m.turns;
+  acc.totalActions += m.actions;
+  acc.cacheReadSum += m.cacheReadSum;
+  acc.uncachedInputSum += m.uncachedInputSum;
+  acc.continuousTurns += m.continuousTurns;
+  acc.stallsOver60s += m.stallsOver60s;
+  acc.toolReturnBytes += m.toolReturnBytes;
+  acc.toolReturnCount += m.toolReturnCount;
+  if (acc.recentSessions.length < 4) {
+    acc.recentSessions.push({
+      id: m.id,
+      shortId: m.shortId,
+      updatedAt: m.updatedAt,
+      turns: m.turns,
+      actions: m.actions,
+      cacheHitPct: m.cacheHitPct,
+      stallsOver60s: m.stallsOver60s,
+      maxContextK: m.maxContextK,
+    });
+  }
+}
+
+function finalizeMetricsResult(acc) {
+  const totalPrompt = acc.cacheReadSum + acc.uncachedInputSum;
+  const avgToolReturnBytes = acc.toolReturnCount > 0 ? Math.round(acc.toolReturnBytes / acc.toolReturnCount) : 0;
+  return {
+    available: true,
+    sessionsAnalyzed: acc.sessionsAnalyzed,
+    totalTurns: acc.totalTurns,
+    totalActions: acc.totalActions,
+    cacheHitPct: totalPrompt > 0 ? round1((acc.cacheReadSum / totalPrompt) * 100) : null,
+    turnsPer10Actions: acc.totalActions > 0 ? round1((acc.totalTurns / acc.totalActions) * 10) : null,
+    actionsPerTurn: acc.totalTurns > 0 ? round1(acc.totalActions / acc.totalTurns) : null,
+    continuousTurns: acc.continuousTurns,
+    stallsOver60s: acc.stallsOver60s,
+    stallPct: acc.continuousTurns > 0 ? round1((acc.stallsOver60s / acc.continuousTurns) * 100) : 0,
+    avgToolReturnBytes,
+    avgToolReturnLabel: formatBytes(avgToolReturnBytes),
+    recentSessions: acc.recentSessions.slice(),
+  };
+}
+
+export function getTranscriptMetrics({
+  brainDir = getBrainDir(),
+  maxSessions = 15,
+  force = false,
+  coldBudgetMs = 0,
+  allowBackground = true,
+} = {}) {
   const now = Date.now();
   const scanKey = `${brainDir}|${maxSessions}`;
-  if (!force && lastScanResult && lastScanKey === scanKey && now - lastScanAt < SCAN_CACHE_MS) {
+  if (
+    !force &&
+    lastScanResult &&
+    lastScanKey === scanKey &&
+    now - lastScanAt < SCAN_CACHE_MS &&
+    (lastScanComplete || coldBudgetMs > 0)
+  ) {
     return lastScanResult;
   }
 
@@ -213,64 +293,53 @@ export function getTranscriptMetrics({ brainDir = getBrainDir(), maxSessions = 1
   candidates.sort((a, b) => b.st.mtimeMs - a.st.mtimeMs);
   const selected = candidates.slice(0, Math.max(1, Math.min(40, maxSessions)));
 
-  let sessionsAnalyzed = 0;
-  let totalTurns = 0;
-  let totalActions = 0;
-  let cacheReadSum = 0;
-  let uncachedInputSum = 0;
-  let continuousTurns = 0;
-  let stallsOver60s = 0;
-  let toolReturnBytes = 0;
-  let toolReturnCount = 0;
-  const recentSessions = [];
+  const acc = createMetricsAcc();
+  const tStart = !force && coldBudgetMs > 0 && selected.length > 3 ? performance.now() : 0;
+  let idx = 0;
 
-  for (const cand of selected) {
-    const m = parseTranscriptFileCached(cand.path, cand.id, cand.st);
-    if (!m || m.turns === 0) continue;
-    sessionsAnalyzed += 1;
-    totalTurns += m.turns;
-    totalActions += m.actions;
-    cacheReadSum += m.cacheReadSum;
-    uncachedInputSum += m.uncachedInputSum;
-    continuousTurns += m.continuousTurns;
-    stallsOver60s += m.stallsOver60s;
-    toolReturnBytes += m.toolReturnBytes;
-    toolReturnCount += m.toolReturnCount;
-    if (recentSessions.length < 4) {
-      recentSessions.push({
-        id: m.id,
-        shortId: m.shortId,
-        updatedAt: m.updatedAt,
-        turns: m.turns,
-        actions: m.actions,
-        cacheHitPct: m.cacheHitPct,
-        stallsOver60s: m.stallsOver60s,
-        maxContextK: m.maxContextK,
-      });
+  while (idx < selected.length) {
+    const cand = selected[idx];
+    accumulateSession(acc, parseTranscriptFileCached(cand.path, cand.id, cand.st));
+    idx += 1;
+    if (!force && coldBudgetMs > 0 && selected.length > 3 && idx >= 3 && idx < selected.length) {
+      if (performance.now() - tStart >= coldBudgetMs) {
+        break;
+      }
     }
   }
 
-  const totalPrompt = cacheReadSum + uncachedInputSum;
-  const avgToolReturnBytes = toolReturnCount > 0 ? Math.round(toolReturnBytes / toolReturnCount) : 0;
+  const result = finalizeMetricsResult(acc);
+  const isComplete = idx >= selected.length;
+  const gen = ++bgScanGeneration;
+  if (isComplete || allowBackground) {
+    lastScanKey = scanKey;
+    lastScanAt = Date.now();
+    lastScanResult = result;
+    lastScanComplete = isComplete;
+  }
 
-  const result = {
-    available: true,
-    sessionsAnalyzed,
-    totalTurns,
-    totalActions,
-    cacheHitPct: totalPrompt > 0 ? round1((cacheReadSum / totalPrompt) * 100) : null,
-    turnsPer10Actions: totalActions > 0 ? round1((totalTurns / totalActions) * 10) : null,
-    actionsPerTurn: totalTurns > 0 ? round1(totalActions / totalTurns) : null,
-    continuousTurns,
-    stallsOver60s,
-    stallPct: continuousTurns > 0 ? round1((stallsOver60s / continuousTurns) * 100) : 0,
-    avgToolReturnBytes,
-    avgToolReturnLabel: formatBytes(avgToolReturnBytes),
-    recentSessions,
-  };
+  if (!isComplete && allowBackground) {
+    const step = () => {
+      if (gen !== bgScanGeneration) return;
+      const tickStart = performance.now();
+      while (idx < selected.length) {
+        const cand = selected[idx];
+        accumulateSession(acc, parseTranscriptFileCached(cand.path, cand.id, cand.st));
+        idx += 1;
+        if (idx < selected.length && performance.now() - tickStart >= 8) break;
+      }
+      if (gen !== bgScanGeneration) return;
+      const done = idx >= selected.length;
+      lastScanKey = scanKey;
+      lastScanAt = Date.now();
+      lastScanResult = finalizeMetricsResult(acc);
+      lastScanComplete = done;
+      if (!done) {
+        setImmediate(step).unref();
+      }
+    };
+    setImmediate(step).unref();
+  }
 
-  lastScanKey = scanKey;
-  lastScanAt = now;
-  lastScanResult = result;
   return result;
 }

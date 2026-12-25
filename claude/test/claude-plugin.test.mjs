@@ -123,3 +123,99 @@ test('session start really runs the priority script after the hook is gone', { s
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'True');
 });
+
+test('frontend-design skill files exist and audit_ui_slop.py enforces anti-slop rules', (t) => {
+  const skillDir = path.join(ROOT, 'skills/frontend-design');
+  for (const rel of ['SKILL.md', 'references/craft-and-anti-slop.md', 'references/native-and-web-patterns.md', 'scripts/audit_ui_slop.py']) {
+    assert.ok(fs.existsSync(path.join(skillDir, rel)), `missing ${rel}`);
+  }
+  const skillText = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+  assert.match(skillText, /^---\r?\nname:\s*frontend-design\r?\n/);
+
+  const py = ['python', 'python3'].find((cmd) => spawnSync(cmd, ['--version'], { encoding: 'utf8' }).status === 0);
+  if (!py) {
+    t.skip('python not available');
+    return;
+  }
+
+  const script = path.join(skillDir, 'scripts/audit_ui_slop.py');
+  const docRun = spawnSync(py, [script, path.join(skillDir, 'SKILL.md')], { encoding: 'utf8' });
+  assert.equal(docRun.status, 0, docRun.stderr);
+  assert.equal(spawnSync(py, [script, path.join(skillDir, 'nonexistent-file.html')], { encoding: 'utf8' }).status, 1);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-slop-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const cleanTsx = path.join(dir, 'Clean.tsx');
+  fs.writeFileSync(
+    cleanTsx,
+    'class Modal { confirm(msg: string) { return msg.length > 0; } }\n' +
+      'export function Panel({ fps }: { fps: number }) {\n' +
+      '  const ok = fps > 0;\n' +
+      '  const f = (x: number): number[] => [x];\n' +
+      '  const onClick = () => (x: number) => f(x).length < 1;\n' +
+      '  return <button className="tabular-nums" onClick={onClick}>{ok ? fps : 0} confirm (ready) alert (info)</button>;\n' +
+      '}\n',
+  );
+  const cleanRun = spawnSync(py, [script, cleanTsx], { encoding: 'utf8' });
+  assert.equal(cleanRun.status, 0, cleanRun.stdout + cleanRun.stderr);
+  assert.match(cleanRun.stdout, /0 error\(s\), 0 warning\(s\)/);
+
+  const cleanHtml = path.join(dir, 'clean.html');
+  fs.writeFileSync(
+    cleanHtml,
+    '<style>/* border-left: 4px solid red */ .hero { background: linear-gradient(180deg, #6366f1, #111); color: blue; }</style>\n' +
+      '<p>Please confirm (yes/no) or send alert (high)</p>\n' +
+      '<script>// alert("commented out")\nfunction confirm(msg) { return msg; }</script>\n',
+  );
+  const cleanHtmlRun = spawnSync(py, [script, cleanHtml], { encoding: 'utf8' });
+  assert.equal(cleanHtmlRun.status, 0, cleanHtmlRun.stdout + cleanHtmlRun.stderr);
+  assert.match(cleanHtmlRun.stdout, /0 error\(s\), 0 warning\(s\)/);
+
+  const sloppyTsx = path.join(dir, 'Sloppy.tsx');
+  fs.writeFileSync(
+    sloppyTsx,
+    'export function Bad() {\n' +
+      '  return <div className="to-blue-500 from-indigo-500 border-l-[4px] uppercase font-mono text-[10px]">\n' +
+      '    <p>Draft => Review => Ship</p>\n' +
+      '    <button onClick={() => globalThis.confirm("go?")}>Go</button>\n' +
+      '  </div>;\n' +
+      '}\n',
+  );
+  const sloppyTsxRun = spawnSync(py, [script, sloppyTsx], { encoding: 'utf8' });
+  assert.equal(sloppyTsxRun.status, 1, sloppyTsxRun.stdout);
+  for (const rule of ['AI_PURPLE_BLUE_GRADIENT', 'LEFT_BORDER_ACCENT_CARD', 'ALL_CAPS_MONO_EYEBROW', 'ASCII_ARROW_CHAIN', 'BLOCKING_DIALOG']) {
+    assert.match(sloppyTsxRun.stdout, new RegExp(`\\b${rule}\\b`), `expected ${rule} in:\n${sloppyTsxRun.stdout}`);
+  }
+
+  const warnOnlyHtml = path.join(dir, 'warn.html');
+  fs.writeFileSync(warnOnlyHtml, '<div class="fps">0</div>\n');
+  assert.equal(spawnSync(py, [script, warnOnlyHtml], { encoding: 'utf8' }).status, 0);
+  assert.equal(spawnSync(py, [script, '--strict', warnOnlyHtml], { encoding: 'utf8' }).status, 1);
+
+  const sloppyCss = path.join(dir, 'sloppy.css');
+  fs.writeFileSync(
+    sloppyCss,
+    '.hero { background: linear-gradient(90deg, #6366f1, #3b82f6); border-left: 4px solid #fff; }\n' +
+      '.eyebrow { text-transform: uppercase; font-family: monospace; letter-spacing: 0.2em; }\n',
+  );
+  const sloppyCssRun = spawnSync(py, [script, sloppyCss], { encoding: 'utf8' });
+  assert.equal(sloppyCssRun.status, 1, sloppyCssRun.stdout);
+  for (const rule of ['AI_PURPLE_BLUE_GRADIENT', 'LEFT_BORDER_ACCENT_CARD', 'ALL_CAPS_MONO_EYEBROW']) {
+    assert.match(sloppyCssRun.stdout, new RegExp(`\\b${rule}\\b`), `expected ${rule} in:\n${sloppyCssRun.stdout}`);
+  }
+
+  const sloppyHtml = path.join(dir, 'sloppy.html');
+  fs.writeFileSync(
+    sloppyHtml,
+    '<img src="https://images.unsplash.com/photo-1">\n' +
+      '<p>Draft -> Review -> Ship</p>\n' +
+      '<div class="fps">0</div>\n' +
+      '<button onclick="alert(\'hi\')">Click</button>\n',
+  );
+  const sloppyRun = spawnSync(py, [script, sloppyHtml], { encoding: 'utf8' });
+  assert.equal(sloppyRun.status, 1, sloppyRun.stdout);
+  for (const rule of ['BLOCKING_DIALOG', 'PLACEHOLDER_IMAGE_SERVICE', 'ASCII_ARROW_CHAIN', 'MISSING_TABULAR_NUMS']) {
+    assert.match(sloppyRun.stdout, new RegExp(`\\b${rule}\\b`), `expected ${rule} in:\n${sloppyRun.stdout}`);
+  }
+});

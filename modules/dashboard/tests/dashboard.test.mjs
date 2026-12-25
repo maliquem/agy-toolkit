@@ -617,15 +617,29 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     const dis = await runDashboardAction('dismiss_onboarding', { dismissed: true });
     assert.equal(dis.snapshot.onboarding.dismissed, true);
 
-    // Health checks include Python + Pillow, agy-vision, and agy-probe (9 checks total)
+    // Health checks include all 9 native AGY labels (9 checks total)
     const health = await getSystemHealth(true);
     assert.equal(health.length, 9);
-    assert.ok(health.some((h) => h.id === 'pillow'), 'health must check Python + Pillow');
+    const expectedLabels = [
+      'agy-search',
+      'agy-find',
+      'agy-code',
+      'agy-vision',
+      'agy-probe & desktop',
+      'agy-media',
+      'agy-lab',
+      'agy-memory & inbox',
+      'agy-slim & guard',
+    ];
+    for (const lbl of expectedLabels) {
+      assert.ok(health.some((h) => h.label === lbl), `health must include native label ${lbl}`);
+    }
+    assert.ok(health.some((h) => h.id === 'pillow'), 'health must keep id pillow');
     assert.ok(health.some((h) => h.id === 'agy-vision'), 'health must check agy-vision');
     assert.ok(health.some((h) => h.id === 'agy-probe'), 'health must check agy-probe');
     assert.ok(health.every((h) => typeof h.detailCode === 'string' && h.detailCode.length > 0));
 
-    // Diagnostics report redacts secrets
+    // Diagnostics report redacts secrets and uses native labels
     logActivity({
       module: 'tools',
       action: 'test',
@@ -635,10 +649,16 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     });
     const diagRes = await runDashboardAction('diagnostics');
     assert.equal(diagRes.ok, true);
+    assert.equal(diagRes.snapshot.toggles.inbox.label, 'Inbox agy-memory');
     assert.match(diagRes.text, /AGY Toolkit Diagnostics/);
-    assert.match(diagRes.text, /Python \+ Pillow/);
+    assert.match(diagRes.text, /agy-lab/);
     assert.ok(!diagRes.text.includes('SUPER_SECRET_XYZ'));
     assert.ok(!diagRes.text.includes('tok_secret_987654321'));
+    const monitorHtml = fs.readFileSync(path.resolve(__dirname, '..', 'ui', 'monitor.html'), 'utf8');
+    for (const legacy of ['ripgrep (rg)', 'fd-find (fd)', 'Python + Pillow', 'rtk config', 'ai-memory Inbox', 'Inbox ai-memory']) {
+      assert.equal(monitorHtml.includes(legacy), false, `monitor.html must not contain legacy label: ${legacy}`);
+      assert.equal(diagRes.text.includes(legacy), false, `diagRes.text must not contain legacy label: ${legacy}`);
+    }
     const diagText = buildDiagnosticsText(diagRes.snapshot);
     assert.ok(diagText.includes('Quick Settings:'));
     assert.match(diagText, /Queue: mode=resource_90/);
@@ -2208,8 +2228,12 @@ test('23. carbon_loop health grace resists single transient timeout, drops immed
   const tmp = makeTempDir('agy-cl-stab-');
   const prevDir = process.env.AGY_ORCHESTRATOR_DATA_DIR;
   const prevTs = process.env.AGY_DISABLE_TAILSCALE_PROBE;
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevLsTok = process.env.ANTIGRAVITY_CSRF_TOKEN;
   process.env.AGY_ORCHESTRATOR_DATA_DIR = tmp;
   process.env.AGY_DISABLE_TAILSCALE_PROBE = '1';
+  delete process.env.ANTIGRAVITY_LS_ADDRESS;
+  delete process.env.ANTIGRAVITY_CSRF_TOKEN;
   resetCarbonLoopHealthCache();
 
   let mode = 'fast';
@@ -2343,6 +2367,271 @@ test('23. carbon_loop health grace resists single transient timeout, drops immed
     else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevDir;
     if (prevTs === undefined) delete process.env.AGY_DISABLE_TAILSCALE_PROBE;
     else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevTs;
+    if (prevLsAddr === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    if (prevLsTok === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    else process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsTok;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('24. Stage 1 cold-open optimizations: porcelain v2 git status, stale-while-revalidate, non-blocking probes, transcript budget & monitor.html 90ms guard', async () => {
+  const tmp = makeTempDir('agy-cold-opt-');
+  const prevRepos = process.env.AGY_GITHUB_UPDATER_REPOS;
+  const prevCfg = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  const prevBrain = process.env.AGY_BRAIN_DIR;
+  const prevDisableTs = process.env.AGY_DISABLE_TAILSCALE_PROBE;
+
+  try {
+    process.env.AGY_TOOLKIT_CONFIG_DIR = tmp;
+    process.env.AGY_DISABLE_TAILSCALE_PROBE = '1';
+    resetGithubUpdaterCache();
+
+    // 1. Real temp git repo inspected via single `git status --porcelain=v2 --branch`
+    const repoDir = path.join(tmp, 'demo-repo');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const gitInit = spawnSync('git', ['init'], { cwd: repoDir, encoding: 'utf8' });
+    if (gitInit.status === 0) {
+      spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, encoding: 'utf8' });
+      spawnSync('git', ['config', 'user.name', 'Test'], { cwd: repoDir, encoding: 'utf8' });
+      fs.writeFileSync(path.join(repoDir, 'a.txt'), 'hello\n', 'utf8');
+      spawnSync('git', ['add', 'a.txt'], { cwd: repoDir, encoding: 'utf8' });
+      spawnSync('git', ['commit', '-m', 'init'], { cwd: repoDir, encoding: 'utf8' });
+      fs.writeFileSync(path.join(repoDir, 'dirty.txt'), 'untracked\n', 'utf8');
+
+      process.env.AGY_GITHUB_UPDATER_REPOS = JSON.stringify([
+        { id: 'demo-repo', name: 'demo-repo', path: repoDir },
+      ]);
+
+      // Non-blocking cold with 0ms wait and allowBackground=false returns discovered-repos placeholder
+      const placeholder = await getGithubEcosystemStatus({
+        nonBlocking: true,
+        coldWaitMs: 0,
+        allowBackground: false,
+      });
+      assert.equal(placeholder.pending, true);
+      assert.equal(placeholder.repos.length, 1);
+      assert.equal(placeholder.repos[0].id, 'demo-repo');
+      assert.equal(placeholder.repos[0].status, 'unknown');
+
+      // Full local inspect uses porcelain=v2 and finds branch + dirtyCount=1 + localSha
+      const full = await getGithubEcosystemStatus({ force: true });
+      assert.equal(full.repos.length, 1);
+      assert.ok(full.repos[0].branch.length > 0);
+      assert.ok(full.repos[0].localSha.length >= 7);
+      assert.equal(full.repos[0].dirtyCount, 1);
+      assert.equal(full.repos[0].status, 'no_upstream');
+
+      // Warm cache hit when nonBlocking=true returns cached immediately
+      const cached = await getGithubEcosystemStatus({ nonBlocking: true, allowBackground: false });
+      assert.equal(cached.repos[0].localSha, full.repos[0].localSha);
+
+      // Gone upstream (# branch.upstream present without # branch.ab) reports no_upstream
+      const bareDir = path.join(tmp, 'remote.git');
+      spawnSync('git', ['init', '--bare', bareDir], { encoding: 'utf8' });
+      spawnSync('git', ['remote', 'add', 'origin', bareDir], { cwd: repoDir, encoding: 'utf8' });
+      spawnSync('git', ['push', '-u', 'origin', 'HEAD'], { cwd: repoDir, encoding: 'utf8' });
+      spawnSync('git', ['update-ref', '-d', `refs/remotes/origin/${full.repos[0].branch}`], {
+        cwd: repoDir,
+        encoding: 'utf8',
+      });
+      const gone = await getGithubEcosystemStatus({ force: true });
+      assert.equal(gone.repos[0].hasUpstream, false);
+      assert.equal(gone.repos[0].status, 'no_upstream');
+
+      // force=true bypasses any in-flight non-blocking default refresh and sees new dirty files
+      resetGithubUpdaterCache();
+      const nbCold = await getGithubEcosystemStatus({ nonBlocking: true, coldWaitMs: 0, allowBackground: true });
+      assert.equal(nbCold.pending, true);
+      fs.writeFileSync(path.join(repoDir, 'dirty2.txt'), 'new\n', 'utf8');
+      const forcedFresh = await getGithubEcosystemStatus({ force: true });
+      assert.equal(forcedFresh.repos[0].dirtyCount, 2);
+    }
+
+    // 2. transcript_metrics indexOf scanner + coldBudgetMs parses at least 3 newest sessions synchronously
+    const brainDir = path.join(tmp, 'brain');
+    process.env.AGY_BRAIN_DIR = brainDir;
+    for (let i = 1; i <= 5; i++) {
+      const sid = `00000000-0000-0000-0000-00000000000${i}`;
+      const logDir = path.join(brainDir, sid, '.system_generated', 'logs');
+      fs.mkdirSync(logDir, { recursive: true });
+      const trPath = path.join(logDir, 'transcript.jsonl');
+      const content =
+        [
+          JSON.stringify({ type: 'USER_INPUT', created_at: '2026-12-20T10:00:00Z' }),
+          JSON.stringify({
+            type: 'PLANNER_RESPONSE',
+            created_at: '2026-12-20T10:00:02Z',
+            input_tokens: 1000,
+            cache_read_tokens: 9000,
+            tool_calls: [{ name: 'read_file' }],
+          }),
+        ].join('\r\n') + '\r\n';
+      fs.writeFileSync(trPath, content, 'utf8');
+      const t = new Date(Date.now() - (10 - i) * 1000);
+      fs.utimesSync(trPath, t, t);
+    }
+    const partial = getTranscriptMetrics({
+      brainDir,
+      maxSessions: 5,
+      force: false,
+      coldBudgetMs: 0.0001,
+      allowBackground: false,
+    });
+    assert.equal(partial.available, true);
+    assert.ok(partial.sessionsAnalyzed >= 3, `expected >=3 sessions parsed sync, got ${partial.sessionsAnalyzed}`);
+
+    // Non-budgeted call immediately afterward must NOT be poisoned by the truncated partial scan
+    const fullScan = getTranscriptMetrics({
+      brainDir,
+      maxSessions: 5,
+      force: false,
+      coldBudgetMs: 0,
+      allowBackground: false,
+    });
+    assert.equal(fullScan.sessionsAnalyzed, 5);
+
+    // Background completion does not mutate recentSessions array of earlier snapshot
+    const brainBgDir = path.join(tmp, 'brain-bg');
+    for (let i = 1; i <= 5; i++) {
+      const sid = `10000000-0000-0000-0000-00000000000${i}`;
+      const logDir = path.join(brainBgDir, sid, '.system_generated', 'logs');
+      fs.mkdirSync(logDir, { recursive: true });
+      const trPath = path.join(logDir, 'transcript.jsonl');
+      fs.writeFileSync(
+        trPath,
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          created_at: '2026-12-20T10:00:02Z',
+          input_tokens: 1000,
+          cache_read_tokens: 9000,
+          tool_calls: [{ name: 'read_file' }],
+        }) + '\n',
+        'utf8',
+      );
+      const t = new Date(Date.now() - (10 - i) * 1000);
+      fs.utimesSync(trPath, t, t);
+    }
+    const bgPartial = getTranscriptMetrics({
+      brainDir: brainBgDir,
+      maxSessions: 5,
+      force: false,
+      coldBudgetMs: 0.0001,
+      allowBackground: true,
+    });
+    const initialRecentLen = bgPartial.recentSessions.length;
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(bgPartial.recentSessions.length, initialRecentLen, 'earlier snapshot recentSessions must not be mutated');
+    const bgDone = getTranscriptMetrics({
+      brainDir: brainBgDir,
+      maxSessions: 5,
+      force: false,
+      coldBudgetMs: 0,
+      allowBackground: false,
+    });
+    assert.equal(bgDone.sessionsAnalyzed, 5);
+
+    // 3. non-blocking power & health options work cleanly without hanging
+    const pw = await getPowerAndPerfStatus(false, { nonBlocking: true, allowBackground: false });
+    assert.equal(typeof pw.perfActive, 'boolean');
+    const hl = await getSystemHealth(false, { allowBackground: false });
+    assert.equal(hl.length, 9);
+
+    // 4. monitor.html uses 90ms delayed fallback fetch and stays < 145000 UTF-8 bytes
+    const monitorHtml = fs.readFileSync(path.resolve(__dirname, '..', 'ui', 'monitor.html'), 'utf8');
+    assert.ok(Buffer.byteLength(monitorHtml, 'utf8') < 145_000);
+    assert.ok(monitorHtml.includes('setTimeout(()=>{if(!S.s)_fs(false);},90);'));
+    assert.equal(monitorHtml.includes('if(!S.s)await _fs(false);'), false);
+  } finally {
+    resetGithubUpdaterCache();
+    if (prevRepos === undefined) delete process.env.AGY_GITHUB_UPDATER_REPOS;
+    else process.env.AGY_GITHUB_UPDATER_REPOS = prevRepos;
+    if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
+    if (prevBrain === undefined) delete process.env.AGY_BRAIN_DIR;
+    else process.env.AGY_BRAIN_DIR = prevBrain;
+    if (prevDisableTs === undefined) delete process.env.AGY_DISABLE_TAILSCALE_PROBE;
+    else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevDisableTs;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('25. install.ps1 Resolve-AgyEngineExe and Install-AgyEngineNative pick newest gnullvm vs release binary by LastWriteTimeUtc', () => {
+  const pwshVer = spawnSync('pwsh', ['--version'], { encoding: 'utf8', timeout: 5000 });
+  if (pwshVer.status !== 0) return;
+
+  const tmp = makeTempDir('agy-engine-res-');
+  try {
+    const installPs1 = path.resolve(__dirname, '..', '..', '..', 'scripts', 'install.ps1');
+    const repoRoot = path.join(tmp, 'repo');
+    const stdExe = path.join(repoRoot, 'native', 'agy-engine', 'target', 'release', 'agy-engine.exe');
+    const gnullvmExe = path.join(repoRoot, 'native', 'agy-engine', 'target', 'x86_64-pc-windows-gnullvm', 'release', 'agy-engine.exe');
+    const localApp = path.join(tmp, 'local');
+    const fakeHome = path.join(tmp, 'home');
+    const fakeCargoBin = path.join(fakeHome, '.cargo', 'bin');
+    fs.mkdirSync(path.dirname(stdExe), { recursive: true });
+    fs.mkdirSync(path.dirname(gnullvmExe), { recursive: true });
+    fs.mkdirSync(localApp, { recursive: true });
+    fs.mkdirSync(fakeCargoBin, { recursive: true });
+
+    fs.writeFileSync(stdExe, 'std-old', 'utf8');
+    fs.writeFileSync(gnullvmExe, 'gnullvm-new', 'utf8');
+    const tOld = new Date(Date.now() - 120_000);
+    const tNew = new Date(Date.now() - 10_000);
+    fs.utimesSync(stdExe, tOld, tOld);
+    fs.utimesSync(gnullvmExe, tNew, tNew);
+
+    const psScript = `
+      $tokens = $null; $errors = $null
+      $ast = [System.Management.Automation.Language.Parser]::ParseFile('${installPs1.replace(/'/g, "''")}', [ref]$tokens, [ref]$errors)
+      if ($errors.Count -gt 0) { throw "Parse error in install.ps1" }
+      foreach ($fnName in @('Resolve-AgyEngineExe', 'Copy-AgyEngineSafe', 'Install-AgyEngineNative')) {
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName }, $true)
+        if (-not $fn) { throw "Missing function $fnName" }
+        Invoke-Expression $fn.Extent.Text
+      }
+      function T([string]$Key, [object[]]$FmtArgs = @()) { return $Key }
+      function Add-ToUserPath([string]$Dir) {}
+
+      $RepoRoot = '${repoRoot.replace(/'/g, "''")}'
+      $localApp = '${localApp.replace(/'/g, "''")}'
+      $fakeHome = '${fakeHome.replace(/'/g, "''")}'
+
+      $rGnu = Resolve-AgyEngineExe -UserHome $fakeHome -LocalAppData $localApp
+      $ok = Install-AgyEngineNative -UserHome $fakeHome -LocalAppData $localApp
+      $installedExe = Join-Path $localApp 'Programs\\agy-engine\\agy-engine.exe'
+      $installedCargoExe = Join-Path $fakeHome '.cargo\\bin\\agy-engine.exe'
+      $installedContent = if (Test-Path -LiteralPath $installedExe) { Get-Content -LiteralPath $installedExe -Raw } else { '' }
+      $installedCargoContent = if (Test-Path -LiteralPath $installedCargoExe) { Get-Content -LiteralPath $installedCargoExe -Raw } else { '' }
+
+      # Flip timestamps so std release is newest -> Resolve-AgyEngineExe + Install-AgyEngineNative switch to std
+      $stdItem = Get-Item -LiteralPath '${stdExe.replace(/'/g, "''")}'
+      $stdItem.LastWriteTimeUtc = [DateTime]::UtcNow.AddSeconds(5)
+      $rStd = Resolve-AgyEngineExe -UserHome $fakeHome -LocalAppData $localApp
+      $ok2 = Install-AgyEngineNative -UserHome $fakeHome -LocalAppData $localApp
+      $installedContent2 = Get-Content -LiteralPath $installedExe -Raw
+
+      Write-Output "RGNU=$rGnu"
+      Write-Output "OK=$ok"
+      Write-Output "C1=$installedContent"
+      Write-Output "CC1=$installedCargoContent"
+      Write-Output "RSTD=$rStd"
+      Write-Output "OK2=$ok2"
+      Write-Output "C2=$installedContent2"
+    `;
+    const proc = spawnSync('pwsh', ['-NoProfile', '-Command', psScript], {
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    assert.equal(proc.status, 0, proc.stderr);
+    assert.ok(proc.stdout.includes(`RGNU=${gnullvmExe}`), proc.stdout);
+    assert.ok(proc.stdout.includes('OK=True'), proc.stdout);
+    assert.ok(proc.stdout.includes('C1=gnullvm-new'), proc.stdout);
+    assert.ok(proc.stdout.includes('CC1=gnullvm-new'), proc.stdout);
+    assert.ok(proc.stdout.includes(`RSTD=${stdExe}`), proc.stdout);
+    assert.ok(proc.stdout.includes('OK2=True'), proc.stdout);
+    assert.ok(proc.stdout.includes('C2=std-old'), proc.stdout);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -1,8 +1,8 @@
 {
   "name": "agy-toolkit",
   "displayName": "AGY Toolkit",
-  "version": "2.0.0",
-  "description": "Unified Antigravity plugin suite (EN / PT-BR): live MCP App monitor, Windows file shortcuts, dynamic model-router, media-slim compression, KV cache guard & ai-memory inbox, dev-toolbox, recomp-lab, portable ripwire MCP, and 11 workflow skills.",
+  "version": "2.1.0",
+  "description": "Unified Antigravity plugin suite (EN / PT-BR): live MCP App monitor, Windows file shortcuts, dynamic model-router, media-slim compression, KV cache guard & agy-memory inbox, native agy-engine (agy-search, agy-find, agy-media, agy-slim, agy-guard, agy-review-gate, agy-code, agy-memory, agy-lab), agy-probe & agy-vision MCPs, and 12 workflow skills.",
   "suggestedPrompts": [
     "Open the AGY Toolkit live monitor",
     "Abra o monitor ao vivo do AGY Toolkit",

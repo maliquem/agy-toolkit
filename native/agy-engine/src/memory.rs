@@ -263,6 +263,7 @@ pub struct MemoryStore {
     pub refusal_filtered: u64,
     pub procedural: ProceduralStore,
     pub handles: HashMap<String, HandleTarget>,
+    pub episodic_loaded: bool,
     pub episodic_disk_stat: (u64, u64),
     pub proc_disk_stat: (u64, u64),
     pub wal_disk_stat: (u64, u64),
@@ -285,6 +286,7 @@ impl MemoryStore {
             refusal_filtered: 0,
             procedural: ProceduralStore::default(),
             handles: HashMap::new(),
+            episodic_loaded: false,
             episodic_disk_stat: (0, 0),
             proc_disk_stat: (0, 0),
             wal_disk_stat: (0, 0),
@@ -380,18 +382,32 @@ impl MemoryStore {
         }
     }
 
-    fn load_from_disk(dir: PathBuf) -> Self {
+    fn load_procedural_only(dir: PathBuf) -> Self {
         let mut store = Self::empty(dir);
-        let ep_path = store.episodic_path();
+        let _ = store.reload_procedural_from_disk();
+        store
+    }
+
+    pub fn ensure_episodic_loaded(&mut self) {
+        if self.episodic_loaded {
+            return;
+        }
+        self.episodic_loaded = true;
+        let ep_path = self.episodic_path();
         if let Some(st) = stat_mtime_size(&ep_path) {
             if let Ok(bytes) = fs::read(&ep_path) {
-                if decode_episodic_snapshot(&bytes, &mut store) {
-                    store.episodic_disk_stat = st;
-                    store.rebuild_indices();
+                if decode_episodic_snapshot(&bytes, self) {
+                    self.episodic_disk_stat = st;
+                    self.rebuild_indices();
                 }
             }
         }
-        let _ = store.reload_procedural_from_disk();
+    }
+
+    #[cfg(test)]
+    fn load_from_disk(dir: PathBuf) -> Self {
+        let mut store = Self::load_procedural_only(dir);
+        store.ensure_episodic_loaded();
         store
     }
 
@@ -428,28 +444,7 @@ impl MemoryStore {
         Ok(())
     }
 
-    fn refresh_if_externally_modified(&mut self) {
-        let ep_stat = stat_mtime_size(&self.episodic_path()).unwrap_or((0, 0));
-        if ep_stat != (0, 0) && ep_stat != self.episodic_disk_stat {
-            if let Ok(bytes) = fs::read(self.episodic_path()) {
-                let mut fresh = MemoryStore::empty(self.dir.clone());
-                if decode_episodic_snapshot(&bytes, &mut fresh) {
-                    fresh.rebuild_indices();
-                    self.watermarks = fresh.watermarks;
-                    self.turns = fresh.turns;
-                    self.turn_by_id = fresh.turn_by_id;
-                    self.session_turns = fresh.session_turns;
-                    self.sentences = fresh.sentences;
-                    self.lane_sentence_indices = fresh.lane_sentence_indices;
-                    self.inverted = fresh.inverted;
-                    self.inverted_ready = fresh.inverted_ready;
-                    self.avg_sent_len = fresh.avg_sent_len;
-                    self.next_turn_id = fresh.next_turn_id;
-                    self.refusal_filtered = fresh.refusal_filtered;
-                    self.episodic_disk_stat = ep_stat;
-                }
-            }
-        }
+    fn refresh_procedural_if_externally_modified(&mut self) {
         let p_stat = stat_mtime_size(&self.procedural_path()).unwrap_or((0, 0));
         let w_stat = stat_mtime_size(&self.wal_path()).unwrap_or((0, 0));
         if p_stat != self.proc_disk_stat || w_stat != self.wal_disk_stat {
@@ -461,7 +456,35 @@ impl MemoryStore {
         }
     }
 
+    fn refresh_if_externally_modified(&mut self) {
+        if self.episodic_loaded {
+            let ep_stat = stat_mtime_size(&self.episodic_path()).unwrap_or((0, 0));
+            if ep_stat != (0, 0) && ep_stat != self.episodic_disk_stat {
+                if let Ok(bytes) = fs::read(self.episodic_path()) {
+                    let mut fresh = MemoryStore::empty(self.dir.clone());
+                    if decode_episodic_snapshot(&bytes, &mut fresh) {
+                        fresh.rebuild_indices();
+                        self.watermarks = fresh.watermarks;
+                        self.turns = fresh.turns;
+                        self.turn_by_id = fresh.turn_by_id;
+                        self.session_turns = fresh.session_turns;
+                        self.sentences = fresh.sentences;
+                        self.lane_sentence_indices = fresh.lane_sentence_indices;
+                        self.inverted = fresh.inverted;
+                        self.inverted_ready = fresh.inverted_ready;
+                        self.avg_sent_len = fresh.avg_sent_len;
+                        self.next_turn_id = fresh.next_turn_id;
+                        self.refusal_filtered = fresh.refusal_filtered;
+                        self.episodic_disk_stat = ep_stat;
+                    }
+                }
+            }
+        }
+        self.refresh_procedural_if_externally_modified();
+    }
+
     fn save_episodic_snapshot(&mut self) -> EngineResult<()> {
+        self.episodic_loaded = true;
         let ep_path = self.episodic_path();
         let encoded = encode_episodic_snapshot(self);
         atomic_write_bytes(&ep_path, &encoded, "agymem")?;
@@ -697,9 +720,36 @@ impl MemoryStoreCache {
             .map_err(|_| EngineError::Other("memory cache lock poisoned".into()))?;
         let store = guard
             .entry(dir.clone())
-            .or_insert_with(|| MemoryStore::load_from_disk(dir));
+            .or_insert_with(|| MemoryStore::load_procedural_only(dir));
+        store.ensure_episodic_loaded();
         store.refresh_if_externally_modified();
         f(store)
+    }
+
+    pub fn with_procedural_store<F, R>(&self, explicit_dir: Option<&str>, f: F) -> EngineResult<R>
+    where
+        F: FnOnce(&mut MemoryStore) -> EngineResult<R>,
+    {
+        let dir = self.resolve_dir(explicit_dir);
+        let mut guard = self
+            .stores
+            .lock()
+            .map_err(|_| EngineError::Other("memory cache lock poisoned".into()))?;
+        let store = guard
+            .entry(dir.clone())
+            .or_insert_with(|| MemoryStore::load_procedural_only(dir));
+        store.refresh_procedural_if_externally_modified();
+        f(store)
+    }
+
+    #[cfg(test)]
+    pub fn is_episodic_loaded(&self, explicit_dir: Option<&str>) -> bool {
+        let dir = self.resolve_dir(explicit_dir);
+        self.stores
+            .lock()
+            .ok()
+            .and_then(|g| g.get(&dir).map(|s| s.episodic_loaded))
+            .unwrap_or(false)
     }
 
     pub fn cached_dirs_count(&self) -> usize {

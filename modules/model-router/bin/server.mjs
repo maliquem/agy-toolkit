@@ -416,6 +416,32 @@ function writeResponse(id, result, error) {
 publishLsBridgeFromEnv();
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let stdinClosed = false;
+let prewarmTimer = null;
+let cachedMonitorHtml = null;
+
+function readMonitorHtmlCached(htmlPath) {
+  const st = fs.statSync(htmlPath);
+  if (
+    cachedMonitorHtml &&
+    cachedMonitorHtml.path === htmlPath &&
+    cachedMonitorHtml.mtimeMs === st.mtimeMs &&
+    cachedMonitorHtml.size === st.size
+  ) {
+    return cachedMonitorHtml.text;
+  }
+  const text = fs.readFileSync(htmlPath, 'utf8');
+  cachedMonitorHtml = { path: htmlPath, mtimeMs: st.mtimeMs, size: st.size, text };
+  return text;
+}
+
+rl.on('close', () => {
+  stdinClosed = true;
+  if (prewarmTimer) {
+    clearTimeout(prewarmTimer);
+    prewarmTimer = null;
+  }
+});
 
 rl.on('line', async (line) => {
   const trimmed = line.trim();
@@ -435,10 +461,23 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: params?.protocolVersion || '2025-03-26',
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'model-router', version: '2.0.0' },
+        serverInfo: { name: 'model-router', version: '2.1.0' },
       });
     } else if (method === 'notifications/initialized') {
-      // No response required for notifications
+      if (!stdinClosed && !prewarmTimer) {
+        prewarmTimer = setTimeout(() => {
+          prewarmTimer = null;
+          if (!stdinClosed) {
+            getDashboardSnapshot({
+              moduleFilter: 'all',
+              limit: 120,
+              forceHealth: false,
+              allowBackground: true,
+            }).catch(() => {});
+          }
+        }, 60);
+        prewarmTimer.unref();
+      }
     } else if (method === 'ping') {
       writeResponse(id, {});
     } else if (method === 'tools/list') {
@@ -464,7 +503,7 @@ rl.on('line', async (line) => {
           {
             uri: MONITOR_URI,
             mimeType: 'text/html;profile=mcp-app',
-            text: fs.readFileSync(htmlPath, 'utf8'),
+            text: readMonitorHtmlCached(htmlPath),
             _meta: { ui: { prefersBorder: false } },
           },
         ],
@@ -504,10 +543,15 @@ rl.on('line', async (line) => {
           content: [{ type: 'text', text: JSON.stringify(res) }],
         });
       } else if (name === 'abrir_monitor') {
+        if (prewarmTimer) {
+          clearTimeout(prewarmTimer);
+          prewarmTimer = null;
+        }
         const snap = await getDashboardSnapshot({
           moduleFilter: args.moduleFilter || 'all',
           limit: 120,
           forceHealth: false,
+          allowBackground: !stdinClosed,
         });
         const s = snap.summary;
         const q = snap.queue || {};
@@ -528,10 +572,15 @@ rl.on('line', async (line) => {
           structuredContent: snap,
         });
       } else if (name === 'monitor_snapshot') {
+        if (prewarmTimer) {
+          clearTimeout(prewarmTimer);
+          prewarmTimer = null;
+        }
         const snap = await getDashboardSnapshot({
           moduleFilter: args.moduleFilter || 'all',
           limit: args.limit || 120,
           forceHealth: Boolean(args.forceHealth),
+          allowBackground: !stdinClosed,
         });
         writeResponse(id, {
           content: [{ type: 'text', text: `Snapshot updated (${snap.summary.totalEvents} events).` }],
@@ -544,6 +593,7 @@ rl.on('line', async (line) => {
           limit: 120,
           forceHealth: false,
           togglesOverride: toggles,
+          allowBackground: !stdinClosed,
         });
         writeResponse(id, {
           content: [{ type: 'text', text: `Control ${args.target} updated.` }],
@@ -564,6 +614,7 @@ rl.on('line', async (line) => {
           dismissed: args.dismissed,
           cycleId: args.cycleId,
           control: args.control,
+          allowBackground: !stdinClosed,
         });
         writeResponse(id, {
           content: [{ type: 'text', text: `Action ${args.action} completed.` }],

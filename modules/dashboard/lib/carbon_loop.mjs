@@ -82,6 +82,9 @@ let startInFlight = null;
 let cachedTailscale = null;
 let cachedTailscalePort = null;
 let cachedTailscaleAt = 0;
+let inFlightTailscale = null;
+let inFlightTailscalePort = 0;
+let tailscaleEpoch = 0;
 const jsonFileCache = new Map();
 const healthGraceCache = new Map(); // dir -> { pid, port, lastOkAt, latencyMs, misses }
 const bridgeGraceCache = new Map(); // lsAddress -> { lastOkAt, misses }
@@ -187,43 +190,61 @@ export async function inspectTailscaleStatus(port = 4877, { force = false, execF
   if (!execFn && !force && cachedTailscale && cachedTailscalePort === p && now - cachedTailscaleAt < TAILSCALE_CACHE_MS) {
     return cachedTailscale;
   }
+  if (!execFn && !force && inFlightTailscale && inFlightTailscalePort === p) {
+    return inFlightTailscale;
+  }
 
-  const runner = execFn || execFileAsync;
-  const candidates = execFn ? ['tailscale'] : getTailscaleCandidates();
-  let result = { installed: false, bin: '', dnsName: '', funnelActive: false };
+  const epoch = force ? ++tailscaleEpoch : tailscaleEpoch;
+  const runProbe = async () => {
+    const runner = execFn || execFileAsync;
+    const candidates = execFn ? ['tailscale'] : getTailscaleCandidates();
+    let result = { installed: false, bin: '', dnsName: '', funnelActive: false };
 
-  for (const bin of candidates) {
-    try {
-      if (!execFn && bin.includes('\\') && !fs.existsSync(bin)) continue;
-      const [statusRes, funnelRes] = await Promise.all([
-        runner(bin, ['status', '--json'], {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: 2500,
-        }),
-        runner(bin, ['funnel', 'status'], {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: 2500,
-        }).catch(() => ({ stdout: '' })),
-      ]);
-      const parsed = JSON.parse(statusRes?.stdout || '{}');
-      const dns = String(parsed?.Self?.DNSName || '').replace(/\.+$/, '').trim();
-      const dnsName = dns ? `https://${dns}` : '';
-      const funnelActive = isFunnelActiveForPort(funnelRes?.stdout || '', p);
-      result = { installed: true, bin, dnsName, funnelActive };
-      break;
-    } catch {
-      // try next candidate
+    for (const bin of candidates) {
+      try {
+        if (!execFn && bin.includes('\\') && !fs.existsSync(bin)) continue;
+        const [statusRes, funnelRes] = await Promise.all([
+          runner(bin, ['status', '--json'], {
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 2500,
+          }),
+          runner(bin, ['funnel', 'status'], {
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 2500,
+          }).catch(() => ({ stdout: '' })),
+        ]);
+        const parsed = JSON.parse(statusRes?.stdout || '{}');
+        const dns = String(parsed?.Self?.DNSName || '').replace(/\.+$/, '').trim();
+        const dnsName = dns ? `https://${dns}` : '';
+        const funnelActive = isFunnelActiveForPort(funnelRes?.stdout || '', p);
+        result = { installed: true, bin, dnsName, funnelActive };
+        break;
+      } catch {
+        // try next candidate
+      }
     }
-  }
 
-  if (!execFn) {
-    cachedTailscale = result;
-    cachedTailscalePort = p;
-    cachedTailscaleAt = now;
-  }
-  return result;
+    if (!execFn && epoch === tailscaleEpoch) {
+      cachedTailscale = result;
+      cachedTailscalePort = p;
+      cachedTailscaleAt = Date.now();
+    }
+    return result;
+  };
+
+  if (execFn) return runProbe();
+
+  const promise = runProbe().finally(() => {
+    if (inFlightTailscale === promise) {
+      inFlightTailscale = null;
+      inFlightTailscalePort = 0;
+    }
+  });
+  inFlightTailscale = promise;
+  inFlightTailscalePort = p;
+  return promise;
 }
 
 export async function resolvePublicUrl(dir, serverInfo, { tailscaleStatus = null } = {}) {
@@ -811,7 +832,13 @@ function buildCleanedHistoryEntry(cycle, { nowIso = new Date().toISOString(), re
   };
 }
 
-export async function getCarbonLoopSnapshot({ forceTailscale = false, probeTimeoutMs = 1500, lsProbeTimeoutMs = 800 } = {}) {
+export async function getCarbonLoopSnapshot({
+  forceTailscale = false,
+  nonBlockingTailscale = false,
+  allowBackground = true,
+  probeTimeoutMs = 1500,
+  lsProbeTimeoutMs = 800,
+} = {}) {
   const dir = getCarbonLoopDir();
   const serverInfo = await readServerInfoResilient(path.join(dir, 'server.json'));
   const state = readJsonCached(path.join(dir, 'state.json'), null);
@@ -833,13 +860,55 @@ export async function getCarbonLoopSnapshot({ forceTailscale = false, probeTimeo
     !forceTailscale &&
     (process.env.AGY_DISABLE_TAILSCALE_PROBE === '1' || (!mightBeOnline && Boolean(config.publicUrl)));
 
-  const tsPromise = skipTsProbe
-    ? Promise.resolve(
-        cachedTailscale && cachedTailscalePort === (Number(port) || 4877)
-          ? cachedTailscale
-          : { installed: false, bin: '', dnsName: '', funnelActive: false },
-      )
-    : inspectTailscaleStatus(port, { force: forceTailscale });
+  const portNum = Number(port) || 4877;
+  const fallbackTs =
+    cachedTailscale && cachedTailscalePort === portNum
+      ? cachedTailscale
+      : { installed: false, bin: '', dnsName: '', funnelActive: false };
+
+  let tsPromise;
+  if (skipTsProbe) {
+    tsPromise = Promise.resolve(fallbackTs);
+  } else if (nonBlockingTailscale && !forceTailscale) {
+    const hasCachedForPort = Boolean(cachedTailscale && cachedTailscalePort === portNum);
+    if (hasCachedForPort && Date.now() - cachedTailscaleAt < TAILSCALE_CACHE_MS) {
+      tsPromise = Promise.resolve(cachedTailscale);
+    } else if (hasCachedForPort) {
+      if (allowBackground) {
+        inspectTailscaleStatus(port, { force: false }).catch(() => {});
+      }
+      tsPromise = Promise.resolve(cachedTailscale);
+    } else if (!allowBackground) {
+      if (inFlightTailscale && inFlightTailscalePort === portNum) {
+        let timer;
+        tsPromise = Promise.race([
+          inFlightTailscale.catch(() => fallbackTs),
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(fallbackTs), 30);
+            timer.unref();
+          }),
+        ]).finally(() => {
+          if (timer) clearTimeout(timer);
+        });
+      } else {
+        tsPromise = Promise.resolve(fallbackTs);
+      }
+    } else {
+      const p = inspectTailscaleStatus(port, { force: false }).catch(() => fallbackTs);
+      let timer;
+      tsPromise = Promise.race([
+        p,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(fallbackTs), 30);
+          timer.unref();
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    }
+  } else {
+    tsPromise = inspectTailscaleStatus(port, { force: forceTailscale });
+  }
 
   const bridgeInfo = readLsBridge();
   const [healthProbe, ts, lsProbe] = await Promise.all([

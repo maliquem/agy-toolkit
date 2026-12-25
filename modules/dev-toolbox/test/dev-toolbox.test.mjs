@@ -199,6 +199,10 @@ test('5. MCP stdio server handshake, tools/list, and live tool call pass', () =>
     .map((l) => JSON.parse(l));
   assert.equal(msgs[0].result.serverInfo.name, 'dev-toolbox');
   assert.equal(msgs[1].result.tools.length, 11);
+  const fastSearchTool = msgs[1].result.tools.find((t) => t.name === 'fast_search');
+  const fastFindTool = msgs[1].result.tools.find((t) => t.name === 'fast_find');
+  assert.match(fastSearchTool?.description || '', /agy-search/);
+  assert.match(fastFindTool?.description || '', /agy-find/);
   assert.ok(msgs[1].result.tools.some((t) => t.name === 'quick_outline'));
   assert.ok(msgs[1].result.tools.some((t) => t.name === 'read_slices'));
   assert.ok(msgs[1].result.tools.some((t) => t.name === 'slim_output'));

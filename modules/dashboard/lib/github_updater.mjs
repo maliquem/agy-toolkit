@@ -40,10 +40,14 @@ const IGNORED_SYNC_NAMES = new Set(['.git', 'node_modules', '__pycache__', '.pyt
 
 let cachedStatus = null;
 let cachedAt = 0;
+let inFlightDefaultRefresh = null;
+let cacheEpoch = 0;
 
 export function resetGithubUpdaterCache() {
   cachedStatus = null;
   cachedAt = 0;
+  inFlightDefaultRefresh = null;
+  cacheEpoch += 1;
 }
 
 function normPathCmp(p) {
@@ -253,38 +257,95 @@ async function inspectSingleRepo(repo, { fetchRemote = false, execGitFn = null }
 
   try {
     let statusError = null;
-    const [branchOut, shaOut, statusOut, upstreamOut] = await Promise.all([
-      runGit(runner, repo.path, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => ''),
-      runGit(runner, repo.path, ['rev-parse', '--short', 'HEAD']).catch(() => ''),
-      runGit(runner, repo.path, ['status', '--porcelain']).catch((err) => {
+    if (!execGitFn && !fetchRemote) {
+      const statusOut = await runGit(runner, repo.path, ['status', '--porcelain=v2', '--branch']).catch((err) => {
         statusError = redactSecrets(err?.message || String(err)).slice(0, 180);
         return null;
-      }),
-      runGit(runner, repo.path, ['rev-parse', '--abbrev-ref', '@{u}']).catch(() => ''),
-    ]);
+      });
+      if (statusOut === null) {
+        base.dirtyCount = -1;
+      } else {
+        let dirtyCount = 0;
+        let hasBranchAb = false;
+        for (const rawLine of statusOut.split(/\r?\n/)) {
+          if (!rawLine) continue;
+          if (rawLine.startsWith('# ')) {
+            if (rawLine.startsWith('# branch.oid ')) {
+              const oid = rawLine.slice(13).trim();
+              base.localSha = oid && oid !== '(initial)' ? oid.slice(0, 7) : '';
+            } else if (rawLine.startsWith('# branch.head ')) {
+              const head = rawLine.slice(14).trim();
+              base.branch = head === '(detached)' ? 'HEAD' : head;
+            } else if (rawLine.startsWith('# branch.upstream ')) {
+              if (rawLine.slice(18).trim()) base.hasUpstream = true;
+            } else if (rawLine.startsWith('# branch.ab ')) {
+              const m = rawLine.slice(12).match(/\+(\d+)\s+-(\d+)/);
+              if (m) {
+                hasBranchAb = true;
+                base.ahead = Math.max(0, Number.parseInt(m[1], 10) || 0);
+                base.behind = Math.max(0, Number.parseInt(m[2], 10) || 0);
+              }
+            }
+          } else {
+            dirtyCount += 1;
+          }
+        }
+        if (!hasBranchAb) {
+          base.hasUpstream = false;
+        }
+        base.dirtyCount = dirtyCount;
+      }
 
-    base.branch = branchOut;
-    base.localSha = shaOut;
-    base.dirtyCount = statusOut === null
-      ? -1
-      : statusOut.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
-    base.hasUpstream = Boolean(upstreamOut);
-
-    if (base.hasUpstream) {
-      const [remoteShaOut, revListOut] = await Promise.all([
-        runGit(runner, repo.path, ['rev-parse', '--short', '@{u}']).catch(() => ''),
-        runGit(runner, repo.path, ['rev-list', '--left-right', '--count', 'HEAD...@{u}']).catch(() => '0\t0'),
+      if (base.hasUpstream) {
+        if (base.ahead === 0 && base.behind === 0) {
+          base.remoteSha = base.localSha;
+        } else {
+          const [remoteShaOut, logOut] = await Promise.all([
+            runGit(runner, repo.path, ['rev-parse', '--short', '@{u}']).catch(() => ''),
+            base.behind > 0
+              ? runGit(runner, repo.path, ['log', 'HEAD..@{u}', '--oneline', '-n', '5']).catch(() => '')
+              : Promise.resolve(''),
+          ]);
+          base.remoteSha = remoteShaOut;
+          base.incomingCommits = logOut
+            ? logOut.split(/\r?\n/).filter(Boolean).slice(0, 5).map((l) => redactSecrets(l).slice(0, 160))
+            : [];
+        }
+      }
+    } else {
+      const [branchOut, shaOut, statusOut, upstreamOut] = await Promise.all([
+        runGit(runner, repo.path, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => ''),
+        runGit(runner, repo.path, ['rev-parse', '--short', 'HEAD']).catch(() => ''),
+        runGit(runner, repo.path, ['status', '--porcelain']).catch((err) => {
+          statusError = redactSecrets(err?.message || String(err)).slice(0, 180);
+          return null;
+        }),
+        runGit(runner, repo.path, ['rev-parse', '--abbrev-ref', '@{u}']).catch(() => ''),
       ]);
-      base.remoteSha = remoteShaOut;
-      const parts = revListOut.split(/\s+/).map((n) => Math.max(0, Number.parseInt(n, 10) || 0));
-      base.ahead = parts[0] || 0;
-      base.behind = parts[1] || 0;
 
-      if (base.behind > 0) {
-        const logOut = await runGit(runner, repo.path, ['log', 'HEAD..@{u}', '--oneline', '-n', '5']).catch(() => '');
-        base.incomingCommits = logOut
-          ? logOut.split(/\r?\n/).filter(Boolean).slice(0, 5).map((l) => redactSecrets(l).slice(0, 160))
-          : [];
+      base.branch = branchOut;
+      base.localSha = shaOut;
+      base.dirtyCount = statusOut === null
+        ? -1
+        : statusOut.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+      base.hasUpstream = Boolean(upstreamOut);
+
+      if (base.hasUpstream) {
+        const [remoteShaOut, revListOut] = await Promise.all([
+          runGit(runner, repo.path, ['rev-parse', '--short', '@{u}']).catch(() => ''),
+          runGit(runner, repo.path, ['rev-list', '--left-right', '--count', 'HEAD...@{u}']).catch(() => '0\t0'),
+        ]);
+        base.remoteSha = remoteShaOut;
+        const parts = revListOut.split(/\s+/).map((n) => Math.max(0, Number.parseInt(n, 10) || 0));
+        base.ahead = parts[0] || 0;
+        base.behind = parts[1] || 0;
+
+        if (base.behind > 0) {
+          const logOut = await runGit(runner, repo.path, ['log', 'HEAD..@{u}', '--oneline', '-n', '5']).catch(() => '');
+          base.incomingCommits = logOut
+            ? logOut.split(/\r?\n/).filter(Boolean).slice(0, 5).map((l) => redactSecrets(l).slice(0, 160))
+            : [];
+        }
       }
     }
 
@@ -312,18 +373,8 @@ async function inspectSingleRepo(repo, { fetchRemote = false, execGitFn = null }
   }
 }
 
-export async function getGithubEcosystemStatus({ fetchRemote = false, force = false, execGitFn = null } = {}) {
-  const now = Date.now();
-  if (!execGitFn && !fetchRemote && !force && cachedStatus && now - cachedAt < CACHE_TTL_MS) {
-    return cachedStatus;
-  }
-
-  const candidates = discoverEcosystemRepos();
-  const repos = await Promise.all(
-    candidates.map((r) => inspectSingleRepo(r, { fetchRemote, execGitFn })),
-  );
-
-  const result = {
+function buildGithubStatusResult(candidates, repos, fetchRemote, now) {
+  return {
     checkedAt: new Date(now).toISOString(),
     fetchRemote: Boolean(fetchRemote),
     repos,
@@ -332,8 +383,123 @@ export async function getGithubEcosystemStatus({ fetchRemote = false, force = fa
     pluginDestDir: path.join(getConfigDir(), 'plugins', 'agy-toolkit'),
     toolkitSourceDir: resolveToolkitSourceDir(),
   };
+}
 
-  if (!execGitFn) {
+function buildPlaceholderGithubStatus(candidates, now) {
+  const placeholderRepos = candidates.map((repo) => ({
+    id: repo.id,
+    name: repo.name,
+    path: repo.path,
+    isToolkit: Boolean(repo.isToolkit),
+    branch: '',
+    localSha: '',
+    remoteSha: '',
+    ahead: 0,
+    behind: 0,
+    dirtyCount: 0,
+    hasUpstream: false,
+    incomingCommits: [],
+    status: 'unknown',
+    error: null,
+  }));
+  return {
+    ...buildGithubStatusResult(candidates, placeholderRepos, false, now),
+    pending: true,
+  };
+}
+
+function startDefaultGithubRefresh({ force = false, candidates = null } = {}) {
+  if (!force && inFlightDefaultRefresh) return inFlightDefaultRefresh;
+  const epoch = force ? ++cacheEpoch : cacheEpoch;
+  const repoCandidates = candidates || discoverEcosystemRepos();
+  const p = (async () => {
+    const now = Date.now();
+    const repos = await Promise.all(
+      repoCandidates.map((r) => inspectSingleRepo(r, { fetchRemote: false, execGitFn: null })),
+    );
+    const result = buildGithubStatusResult(repoCandidates, repos, false, now);
+    if (epoch === cacheEpoch) {
+      cachedStatus = result;
+      cachedAt = now;
+    }
+    return result;
+  })().finally(() => {
+    if (inFlightDefaultRefresh === p) {
+      inFlightDefaultRefresh = null;
+    }
+  });
+  inFlightDefaultRefresh = p;
+  return p;
+}
+
+export async function getGithubEcosystemStatus({
+  fetchRemote = false,
+  force = false,
+  execGitFn = null,
+  nonBlocking = false,
+  coldWaitMs = 45,
+  allowBackground = true,
+} = {}) {
+  const now = Date.now();
+  if (!execGitFn && !fetchRemote && !force && cachedStatus) {
+    if (now - cachedAt < CACHE_TTL_MS) {
+      return cachedStatus;
+    }
+    if (nonBlocking) {
+      if (allowBackground) {
+        startDefaultGithubRefresh().catch(() => {});
+      }
+      return cachedStatus;
+    }
+  }
+
+  if (!execGitFn && !fetchRemote) {
+    if (nonBlocking && !force && !cachedStatus) {
+      const candidates = discoverEcosystemRepos();
+      if (!allowBackground) {
+        if (!inFlightDefaultRefresh) {
+          return buildPlaceholderGithubStatus(candidates, now);
+        }
+        let timer;
+        try {
+          return await Promise.race([
+            inFlightDefaultRefresh,
+            new Promise((resolve) => {
+              timer = setTimeout(() => resolve(buildPlaceholderGithubStatus(candidates, now)), Math.max(0, coldWaitMs));
+              timer.unref();
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+
+      const refreshPromise = startDefaultGithubRefresh({ candidates });
+      refreshPromise.catch(() => {});
+      let timer;
+      try {
+        return await Promise.race([
+          refreshPromise,
+          new Promise((resolve) => {
+            timer = setTimeout(() => resolve(buildPlaceholderGithubStatus(candidates, now)), Math.max(0, coldWaitMs));
+            timer.unref();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    return startDefaultGithubRefresh({ force });
+  }
+
+  const epoch = !execGitFn ? ++cacheEpoch : cacheEpoch;
+  const candidates = discoverEcosystemRepos();
+  const repos = await Promise.all(
+    candidates.map((r) => inspectSingleRepo(r, { fetchRemote, execGitFn })),
+  );
+  const result = buildGithubStatusResult(candidates, repos, fetchRemote, now);
+
+  if (!execGitFn && epoch === cacheEpoch) {
     cachedStatus = result;
     cachedAt = now;
   }
@@ -616,8 +782,7 @@ export async function updateGithubRepos({
   }
 
   if (!execGitFn) {
-    cachedStatus = null;
-    cachedAt = 0;
+    resetGithubUpdaterCache();
   }
 
   const updatedCount = results.filter((r) => r.updated).length;

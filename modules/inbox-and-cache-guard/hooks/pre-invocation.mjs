@@ -37,7 +37,7 @@ export function processPreInvocation(payload = {}, options = {}) {
   let stateDirty = false;
   const notices = [];
 
-  // 1. Automatic ai-memory inbox check for interactive sessions (never subagents)
+  // 1. Automatic agy-memory inbox check for interactive sessions (never subagents)
   if (config.checkInbox && !isSubagentTranscript(payload.transcriptPath)) {
     const paths = [];
     if (Array.isArray(payload.workspacePaths)) paths.push(...payload.workspacePaths);
@@ -54,7 +54,7 @@ export function processPreInvocation(payload = {}, options = {}) {
           .join('; ');
         const first = inbox.pendingMessages[0];
         notices.push(
-          `[ai-memory inbox] Há ${inbox.pendingMessages.length} mensagem(ns) pendente(s) em ${first.workspace}/${first.project} (${topSubjects}). Use \`memory_message_pop\` para ler.`,
+          `[agy-memory inbox] Há ${inbox.pendingMessages.length} mensagem(ns) pendente(s) em ${first.workspace}/${first.project} (${topSubjects}). Use \`memory_message_pop\` para ler.`,
         );
         logActivity({
           module: 'inbox',
