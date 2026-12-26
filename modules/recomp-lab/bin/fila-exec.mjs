@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { acquireQueueSlot, isPerfMeasurementJob } from '../lib/queue.mjs';
+import { buildAcceleratorEnv } from '../lib/runners.mjs';
 import { publishLsBridgeFromEnv } from '../../shared/ls_bridge.mjs';
 import { spawnWithJobPriority } from '../../shared/priority.mjs';
 import { resolvePowerShellBin } from '../../shared/ps_resolve.mjs';
@@ -146,13 +147,21 @@ async function main() {
       ? resolveShellInvocation(shellCmd)
       : resolveDirectInvocation(opts.directArgs);
 
-    const childEnv = slot.ramThrottled
+    const accel = buildAcceleratorEnv({
+      command: hasDirect ? opts.directArgs[0] : displayCmd.split(/\s+/)[0],
+      ambiente: 'auto',
+      baseEnv: process.env,
+    });
+    const throttleEnv = slot.ramThrottled
       ? {
-          ...process.env,
           CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || '2',
           CMAKE_BUILD_PARALLEL_LEVEL: process.env.CMAKE_BUILD_PARALLEL_LEVEL || '2',
         }
-      : process.env;
+      : {};
+    const childEnv =
+      Object.keys(accel.env).length > 0 || slot.ramThrottled
+        ? { ...process.env, ...accel.env, ...throttleEnv }
+        : process.env;
     if (slot.ramThrottled) {
       process.stderr.write(
         `[fila-build] RAM livre baixa (${slot.freeRamMb} MB): limitando paralelismo para ${slot.recommendedJobs || 2} jobs.\n`,

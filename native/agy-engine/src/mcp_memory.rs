@@ -6,7 +6,7 @@ use crate::memory::{
     DEFAULT_MAX_BYTES, LegacyInboxRow, SearchOptions, SourcesOverride, checkpoint_facts, inbox_ack,
     inbox_import_legacy_batch, inbox_list, inbox_needs_legacy_import, inbox_pop, inbox_send,
     lookup_vaccines, memory_about, memory_stats, memory_timeline, record_vaccine, search_memory,
-    zoom_memory,
+    seed_checkpoints, zoom_memory,
 };
 use crate::protocol::{ENGINE_VERSION, EngineError, EngineResult, EngineState};
 
@@ -266,9 +266,14 @@ pub fn dispatch_memory_tool(
             let ws = str_opt(&args, &["workspaceDir", "workspace_dir", "path"]).unwrap_or("");
             let branch = str_opt(&args, &["gitBranch", "git_branch"]);
             let dirty = args.get("dirtyCount").or_else(|| args.get("dirty_count")).and_then(Value::as_u64);
-            state.memory_cache.with_store(mem_dir.as_deref(), |store| {
+            state.memory_cache.with_procedural_store(mem_dir.as_deref(), |store| {
                 Ok(checkpoint_facts(store, ws, branch, dirty))
             })
+        }
+        "seed_checkpoints" => {
+            state
+                .memory_cache
+                .with_store(mem_dir.as_deref(), seed_checkpoints)
         }
         other => Err(EngineError::InvalidInput(format!(
             "Ferramenta agy-memory inválida: {other}"

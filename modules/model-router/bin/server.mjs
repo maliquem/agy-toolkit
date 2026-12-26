@@ -16,6 +16,7 @@ import {
 } from '../lib/catalog.mjs';
 import { classifyTask } from '../lib/classifier.mjs';
 import { logActivity } from '../../shared/activity.mjs';
+import { shutdownEngineClient } from '../../shared/agy-engine-client.mjs';
 import { publishLsBridgeFromEnv, readLsBridge } from '../../shared/ls_bridge.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
 import {
@@ -417,7 +418,8 @@ publishLsBridgeFromEnv();
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 let stdinClosed = false;
-let prewarmTimer = null;
+let pendingRequests = 0;
+let shuttingDown = false;
 let cachedMonitorHtml = null;
 
 function readMonitorHtmlCached(htmlPath) {
@@ -435,13 +437,55 @@ function readMonitorHtmlCached(htmlPath) {
   return text;
 }
 
-rl.on('close', () => {
+function gracefulExit(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  try {
+    rl.close();
+  } catch {
+    // ignore
+  }
+  shutdownEngineClient();
+  const done = () => process.exit(code);
+  if (process.stdout.destroyed || process.stdout.writableFinished) {
+    done();
+    return;
+  }
+  try {
+    process.stdout.once('finish', done);
+    process.stdout.once('close', done);
+    process.stdout.end();
+  } catch {
+    if (process.stdout.writableNeedDrain) {
+      process.stdout.once('drain', done);
+    } else {
+      setImmediate(done);
+    }
+  }
+}
+
+function maybeExitOnStdinClose() {
+  if (!stdinClosed || pendingRequests > 0) return;
+  gracefulExit(0);
+}
+
+function markStdinClosed() {
   stdinClosed = true;
-  if (prewarmTimer) {
-    clearTimeout(prewarmTimer);
-    prewarmTimer = null;
+  maybeExitOnStdinClose();
+}
+
+process.stdout.on('error', (err) => {
+  if (err?.code === 'EPIPE' || err?.code === 'ERR_STREAM_DESTROYED') {
+    shutdownEngineClient();
+    process.exit(0);
   }
 });
+
+rl.on('close', markStdinClosed);
+process.stdin.on('end', markStdinClosed);
+process.stdin.on('close', markStdinClosed);
+process.on('SIGINT', () => gracefulExit(0));
+process.on('SIGTERM', () => gracefulExit(0));
 
 rl.on('line', async (line) => {
   const trimmed = line.trim();
@@ -454,6 +498,7 @@ rl.on('line', async (line) => {
     return;
   }
 
+  pendingRequests += 1;
   const { id, method, params } = req;
   try {
     if (method === 'initialize') {
@@ -464,20 +509,7 @@ rl.on('line', async (line) => {
         serverInfo: { name: 'model-router', version: '2.1.0' },
       });
     } else if (method === 'notifications/initialized') {
-      if (!stdinClosed && !prewarmTimer) {
-        prewarmTimer = setTimeout(() => {
-          prewarmTimer = null;
-          if (!stdinClosed) {
-            getDashboardSnapshot({
-              moduleFilter: 'all',
-              limit: 120,
-              forceHealth: false,
-              allowBackground: true,
-            }).catch(() => {});
-          }
-        }, 60);
-        prewarmTimer.unref();
-      }
+      // Do not eagerly prewarm dashboard snapshot on session startup; warm lazily on abrir_monitor / monitor_* calls.
     } else if (method === 'ping') {
       writeResponse(id, {});
     } else if (method === 'tools/list') {
@@ -543,10 +575,6 @@ rl.on('line', async (line) => {
           content: [{ type: 'text', text: JSON.stringify(res) }],
         });
       } else if (name === 'abrir_monitor') {
-        if (prewarmTimer) {
-          clearTimeout(prewarmTimer);
-          prewarmTimer = null;
-        }
         const snap = await getDashboardSnapshot({
           moduleFilter: args.moduleFilter || 'all',
           limit: 120,
@@ -572,10 +600,6 @@ rl.on('line', async (line) => {
           structuredContent: snap,
         });
       } else if (name === 'monitor_snapshot') {
-        if (prewarmTimer) {
-          clearTimeout(prewarmTimer);
-          prewarmTimer = null;
-        }
         const snap = await getDashboardSnapshot({
           moduleFilter: args.moduleFilter || 'all',
           limit: args.limit || 120,
@@ -628,5 +652,8 @@ rl.on('line', async (line) => {
     }
   } catch (err) {
     writeResponse(id, null, err);
+  } finally {
+    pendingRequests = Math.max(0, pendingRequests - 1);
+    maybeExitOnStdinClose();
   }
 });

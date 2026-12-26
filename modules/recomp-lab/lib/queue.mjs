@@ -12,6 +12,7 @@ export const DEFAULT_MAX_CPU_PCT = 90;
 export const DEFAULT_MAX_GPU_PCT = 90;
 export const DEFAULT_MAX_RAM_PCT = 90;
 const DEFAULT_ADMIT_STAGGER_MS = 1500;
+export const DEFAULT_LIGHT_ADMIT_STAGGER_MS = 200;
 const METRICS_CACHE_TTL_MS = 900;
 const CORRUPT_FICHA_PRUNE_MS = 60_000;
 const CLAIM_LOCK_STALE_MS = 15_000;
@@ -745,10 +746,11 @@ export async function acquireQueueSlot(opts = {}) {
   const pollMs = Math.max(40, Number(opts.pollMs) || DEFAULT_POLL_MS);
   const waitTimeoutMs = Number(opts.waitTimeoutMs) > 0 ? Number(opts.waitTimeoutMs) : 0;
   const thresholds = resolveResourceThresholds(opts);
+  const defaultStaggerForJob = peso <= 2 ? DEFAULT_LIGHT_ADMIT_STAGGER_MS : DEFAULT_ADMIT_STAGGER_MS;
   const rawStagger = opts.admitStaggerMs !== undefined
     ? Number(opts.admitStaggerMs)
-    : (process.env.FILA_ADMIT_STAGGER_MS !== undefined ? Number(process.env.FILA_ADMIT_STAGGER_MS) : DEFAULT_ADMIT_STAGGER_MS);
-  const admitStaggerMs = Number.isFinite(rawStagger) && rawStagger >= 0 ? rawStagger : DEFAULT_ADMIT_STAGGER_MS;
+    : (process.env.FILA_ADMIT_STAGGER_MS !== undefined ? Number(process.env.FILA_ADMIT_STAGGER_MS) : defaultStaggerForJob);
+  const admitStaggerMs = Number.isFinite(rawStagger) && rawStagger >= 0 ? rawStagger : defaultStaggerForJob;
 
   const baseFicha = {
     id,

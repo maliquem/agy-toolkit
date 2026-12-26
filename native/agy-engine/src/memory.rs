@@ -28,6 +28,10 @@ pub const MAX_MAX_BYTES: usize = 32_768;
 pub const SHORTLIST_K: usize = 256;
 pub const REPEATS_MAX_HAMMING: u32 = 138; // (768 - 138) / 768 = 82.03% bit agreement
 pub const WAL_COMPACT_THRESHOLD_BYTES: u64 = 64 * 1024;
+pub const CHECKPOINTS_VERSION: u32 = 1;
+const MAX_CHECKPOINT_REPOS: usize = 32;
+const FAST_EPISODIC_SEED_MAX_BYTES: u64 = 8 * 1024 * 1024;
+const CHECKPOINT_SEED_LOCK_STALE_MS: u64 = 5 * 60 * 1000;
 
 // ---------- Enums & Core Records ----------
 
@@ -208,6 +212,24 @@ pub struct LegacyImportWatermark {
     pub imported_at_ms: i64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointEntry {
+    pub last_topic: String,
+    pub last_ts: i64,
+    pub vaccines: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointSidecar {
+    pub version: u32,
+    pub updated_at_ms: i64,
+    pub episodic_mtime_ns: u64,
+    pub episodic_size: u64,
+    pub repos: HashMap<String, CheckpointEntry>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProceduralStore {
@@ -295,6 +317,243 @@ impl MemoryStore {
 
     fn episodic_path(&self) -> PathBuf {
         self.dir.join("episodic.agymem")
+    }
+
+    fn checkpoints_path(&self) -> PathBuf {
+        self.dir.join("checkpoints.json")
+    }
+
+    fn checkpoints_seed_lock_path(&self) -> PathBuf {
+        self.dir.join(".checkpoints.seed.lock")
+    }
+
+    fn read_checkpoints_sidecar(&self) -> Option<CheckpointSidecar> {
+        let raw = fs::read_to_string(self.checkpoints_path()).ok()?;
+        let clean = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+        let parsed: CheckpointSidecar = serde_json::from_str(clean).ok()?;
+        if parsed.version != CHECKPOINTS_VERSION {
+            return None;
+        }
+        Some(parsed)
+    }
+
+    fn compute_checkpoints_sidecar(&self) -> CheckpointSidecar {
+        let cutoff_14d = now_ms() - 14 * 86_400_000;
+        let mut by_repo: HashMap<String, CheckpointEntry> = HashMap::new();
+
+        for idxs in self.session_turns.values() {
+            if idxs.is_empty() {
+                continue;
+            }
+            if idxs.iter().any(|&i| self.turns[i].is_subagent) {
+                continue;
+            }
+            let sess_repo = idxs
+                .iter()
+                .map(|&i| self.turns[i].repo.as_str())
+                .find(|r| !r.is_empty())
+                .unwrap_or("");
+            let repo_low = sess_repo.trim().to_ascii_lowercase();
+            if repo_low.is_empty() {
+                continue;
+            }
+            let latest = idxs
+                .iter()
+                .map(|&i| self.turns[i].timestamp_ms)
+                .max()
+                .unwrap_or(0);
+            if latest < cutoff_14d {
+                continue;
+            }
+            let topic = idxs
+                .iter()
+                .map(|&i| &self.turns[i])
+                .find(|t| t.role == Role::User || t.role == Role::Document)
+                .and_then(|t| t.text.lines().find(|l| !l.trim().is_empty()))
+                .map(|l| truncate_chars(&l.trim().replace('"', "'"), 96))
+                .unwrap_or_default();
+            if topic.is_empty() {
+                continue;
+            }
+            let entry = by_repo.entry(repo_low).or_default();
+            if latest > entry.last_ts {
+                entry.last_ts = latest;
+                entry.last_topic = topic;
+            }
+        }
+
+        for v in &self.procedural.vaccines {
+            let repo_low = v.repo.trim().to_ascii_lowercase();
+            if repo_low.is_empty() {
+                continue;
+            }
+            let entry = by_repo.entry(repo_low).or_default();
+            entry.vaccines = entry.vaccines.saturating_add(1);
+        }
+
+        // Cap to top MAX_CHECKPOINT_REPOS (prioritizing repos with vaccines, then newest topic)
+        // so checkpoints.json always stays compact (< 4 KB).
+        let mut items: Vec<(String, CheckpointEntry)> = by_repo.into_iter().collect();
+        items.sort_by(|a, b| {
+            let av = a.1.vaccines > 0;
+            let bv = b.1.vaccines > 0;
+            bv.cmp(&av)
+                .then_with(|| b.1.last_ts.cmp(&a.1.last_ts))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        items.truncate(MAX_CHECKPOINT_REPOS);
+
+        let ep_stat = if self.episodic_disk_stat != (0, 0) {
+            self.episodic_disk_stat
+        } else {
+            stat_mtime_size(&self.episodic_path()).unwrap_or((0, 0))
+        };
+
+        CheckpointSidecar {
+            version: CHECKPOINTS_VERSION,
+            updated_at_ms: now_ms(),
+            episodic_mtime_ns: ep_stat.0,
+            episodic_size: ep_stat.1,
+            repos: items.into_iter().collect(),
+        }
+    }
+
+    fn serialize_and_cap_sidecar(sidecar: &mut CheckpointSidecar) -> EngineResult<Vec<u8>> {
+        for entry in sidecar.repos.values_mut() {
+            if entry.last_topic.chars().count() > 96 {
+                entry.last_topic = truncate_chars(&entry.last_topic, 96);
+            }
+        }
+        if sidecar.repos.len() > MAX_CHECKPOINT_REPOS {
+            let mut items: Vec<(String, CheckpointEntry)> = sidecar.repos.drain().collect();
+            items.sort_by(|a, b| {
+                (b.1.vaccines > 0)
+                    .cmp(&(a.1.vaccines > 0))
+                    .then_with(|| b.1.last_ts.cmp(&a.1.last_ts))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            items.truncate(MAX_CHECKPOINT_REPOS);
+            sidecar.repos = items.into_iter().collect();
+        }
+        let mut bytes = serde_json::to_vec(sidecar)?;
+        // Enforce strict < 4 KB cap by dropping lowest-priority entries (no vaccines, oldest last_ts)
+        while bytes.len() >= 4096 && sidecar.repos.len() > 1 {
+            let victim = sidecar
+                .repos
+                .iter()
+                .min_by(|a, b| {
+                    (a.1.vaccines > 0)
+                        .cmp(&(b.1.vaccines > 0))
+                        .then_with(|| a.1.last_ts.cmp(&b.1.last_ts))
+                        .then_with(|| b.0.cmp(a.0))
+                })
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    sidecar.repos.remove(&k);
+                    bytes = serde_json::to_vec(sidecar)?;
+                }
+                None => break,
+            }
+        }
+        Ok(bytes)
+    }
+
+    pub fn write_checkpoints_sidecar(&self) -> EngineResult<usize> {
+        let mut sidecar = self.compute_checkpoints_sidecar();
+        let bytes = Self::serialize_and_cap_sidecar(&mut sidecar)?;
+        let len = bytes.len();
+        atomic_write_bytes(&self.checkpoints_path(), &bytes, "json")?;
+        Ok(len)
+    }
+
+    fn sync_vaccine_into_checkpoints_sidecar(&self, repo_raw: &str) {
+        let repo_low = repo_raw.trim().to_ascii_lowercase();
+        if repo_low.is_empty() {
+            return;
+        }
+        let mut sidecar = self.read_checkpoints_sidecar().unwrap_or_else(|| CheckpointSidecar {
+            version: CHECKPOINTS_VERSION,
+            updated_at_ms: now_ms(),
+            episodic_mtime_ns: 0,
+            episodic_size: 0,
+            repos: HashMap::new(),
+        });
+        let vac_count = self
+            .procedural
+            .vaccines
+            .iter()
+            .filter(|v| v.repo.trim().to_ascii_lowercase() == repo_low)
+            .count();
+        let entry = sidecar.repos.entry(repo_low).or_default();
+        entry.vaccines = vac_count;
+        sidecar.updated_at_ms = now_ms();
+        if let Ok(bytes) = Self::serialize_and_cap_sidecar(&mut sidecar) {
+            let _ = atomic_write_bytes(&self.checkpoints_path(), &bytes, "json");
+        }
+    }
+
+    fn maybe_spawn_background_checkpoint_seed(&self) {
+        if std::env::var("AGY_MEMORY_NO_BG_SEED")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        {
+            return;
+        }
+        let lock_path = self.checkpoints_seed_lock_path();
+        if let Ok(meta) = fs::metadata(&lock_path) {
+            let age_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| SystemTime::now().duration_since(t).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            if age_ms < CHECKPOINT_SEED_LOCK_STALE_MS {
+                return;
+            }
+            let _ = fs::remove_file(&lock_path);
+        }
+        let Ok(mut lf) = OpenOptions::new().write(true).create_new(true).open(&lock_path) else {
+            return;
+        };
+        let _ = writeln!(lf, "{}", std::process::id());
+        drop(lf);
+
+        let Ok(exe) = std::env::current_exe() else {
+            let _ = fs::remove_file(&lock_path);
+            return;
+        };
+        let payload = json!({
+            "tool": "seed_checkpoints",
+            "arguments": {
+                "memoryDir": self.dir.to_string_lossy(),
+            }
+        });
+        let Ok(payload_str) = serde_json::to_string(&payload) else {
+            let _ = fs::remove_file(&lock_path);
+            return;
+        };
+
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(["exec", "--op", "memory_op"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+            cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+        }
+        if let Ok(mut child) = cmd.spawn() {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(payload_str.as_bytes());
+            }
+            // Detached: child writes checkpoints.json and removes .checkpoints.seed.lock when done.
+        } else {
+            let _ = fs::remove_file(&lock_path);
+        }
     }
 
     fn procedural_path(&self) -> PathBuf {
@@ -399,6 +658,13 @@ impl MemoryStore {
                 if decode_episodic_snapshot(&bytes, self) {
                     self.episodic_disk_stat = st;
                     self.rebuild_indices();
+                    let sidecar_stale = self
+                        .read_checkpoints_sidecar()
+                        .map(|sc| sc.episodic_mtime_ns != st.0 || sc.episodic_size != st.1)
+                        .unwrap_or(true);
+                    if sidecar_stale {
+                        let _ = self.write_checkpoints_sidecar();
+                    }
                 }
             }
         }
@@ -489,6 +755,7 @@ impl MemoryStore {
         let encoded = encode_episodic_snapshot(self);
         atomic_write_bytes(&ep_path, &encoded, "agymem")?;
         self.episodic_disk_stat = stat_mtime_size(&ep_path).unwrap_or((0, 0));
+        let _ = self.write_checkpoints_sidecar();
         Ok(())
     }
 
@@ -3937,6 +4204,8 @@ pub fn record_vaccine(
         ))
     })?;
 
+    store.sync_vaccine_into_checkpoints_sidecar(&repo_norm);
+
     Ok(json!({
         "ok": true,
         "vaccine": stored_vac,
@@ -4472,8 +4741,8 @@ pub fn inbox_import_legacy_batch(
 }
 
 /// Compact KV-cache-safe SessionStart checkpoint line (`<= 220` UTF-8 bytes).
-/// Fast by design: reads cached snapshot + procedural store (and Carbon Loop state.json if tiny)
-/// without triggering a cold multi-thousand-transcript scan during IDE startup.
+/// Fast by design (<5 ms): reads tiny `<4 KB` `checkpoints.json` sidecar + procedural store
+/// WITHOUT synchronously loading a multi-hundred-MB `episodic.agymem` during IDE startup.
 pub fn checkpoint_facts(
     store: &mut MemoryStore,
     workspace_dir: &str,
@@ -4499,34 +4768,89 @@ pub fn checkpoint_facts(
 
     let mut best_ts = 0i64;
     let mut best_topic = String::new();
-    for idxs in store.session_turns.values() {
-        if idxs.is_empty() {
-            continue;
+
+    if !store.episodic_loaded {
+        let ep_stat = stat_mtime_size(&store.episodic_path());
+        if let Some(sidecar) = store.read_checkpoints_sidecar() {
+            if let Some(exact) = sidecar.repos.get(&repo_low) {
+                if !exact.last_topic.is_empty() && exact.last_ts >= cutoff_14d {
+                    best_ts = exact.last_ts;
+                    best_topic = exact.last_topic.clone();
+                }
+            }
+            if best_topic.is_empty() {
+                for (k, entry) in &sidecar.repos {
+                    if (k.contains(&repo_low) || repo_low.contains(k.as_str()))
+                        && !entry.last_topic.is_empty()
+                        && entry.last_ts >= cutoff_14d
+                        && entry.last_ts > best_ts
+                    {
+                        best_ts = entry.last_ts;
+                        best_topic = entry.last_topic.clone();
+                    }
+                }
+            }
+            if let Some((ep_mtime, ep_size)) = ep_stat {
+                if sidecar.episodic_mtime_ns != ep_mtime || sidecar.episodic_size != ep_size {
+                    if ep_size > FAST_EPISODIC_SEED_MAX_BYTES {
+                        store.maybe_spawn_background_checkpoint_seed();
+                    } else if ep_size > 0 {
+                        store.ensure_episodic_loaded();
+                    }
+                }
+            }
+        } else if let Some((_, ep_size)) = ep_stat {
+            if ep_size > 0 && ep_size <= FAST_EPISODIC_SEED_MAX_BYTES {
+                store.ensure_episodic_loaded();
+            } else if ep_size > FAST_EPISODIC_SEED_MAX_BYTES {
+                store.maybe_spawn_background_checkpoint_seed();
+            }
         }
-        let sess_repo = idxs
-            .iter()
-            .map(|&i| store.turns[i].repo.as_str())
-            .find(|r| !r.is_empty())
-            .unwrap_or("");
-        let tr = sess_repo.to_ascii_lowercase();
-        if tr.is_empty() || (tr != repo_low && !tr.contains(&repo_low) && !repo_low.contains(&tr)) {
-            continue;
+    }
+
+    if store.episodic_loaded {
+        store.refresh_if_externally_modified();
+        best_ts = 0;
+        best_topic.clear();
+        for idxs in store.session_turns.values() {
+            if idxs.is_empty() {
+                continue;
+            }
+            let sess_repo = idxs
+                .iter()
+                .map(|&i| store.turns[i].repo.as_str())
+                .find(|r| !r.is_empty())
+                .unwrap_or("");
+            let tr = sess_repo.to_ascii_lowercase();
+            if tr.is_empty() || (tr != repo_low && !tr.contains(&repo_low) && !repo_low.contains(&tr)) {
+                continue;
+            }
+            if idxs.iter().any(|&i| store.turns[i].is_subagent) {
+                continue;
+            }
+            let latest = idxs.iter().map(|&i| store.turns[i].timestamp_ms).max().unwrap_or(0);
+            if latest < cutoff_14d || latest <= best_ts {
+                continue;
+            }
+            if let Some(t) = idxs
+                .iter()
+                .map(|&i| &store.turns[i])
+                .find(|t| t.role == Role::User || t.role == Role::Document)
+            {
+                if let Some(line) = t.text.lines().find(|l| !l.trim().is_empty()) {
+                    best_ts = latest;
+                    best_topic = line.trim().replace('"', "'");
+                }
+            }
         }
-        if idxs.iter().any(|&i| store.turns[i].is_subagent) {
-            continue;
-        }
-        let latest = idxs.iter().map(|&i| store.turns[i].timestamp_ms).max().unwrap_or(0);
-        if latest < cutoff_14d || latest <= best_ts {
-            continue;
-        }
-        if let Some(t) = idxs
-            .iter()
-            .map(|&i| &store.turns[i])
-            .find(|t| t.role == Role::User || t.role == Role::Document)
-        {
-            if let Some(line) = t.text.lines().find(|l| !l.trim().is_empty()) {
-                best_ts = latest;
-                best_topic = line.trim().replace('"', "'");
+        if store.dir.is_dir() {
+            let ep_stat = stat_mtime_size(&store.episodic_path()).unwrap_or((0, 0));
+            let needs_write = match store.read_checkpoints_sidecar() {
+                Some(sc) => sc.episodic_mtime_ns != ep_stat.0 || sc.episodic_size != ep_stat.1,
+                None => true,
+            };
+            if needs_write {
+                let _ = store.write_checkpoints_sidecar();
             }
         }
     }
@@ -4567,6 +4891,30 @@ pub fn checkpoint_facts(
         "vaccines": vac_count,
         "lastTopic": if best_topic.is_empty() { Value::Null } else { json!(best_topic) },
     })
+}
+
+struct FileRemoveGuard(PathBuf);
+
+impl Drop for FileRemoveGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub fn seed_checkpoints(store: &mut MemoryStore) -> EngineResult<Value> {
+    let _lock_guard = FileRemoveGuard(store.checkpoints_seed_lock_path());
+    store.ensure_episodic_loaded();
+    let bytes = store.write_checkpoints_sidecar()?;
+    let repos_count = store
+        .read_checkpoints_sidecar()
+        .map(|s| s.repos.len())
+        .unwrap_or(0);
+    Ok(json!({
+        "ok": true,
+        "path": store.checkpoints_path().to_string_lossy(),
+        "bytes": bytes,
+        "repos": repos_count,
+    }))
 }
 
 pub fn memory_stats(
@@ -5039,5 +5387,168 @@ mod tests {
         let v2 = record_vaccine(&mut store, "VRAM stride overflow", "updated cause", "mask 0xFFFF & align", "Shadow Hearts Recomp", vec![]).unwrap();
         assert_eq!(v2["vaccine"]["id"].as_str().unwrap(), id1);
         assert_eq!(v2["totalVaccines"], 1);
+    }
+
+    #[test]
+    fn checkpoints_sidecar_serves_fast_checkpoint_facts_without_loading_episodic() {
+        let dir = tempdir().unwrap();
+        let mem_dir = dir.path().join("mem");
+        let brain = dir.path().join("brain");
+        let s_logs = brain.join("sess-fast-cp").join(".system_generated").join("logs");
+        fs::create_dir_all(&s_logs).unwrap();
+        let repo_dir = dir.path().join("FastRepo");
+        fs::create_dir_all(&repo_dir).unwrap();
+
+        let now_iso = "2026-12-26T10:00:00Z";
+        fs::write(
+            s_logs.join("transcript.jsonl"),
+            format!(
+                concat!(
+                    "{{\"step_index\":0,\"type\":\"SYSTEM_MESSAGE\",\"created_at\":\"{now}\",\"content\":\"[agy-toolkit snapshot] FastRepo ({repo})\"}}\n",
+                    "{{\"step_index\":1,\"type\":\"USER_INPUT\",\"created_at\":\"{now}\",\"content\":\"<USER_REQUEST>\\nOptimize checkpoint sidecar without loading episodic\\n</USER_REQUEST>\"}}\n"
+                ),
+                now = now_iso,
+                repo = repo_dir.to_string_lossy().replace('\\', "\\\\")
+            ),
+        )
+        .unwrap();
+
+        let sources = SourcesOverride {
+            antigravity_brain_dir: Some(brain.to_string_lossy().into_owned()),
+            carbon_loop_state: None,
+            claude_projects_dir: None,
+        };
+        let mut store = MemoryStore::load_from_disk(mem_dir.clone());
+        sync_episodic(&mut store, Some(&sources)).unwrap();
+        record_vaccine(
+            &mut store,
+            "EADDRINUSE 4878",
+            "stale host",
+            "fallback port 0",
+            "FastRepo",
+            vec!["ipc".into()],
+        )
+        .unwrap();
+
+        // Sidecar must exist on disk and remain compact (< 4 KB)
+        let cp_path = mem_dir.join("checkpoints.json");
+        assert!(cp_path.exists(), "checkpoints.json sidecar must be created");
+        assert!(fs::metadata(&cp_path).unwrap().len() < 4096);
+
+        // Fresh MemoryStoreCache using with_procedural_store MUST NOT load episodic.agymem
+        let cache = MemoryStoreCache::with_dir(mem_dir);
+        let res = cache
+            .with_procedural_store(None, |st| {
+                Ok(checkpoint_facts(st, &repo_dir.to_string_lossy(), Some("main"), Some(3)))
+            })
+            .unwrap();
+        assert!(
+            !cache.is_episodic_loaded(None),
+            "checkpoint_facts must not load episodic.agymem when checkpoints.json is present"
+        );
+        let line = res["line"].as_str().unwrap_or("");
+        assert!(line.contains("Optimize checkpoint sidecar"), "got: {line}");
+        assert!(line.contains("vaccines=1"), "got: {line}");
+        assert!(line.contains("branch=main*3"), "got: {line}");
+        assert!(line.len() <= 220);
+    }
+
+    #[test]
+    fn sync_vaccine_caps_sidecar_under_4kb_and_seed_cleans_lock_on_error() {
+        let dir = tempdir().unwrap();
+        let mem_dir = dir.path().join("mem-cap");
+        fs::create_dir_all(&mem_dir).unwrap();
+
+        // Record 40 vaccines with long repo names -> checkpoints.json must stay strictly < 4096 B
+        let mut store = MemoryStore::load_procedural_only(mem_dir.clone());
+        for i in 0..40 {
+            let long_repo = format!("repo-{i:02}-{}", "x".repeat(80));
+            record_vaccine(
+                &mut store,
+                &format!("sig-{i}"),
+                "cause",
+                "fix",
+                &long_repo,
+                vec![],
+            )
+            .unwrap();
+        }
+        let cp_path = mem_dir.join("checkpoints.json");
+        assert!(cp_path.exists());
+        let sz = fs::metadata(&cp_path).unwrap().len();
+        assert!(sz < 4096, "sync_vaccine must keep checkpoints.json < 4096 B, got {sz}");
+
+        // seed_checkpoints RAII lock guard cleans .checkpoints.seed.lock even when write fails
+        let fail_dir = dir.path().join("mem-fail");
+        fs::create_dir_all(&fail_dir).unwrap();
+        let lock_path = fail_dir.join(".checkpoints.seed.lock");
+        fs::write(&lock_path, "9999").unwrap();
+        // Make checkpoints.json a directory so atomic_write_bytes rename fails
+        fs::create_dir_all(fail_dir.join("checkpoints.json")).unwrap();
+        let mut fail_store = MemoryStore::load_procedural_only(fail_dir);
+        let res = seed_checkpoints(&mut fail_store);
+        assert!(res.is_err(), "expected write_checkpoints_sidecar to fail when target is a directory");
+        assert!(!lock_path.exists(), ".checkpoints.seed.lock must be removed on error via RAII guard");
+    }
+
+    #[test]
+    fn checkpoint_facts_refreshes_externally_modified_episodic_when_loaded() {
+        let dir = tempdir().unwrap();
+        let mem_dir = dir.path().join("mem-refresh");
+        let brain = dir.path().join("brain");
+        let s1_logs = brain.join("sess-r1").join(".system_generated").join("logs");
+        fs::create_dir_all(&s1_logs).unwrap();
+        let repo_dir = dir.path().join("RefreshRepo");
+        fs::create_dir_all(&repo_dir).unwrap();
+
+        let write_sess = |logs: &Path, iso: &str, topic: &str| {
+            fs::create_dir_all(logs).unwrap();
+            fs::write(
+                logs.join("transcript.jsonl"),
+                format!(
+                    concat!(
+                        "{{\"step_index\":0,\"type\":\"SYSTEM_MESSAGE\",\"created_at\":\"{iso}\",\"content\":\"[agy-toolkit snapshot] RefreshRepo ({repo})\"}}\n",
+                        "{{\"step_index\":1,\"type\":\"USER_INPUT\",\"created_at\":\"{iso}\",\"content\":\"<USER_REQUEST>\\n{topic}\\n</USER_REQUEST>\"}}\n"
+                    ),
+                    iso = iso,
+                    topic = topic,
+                    repo = repo_dir.to_string_lossy().replace('\\', "\\\\")
+                ),
+            )
+            .unwrap();
+        };
+
+        write_sess(&s1_logs, "2026-12-26T09:00:00Z", "Initial checkpoint topic alpha");
+        let sources = SourcesOverride {
+            antigravity_brain_dir: Some(brain.to_string_lossy().into_owned()),
+            carbon_loop_state: None,
+            claude_projects_dir: None,
+        };
+        let mut writer = MemoryStore::load_from_disk(mem_dir.clone());
+        sync_episodic(&mut writer, Some(&sources)).unwrap();
+
+        // Warm long-lived cache with episodic loaded
+        let cache = MemoryStoreCache::with_dir(mem_dir.clone());
+        cache.with_store(None, |_| Ok(())).unwrap();
+        assert!(cache.is_episodic_loaded(None));
+
+        // External process syncs a newer session to disk
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let s2_logs = brain.join("sess-r2").join(".system_generated").join("logs");
+        write_sess(&s2_logs, "2026-12-26T10:30:00Z", "Updated external topic beta");
+        let mut ext_writer = MemoryStore::load_from_disk(mem_dir);
+        sync_episodic(&mut ext_writer, Some(&sources)).unwrap();
+
+        // checkpoint_facts via with_procedural_store MUST see the refreshed episodic topic
+        let res = cache
+            .with_procedural_store(None, |st| {
+                Ok(checkpoint_facts(st, &repo_dir.to_string_lossy(), None, None))
+            })
+            .unwrap();
+        let line = res["line"].as_str().unwrap_or("");
+        assert!(
+            line.contains("Updated external topic beta"),
+            "checkpoint_facts must refresh externally modified episodic.agymem when already loaded, got: {line}"
+        );
     }
 }

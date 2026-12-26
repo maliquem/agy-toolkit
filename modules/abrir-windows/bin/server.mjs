@@ -506,13 +506,83 @@ async function handleRequest(req) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let stdinClosed = false;
+  let inFlightCount = 0;
+  let exiting = false;
+
+  const flushStdoutAndExit = (code = 0) => {
+    if (exiting) return;
+    exiting = true;
+    try {
+      rl.close();
+    } catch {
+      // ignore
+    }
+    const finish = () => process.exit(code);
+    if (process.stdout.destroyed || process.stdout.writableEnded) {
+      finish();
+      return;
+    }
+    const failsafe = setTimeout(finish, 2500);
+    failsafe.unref();
+    const endStream = () => {
+      if (process.stdout.isTTY) {
+        finish();
+        return;
+      }
+      try {
+        process.stdout.once('finish', finish);
+        process.stdout.once('close', finish);
+        process.stdout.end();
+      } catch {
+        finish();
+      }
+    };
+    if (process.stdout.writableNeedDrain || process.stdout.writableLength > 0) {
+      process.stdout.once('drain', endStream);
+    } else {
+      endStream();
+    }
+  };
+
+  const maybeExit = () => {
+    if (stdinClosed && inFlightCount <= 0) {
+      flushStdoutAndExit(0);
+    }
+  };
+  const onClosed = () => {
+    stdinClosed = true;
+    maybeExit();
+  };
+  const forceExit = () => {
+    if (exiting) return;
+    exiting = true;
+    process.exit(0);
+  };
+
+  rl.on('close', onClosed);
+  process.stdin.on('end', onClosed);
+  process.stdin.on('close', onClosed);
+  process.stdout.on('error', forceExit);
+  process.on('SIGINT', forceExit);
+  process.on('SIGTERM', forceExit);
+  if (process.platform !== 'win32') process.on('SIGHUP', forceExit);
+
   rl.on('line', (line) => {
     const t = line.trim();
     if (!t) return;
+    let parsed;
     try {
-      void handleRequest(JSON.parse(t));
+      parsed = JSON.parse(t);
     } catch {
-      // ignore malformed line
+      return;
     }
+    inFlightCount += 1;
+    Promise.resolve(handleRequest(parsed))
+      .catch(() => {})
+      .finally(() => {
+        inFlightCount -= 1;
+        maybeExit();
+      });
   });
 }

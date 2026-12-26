@@ -606,3 +606,98 @@ test('9. readProceduralStoreFast and listPendingInboxFast replay WAL, honor lock
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('10. agy-guard uses O(1) Git fingerprint, skips fingerprinting on non-repeating commands, and resets streak on Git index change', async () => {
+  const { processPreToolUse: unifiedPreToolUse } = await import('../../shared/hooks/pre-tool-use.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-guard-git-'));
+  const statePath = path.join(tmp, 'guard_state_git.json');
+  const prevActivity = process.env.AGY_TOOLKIT_DISABLE_ACTIVITY;
+  process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = '1';
+  try {
+    const repo = path.join(tmp, 'repo');
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'v1\n', 'utf8');
+    execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['add', 'a.txt'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+
+    const guardOptions = {
+      statePath,
+      config: { enabled: true, duplicateReadWindowTurns: 12, commandOverwrite: true, loopWarnThreshold: 3, hardLoopLimit: 4 },
+    };
+    const mk = (cmd) => ({
+      conversationId: 'conv_git_fp',
+      cwd: repo,
+      toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+    });
+
+    // Non-repeating commands stay 0ms fast-path (lastWorkspaceFp left empty)
+    assert.equal(unifiedPreToolUse(mk('echo step-1'), { guardOptions }).reason, undefined);
+    let st = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    assert.equal(st.lastWorkspaceFp, '');
+    assert.equal(st.commandStreak, 1);
+
+    // 2nd & 3rd identical command triggers O(1) git fingerprint and warns on 3rd
+    assert.equal(unifiedPreToolUse(mk('echo step-1'), { guardOptions }).reason, undefined);
+    st = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    assert.ok(st.lastWorkspaceFp.startsWith('git|'), `expected O(1) git fingerprint, got: ${st.lastWorkspaceFp}`);
+    assert.match(unifiedPreToolUse(mk('echo step-1'), { guardOptions }).reason || '', /Loop detectado/);
+
+    // Staging a file updates .git/index -> immediately resets streak cleanly
+    const waitUntil = Date.now() + 25;
+    while (Date.now() < waitUntil) {
+      // NTFS mtime tick
+    }
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'v2 updated content\n', 'utf8');
+    execFileSync('git', ['add', 'a.txt'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+    assert.equal(unifiedPreToolUse(mk('echo step-1'), { guardOptions }).reason, undefined);
+
+    // Unstaged edit to tracked file in nested subdir MUST reset streak without staging (no false-positive 3x warn)
+    const nestedDir = path.join(repo, 'src', 'nested');
+    fs.mkdirSync(nestedDir, { recursive: true });
+    const nestedFile = path.join(nestedDir, 'mod.mjs');
+    fs.writeFileSync(nestedFile, 'export const v = 1;\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'add nested'], { cwd: repo, stdio: 'ignore', windowsHide: true });
+
+    assert.equal(unifiedPreToolUse(mk('echo check-nested'), { guardOptions }).reason, undefined);
+    assert.equal(unifiedPreToolUse(mk('echo check-nested'), { guardOptions }).reason, undefined);
+    const wait2 = Date.now() + 25;
+    while (Date.now() < wait2) {}
+    fs.writeFileSync(nestedFile, 'export const v = 2; // unstaged edit\n', 'utf8');
+    assert.equal(
+      unifiedPreToolUse(mk('echo check-nested'), { guardOptions }).reason,
+      undefined,
+      'unstaged edit in nested subdir must reset command loop streak',
+    );
+
+    // Linked Git worktree resolves commondir refs and detects unstaged edits cleanly
+    const wtDir = path.join(tmp, 'wt-branch');
+    execFileSync('git', ['worktree', 'add', '-b', 'wt-test', wtDir], { cwd: repo, stdio: 'ignore', windowsHide: true });
+    const mkWt = (cmd) => ({
+      conversationId: 'conv_git_wt',
+      cwd: wtDir,
+      toolCall: { name: 'run_command', args: { CommandLine: cmd } },
+    });
+    const wtStatePath = path.join(tmp, 'guard_state_wt.json');
+    const wtGuardOpts = { ...guardOptions, statePath: wtStatePath };
+    assert.equal(unifiedPreToolUse(mkWt('echo check-wt'), { guardOptions: wtGuardOpts }).reason, undefined);
+    assert.equal(unifiedPreToolUse(mkWt('echo check-wt'), { guardOptions: wtGuardOpts }).reason, undefined);
+    const wtSt = JSON.parse(fs.readFileSync(wtStatePath, 'utf8'));
+    assert.match(wtSt.lastWorkspaceFp, /\|cref:|\|cpacked:/, 'worktree fingerprint must track commondir refs');
+    const wait3 = Date.now() + 25;
+    while (Date.now() < wait3) {}
+    fs.writeFileSync(path.join(wtDir, 'src', 'nested', 'mod.mjs'), 'export const v = 3;\n', 'utf8');
+    assert.equal(
+      unifiedPreToolUse(mkWt('echo check-wt'), { guardOptions: wtGuardOpts }).reason,
+      undefined,
+      'unstaged edit in linked worktree must reset streak',
+    );
+  } finally {
+    if (prevActivity === undefined) delete process.env.AGY_TOOLKIT_DISABLE_ACTIVITY;
+    else process.env.AGY_TOOLKIT_DISABLE_ACTIVITY = prevActivity;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

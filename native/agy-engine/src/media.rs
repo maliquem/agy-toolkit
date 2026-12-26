@@ -949,8 +949,8 @@ pub fn run_media_compress(params: Value) -> EngineResult<Value> {
         } else {
             im
         };
-        // Quality 80 matches ffmpeg -q:v 4 while achieving strong file size reduction; fast PNG cuts encode latency ~3x
-        save_dynamic_image_with_png_mode(&processed, out_path, 80, true)?;
+        // Quality 80 matches ffmpeg -q:v 4; use Default+Adaptive PNG compression so downscaled PNGs never bloat past input size
+        save_dynamic_image_with_png_mode(&processed, out_path, 80, false)?;
         let size = fs::metadata(out_path)?.len();
         if size == 0 {
             let _ = fs::remove_file(out_path);

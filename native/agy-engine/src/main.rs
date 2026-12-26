@@ -7,6 +7,7 @@ mod mcp_memory;
 mod media;
 mod memory;
 mod pipe;
+mod priority;
 mod protocol;
 mod review_gate;
 mod search;
@@ -83,6 +84,19 @@ enum Commands {
     /// Native recomp-lab image resize & golden comparison CLI (replaces imagem.py)
     #[command(name = "lab-image")]
     LabImage(lab::LabImageArgs),
+    /// Native Win32 process priority adjustment for agents/children (replaces pc-leve.ps1 -SoAgentes)
+    #[command(name = "set-priority")]
+    SetPriority {
+        /// Lower agent hosts and their descendants (default mode)
+        #[arg(long)]
+        agents: bool,
+        /// Restore Normal priority instead of BelowNormal
+        #[arg(long)]
+        normal: bool,
+        /// Specific PID(s) to adjust
+        #[arg(long = "pid")]
+        pids: Vec<u32>,
+    },
 }
 
 fn dispatch_op(state: &EngineState, op: &str, params: Value) -> EngineResult<Value> {
@@ -107,6 +121,7 @@ fn dispatch_op(state: &EngineState, op: &str, params: Value) -> EngineResult<Val
         "memory_op" => mcp_memory::run_memory_op(state, params),
         "lab_measure" => lab::run_lab_measure_rpc(params),
         "lab_image" => lab::run_lab_image_rpc(params),
+        "set_priority" => priority::run_set_priority(params),
         other => Err(protocol::EngineError::InvalidInput(format!(
             "Operação inválida: {other}"
         ))),
@@ -155,8 +170,14 @@ fn run_worker(state: &EngineState) -> io::Result<()> {
 }
 
 fn main() {
-    // Cap Rayon thread pool to 2 threads max to honor low-CPU background etiquette
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(2).build_global();
+    // Scale Rayon pool to min(8, max(2, cores / 2)) — fast search/indexing while staying polite at BelowNormal priority
+    let avail = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let rayon_threads = (avail / 2).clamp(2, 8);
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(rayon_threads)
+        .build_global();
 
     let cli = Cli::parse();
     let state = EngineState::new();
@@ -234,6 +255,13 @@ fn main() {
         }
         Some(Commands::LabImage(args)) => {
             std::process::exit(lab::run_lab_image_cli(args));
+        }
+        Some(Commands::SetPriority {
+            agents,
+            normal,
+            pids,
+        }) => {
+            std::process::exit(priority::run_set_priority_cli(agents, normal, pids));
         }
         None => {
             if cli.mcp {

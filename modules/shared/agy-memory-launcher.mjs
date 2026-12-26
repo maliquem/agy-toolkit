@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveAgyEngineBin } from './agy-engine-client.mjs';
+import { spawnManagedMcpChild } from './cargo-tool-launcher.mjs';
 
 export function resolveAgyMemoryBin({ bypassCache = false } = {}) {
   return resolveAgyEngineBin({ bypassCache });
@@ -18,25 +18,7 @@ function main() {
   }
 
   const rawArgs = process.argv.slice(2);
-  const child = spawn(bin, ['mcp-memory', ...rawArgs], {
-    stdio: 'inherit',
-    windowsHide: true,
-  });
-
-  child.on('error', (err) => {
-    process.stderr.write(
-      `[agy-toolkit] Failed to launch agy-memory (${bin}): ${err?.message || err}\n`,
-    );
-    process.exit(1);
-  });
-
-  child.on('exit', (code, signal) => {
-    if (signal) {
-      process.kill(process.pid, signal);
-      return;
-    }
-    process.exit(typeof code === 'number' ? code : 0);
-  });
+  spawnManagedMcpChild(bin, ['mcp-memory', ...rawArgs], 'agy-memory');
 }
 
 const isMain =

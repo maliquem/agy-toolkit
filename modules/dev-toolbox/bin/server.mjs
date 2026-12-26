@@ -9,6 +9,7 @@ import { fastFind, fastSearch } from '../lib/search.mjs';
 import { readSessionClean } from '../lib/session.mjs';
 import { slimOutput } from '../lib/slim.mjs';
 import { logActivity } from '../../shared/activity.mjs';
+import { shutdownEngineClient } from '../../shared/agy-engine-client.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
 
 function summarizeToolActivity(name, args, data) {
@@ -350,6 +351,74 @@ function writeResponse(id, result, error) {
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let stdinClosed = false;
+let inFlightCount = 0;
+let exiting = false;
+
+function flushStdoutAndExit(code = 0) {
+  if (exiting) return;
+  exiting = true;
+  try {
+    rl.close();
+  } catch {
+    // ignore
+  }
+  shutdownEngineClient();
+  const finish = () => process.exit(code);
+  if (process.stdout.destroyed || process.stdout.writableEnded) {
+    finish();
+    return;
+  }
+  const failsafe = setTimeout(finish, 2500);
+  failsafe.unref();
+  const endStream = () => {
+    if (process.stdout.isTTY) {
+      finish();
+      return;
+    }
+    try {
+      process.stdout.once('finish', finish);
+      process.stdout.once('close', finish);
+      process.stdout.end();
+    } catch {
+      finish();
+    }
+  };
+  if (process.stdout.writableNeedDrain || process.stdout.writableLength > 0) {
+    process.stdout.once('drain', endStream);
+  } else {
+    endStream();
+  }
+}
+
+function maybeExitWhenIdle() {
+  if (!stdinClosed || inFlightCount > 0) return;
+  flushStdoutAndExit(0);
+}
+
+function forceShutdown() {
+  if (exiting) return;
+  exiting = true;
+  shutdownEngineClient();
+  process.exit(0);
+}
+
+rl.on('close', () => {
+  stdinClosed = true;
+  maybeExitWhenIdle();
+});
+process.stdin.on('end', () => {
+  stdinClosed = true;
+  maybeExitWhenIdle();
+});
+process.stdin.on('close', () => {
+  stdinClosed = true;
+  maybeExitWhenIdle();
+});
+process.stdout.on('error', forceShutdown);
+process.on('SIGINT', forceShutdown);
+process.on('SIGTERM', forceShutdown);
+if (process.platform !== 'win32') process.on('SIGHUP', forceShutdown);
 
 rl.on('line', async (line) => {
   const trimmed = line.trim();
@@ -362,6 +431,7 @@ rl.on('line', async (line) => {
     return;
   }
 
+  inFlightCount += 1;
   const { id, method, params } = req;
   try {
     if (method === 'initialize') {
@@ -424,5 +494,8 @@ rl.on('line', async (line) => {
     }
   } catch (err) {
     writeResponse(id, null, err);
+  } finally {
+    inFlightCount -= 1;
+    maybeExitWhenIdle();
   }
 });

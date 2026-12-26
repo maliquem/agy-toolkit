@@ -948,3 +948,71 @@ test('8. agy-lab v1.0.0: native lab-measure/lab_measure (Wilcoxon + Hodges-Lehma
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
   }
 });
+
+test('9. native set_priority RPC/CLI and fast checkpoint_facts sidecar work cleanly', () => {
+  const bin = resolveAgyEngineBin({ bypassCache: true });
+  assert.ok(bin && fs.existsSync(bin));
+
+  // Native set_priority RPC on empty pids list returns ok cleanly
+  const rpcRes = callEngineSync('set_priority', { mode: 'pids', pids: [] });
+  assert.equal(rpcRes.ok, true);
+  assert.equal(rpcRes.target, 'BelowNormal');
+
+  // Native CLI set-priority on a dummy child process
+  if (process.platform === 'win32') {
+    const dummy = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 5000)'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    try {
+      const cli = spawnSync(bin, ['set-priority', '--pid', String(dummy.pid)], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 5000,
+      });
+      assert.equal(cli.status, 0, cli.stderr);
+      const parsed = JSON.parse(cli.stdout.trim());
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.target, 'BelowNormal');
+    } finally {
+      try {
+        dummy.kill();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // Fast checkpoint_facts via memory_op reads checkpoints.json without needing episodic.agymem
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-eng-cp-'));
+  try {
+    const memDir = path.join(tmp, 'mem');
+    fs.mkdirSync(memDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(memDir, 'checkpoints.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: Date.now(),
+        episodicMtimeNs: 0,
+        episodicSize: 0,
+        repos: {
+          fastwidget: { lastTopic: 'RPC sidecar check', lastTs: Date.now(), vaccines: 1 },
+        },
+      }),
+      'utf8',
+    );
+    const cp = callEngineSync('memory_op', {
+      tool: 'checkpoint_facts',
+      arguments: {
+        workspaceDir: path.join(tmp, 'FastWidget'),
+        gitBranch: 'main',
+        dirtyCount: 1,
+        memoryDir: memDir,
+      },
+    });
+    assert.match(cp.line || '', /RPC sidecar check/);
+    assert.match(cp.line || '', /branch=main\*1/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

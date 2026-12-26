@@ -13,7 +13,13 @@ import {
   publishLsBridgeFromEnv,
   readLsBridge,
 } from '../../shared/ls_bridge.mjs';
-import { normalizeGoldQualityMode, readJsonObjStrictForWrite, stripBom, writeJsonAtomic } from '../../shared/settings.mjs';
+import {
+  normalizeGoldQualityMode,
+  readJsonObjStrictForWrite,
+  stripBom,
+  withJsonFileLock,
+  writeJsonAtomic,
+} from '../../shared/settings.mjs';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -311,128 +317,130 @@ export function saveCarbonLoopConfig(patch = {}, dir = getCarbonLoopDir()) {
     throw new Error('Carbon Loop config patch must be an object.');
   }
   const cfgPath = path.join(dir, 'config.json');
-  const current = readJsonObjStrictForWrite(cfgPath);
+  return withJsonFileLock(cfgPath, () => {
+    const current = readJsonObjStrictForWrite(cfgPath);
 
-  if (Object.hasOwn(patch, 'publicUrl')) {
-    if (typeof patch.publicUrl !== 'string') {
-      throw new Error('publicUrl must be a string.');
-    }
-    const clean = patch.publicUrl.trim().replace(/\/+$/, '');
-    if (clean) {
-      let parsed;
-      try {
-        parsed = new URL(clean);
-      } catch {
-        throw new Error('Invalid publicUrl (expected valid http:// or https:// URL).');
+    if (Object.hasOwn(patch, 'publicUrl')) {
+      if (typeof patch.publicUrl !== 'string') {
+        throw new Error('publicUrl must be a string.');
       }
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-        throw new Error('Invalid publicUrl protocol (expected http:// or https://).');
+      const clean = patch.publicUrl.trim().replace(/\/+$/, '');
+      if (clean) {
+        let parsed;
+        try {
+          parsed = new URL(clean);
+        } catch {
+          throw new Error('Invalid publicUrl (expected valid http:// or https:// URL).');
+        }
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          throw new Error('Invalid publicUrl protocol (expected http:// or https://).');
+        }
+      }
+      current.publicUrl = clean;
+    }
+
+    if (Object.hasOwn(patch, 'defaultExecutor')) {
+      current.defaultExecutor = normalizeCarbonExecutor(patch.defaultExecutor, { strict: true });
+    }
+
+    if (Object.hasOwn(patch, 'orchestratorDir')) {
+      if (typeof patch.orchestratorDir !== 'string') {
+        throw new Error('orchestratorDir must be a string.');
+      }
+      const clean = patch.orchestratorDir.trim();
+      if (clean) {
+        if (clean.includes('\0') || !path.isAbsolute(clean)) {
+          throw new Error('orchestratorDir must be an absolute path.');
+        }
+        current.orchestratorDir = path.resolve(clean);
+      } else {
+        current.orchestratorDir = '';
       }
     }
-    current.publicUrl = clean;
-  }
 
-  if (Object.hasOwn(patch, 'defaultExecutor')) {
-    current.defaultExecutor = normalizeCarbonExecutor(patch.defaultExecutor, { strict: true });
-  }
-
-  if (Object.hasOwn(patch, 'orchestratorDir')) {
-    if (typeof patch.orchestratorDir !== 'string') {
-      throw new Error('orchestratorDir must be a string.');
-    }
-    const clean = patch.orchestratorDir.trim();
-    if (clean) {
-      if (clean.includes('\0') || !path.isAbsolute(clean)) {
-        throw new Error('orchestratorDir must be an absolute path.');
+    if (Object.hasOwn(patch, 'maxIterations')) {
+      const n = Number(patch.maxIterations);
+      if (!Number.isInteger(n) || n < 1 || n > 10) {
+        throw new Error('maxIterations must be an integer between 1 and 10.');
       }
-      current.orchestratorDir = path.resolve(clean);
-    } else {
-      current.orchestratorDir = '';
+      current.maxIterations = n;
     }
-  }
 
-  if (Object.hasOwn(patch, 'maxIterations')) {
-    const n = Number(patch.maxIterations);
-    if (!Number.isInteger(n) || n < 1 || n > 10) {
-      throw new Error('maxIterations must be an integer between 1 and 10.');
-    }
-    current.maxIterations = n;
-  }
-
-  if (Object.hasOwn(patch, 'autoStartServer')) {
-    if (typeof patch.autoStartServer !== 'boolean') {
-      throw new Error('autoStartServer must be a boolean.');
-    }
-    current.autoStartServer = patch.autoStartServer;
-  }
-
-  if (Object.hasOwn(patch, 'autoAnalise')) {
-    if (typeof patch.autoAnalise !== 'boolean') {
-      throw new Error('autoAnalise must be a boolean.');
-    }
-    current.autoAnalise = patch.autoAnalise;
-  }
-
-  if (Object.hasOwn(patch, 'autoEvidenceGate')) {
-    if (typeof patch.autoEvidenceGate !== 'boolean') {
-      throw new Error('autoEvidenceGate must be a boolean.');
-    }
-    current.autoEvidenceGate = patch.autoEvidenceGate;
-  }
-
-  for (const boolKey of [
-    'goldQuality',
-    'enableVisualQaLoop',
-    'enableRepoBrain',
-    'enablePreFlightPack',
-    'autoCleanCompleted',
-    'deleteCompletedConversations',
-  ]) {
-    if (Object.hasOwn(patch, boolKey)) {
-      if (typeof patch[boolKey] !== 'boolean') {
-        throw new Error(`${boolKey} must be a boolean.`);
+    if (Object.hasOwn(patch, 'autoStartServer')) {
+      if (typeof patch.autoStartServer !== 'boolean') {
+        throw new Error('autoStartServer must be a boolean.');
       }
-      current[boolKey] = patch[boolKey];
+      current.autoStartServer = patch.autoStartServer;
     }
-  }
 
-  if (Object.hasOwn(patch, 'goldQuality') && !Object.hasOwn(patch, 'goldQualityMode')) {
-    if (!patch.goldQuality) {
-      current.goldQualityMode = 'prototype';
-    } else if (normalizeGoldQualityMode(current.goldQualityMode) === 'prototype' || !current.goldQualityMode) {
-      current.goldQualityMode = 'gold';
+    if (Object.hasOwn(patch, 'autoAnalise')) {
+      if (typeof patch.autoAnalise !== 'boolean') {
+        throw new Error('autoAnalise must be a boolean.');
+      }
+      current.autoAnalise = patch.autoAnalise;
     }
-  }
 
-  if (Object.hasOwn(patch, 'goldQualityMode')) {
-    const normGold = normalizeGoldQualityMode(patch.goldQualityMode);
-    if (!normGold) {
-      throw new Error(`Invalid goldQualityMode: ${String(patch.goldQualityMode)}`);
+    if (Object.hasOwn(patch, 'autoEvidenceGate')) {
+      if (typeof patch.autoEvidenceGate !== 'boolean') {
+        throw new Error('autoEvidenceGate must be a boolean.');
+      }
+      current.autoEvidenceGate = patch.autoEvidenceGate;
     }
-    current.goldQualityMode = normGold;
-    if (!Object.hasOwn(patch, 'goldQuality')) {
-      current.goldQuality = normGold !== 'prototype';
-    }
-  }
 
-  if (Object.hasOwn(patch, 'autoCleanCompleted') && !Object.hasOwn(patch, 'autoCleanPolicy')) {
-    if (!patch.autoCleanCompleted) {
-      current.autoCleanPolicy = 'manual';
-    } else if (normalizeAutoCleanPolicy(current.autoCleanPolicy, { strict: false }) === 'manual' || !current.autoCleanPolicy) {
-      current.autoCleanPolicy = 'immediate';
+    for (const boolKey of [
+      'goldQuality',
+      'enableVisualQaLoop',
+      'enableRepoBrain',
+      'enablePreFlightPack',
+      'autoCleanCompleted',
+      'deleteCompletedConversations',
+    ]) {
+      if (Object.hasOwn(patch, boolKey)) {
+        if (typeof patch[boolKey] !== 'boolean') {
+          throw new Error(`${boolKey} must be a boolean.`);
+        }
+        current[boolKey] = patch[boolKey];
+      }
     }
-  }
 
-  if (Object.hasOwn(patch, 'autoCleanPolicy')) {
-    const normClean = normalizeAutoCleanPolicy(patch.autoCleanPolicy, { strict: true });
-    current.autoCleanPolicy = normClean;
-    if (!Object.hasOwn(patch, 'autoCleanCompleted')) {
-      current.autoCleanCompleted = normClean !== 'manual';
+    if (Object.hasOwn(patch, 'goldQuality') && !Object.hasOwn(patch, 'goldQualityMode')) {
+      if (!patch.goldQuality) {
+        current.goldQualityMode = 'prototype';
+      } else if (normalizeGoldQualityMode(current.goldQualityMode) === 'prototype' || !current.goldQualityMode) {
+        current.goldQualityMode = 'gold';
+      }
     }
-  }
 
-  writeJsonAtomic(cfgPath, current);
-  return loadCarbonLoopConfig(dir);
+    if (Object.hasOwn(patch, 'goldQualityMode')) {
+      const normGold = normalizeGoldQualityMode(patch.goldQualityMode);
+      if (!normGold) {
+        throw new Error(`Invalid goldQualityMode: ${String(patch.goldQualityMode)}`);
+      }
+      current.goldQualityMode = normGold;
+      if (!Object.hasOwn(patch, 'goldQuality')) {
+        current.goldQuality = normGold !== 'prototype';
+      }
+    }
+
+    if (Object.hasOwn(patch, 'autoCleanCompleted') && !Object.hasOwn(patch, 'autoCleanPolicy')) {
+      if (!patch.autoCleanCompleted) {
+        current.autoCleanPolicy = 'manual';
+      } else if (normalizeAutoCleanPolicy(current.autoCleanPolicy, { strict: false }) === 'manual' || !current.autoCleanPolicy) {
+        current.autoCleanPolicy = 'immediate';
+      }
+    }
+
+    if (Object.hasOwn(patch, 'autoCleanPolicy')) {
+      const normClean = normalizeAutoCleanPolicy(patch.autoCleanPolicy, { strict: true });
+      current.autoCleanPolicy = normClean;
+      if (!Object.hasOwn(patch, 'autoCleanCompleted')) {
+        current.autoCleanCompleted = normClean !== 'manual';
+      }
+    }
+
+    writeJsonAtomic(cfgPath, current);
+    return loadCarbonLoopConfig(dir);
+  });
 }
 
 export async function enableTailscaleFunnel(dir, port = 4877, { execFn = null, restartIfOnline = true } = {}) {
@@ -555,6 +563,11 @@ async function waitForServerOnline(timeoutMs = 9000, earlyAbort = () => null, di
 }
 
 async function startCarbonServerImpl(dir) {
+  try {
+    fs.rmSync(path.join(dir, 'user-stopped.json'), { force: true });
+  } catch {
+    // ignore sentinel cleanup failure
+  }
   const before = await getCarbonLoopSnapshot();
   if (before.server.online) {
     return { ok: true, control: 'start_server', alreadyOnline: true, serverOnline: true };
@@ -642,7 +655,15 @@ function startCarbonServer(dir) {
 async function stopCarbonServer(dir) {
   const snap = await getCarbonLoopSnapshot();
   const serverPath = path.join(dir, 'server.json');
+  const sentinelPath = path.join(dir, 'user-stopped.json');
+  const writeStopSentinel = () => {
+    writeJsonAtomic(sentinelPath, {
+      stoppedAt: new Date().toISOString(),
+      by: 'toolkit',
+    });
+  };
   if (!snap.server.online || !snap.server.pid) {
+    writeStopSentinel();
     try {
       fs.rmSync(serverPath, { force: true });
     } catch {
@@ -657,36 +678,50 @@ async function stopCarbonServer(dir) {
     throw new Error(`Refusing to stop PID ${pid}: /healthz did not confirm agy-gemini-orchestrator.`);
   }
 
-  if (process.platform === 'win32') {
-    try {
-      await execFileAsync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
-        windowsHide: true,
-        timeout: 4000,
-      });
-    } catch {
+  // Persist stop sentinel BEFORE killing the process so Desktop's SSE reconnect loop cannot race a respawn
+  writeStopSentinel();
+
+  try {
+    if (process.platform === 'win32') {
       try {
-        process.kill(pid, 'SIGKILL');
+        await execFileAsync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          timeout: 4000,
+        });
+      } catch {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch (err) {
+          if (err?.code !== 'ESRCH') throw err;
+        }
+      }
+    } else {
+      try {
+        process.kill(pid, 'SIGTERM');
       } catch (err) {
         if (err?.code !== 'ESRCH') throw err;
       }
-    }
-  } else {
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch (err) {
-      if (err?.code !== 'ESRCH') throw err;
-    }
-    const deadline = Date.now() + 3800;
-    while (Date.now() < deadline && isProcessAlive(pid)) {
-      await new Promise((r) => setTimeout(r, 120));
-    }
-    if (isProcessAlive(pid)) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // ignore
+      const deadline = Date.now() + 3800;
+      while (Date.now() < deadline && isPidAlive(pid)) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      if (isPidAlive(pid)) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch (err) {
+          if (err?.code !== 'ESRCH') throw err;
+        }
       }
     }
+  } catch (err) {
+    if (isPidAlive(pid)) {
+      try {
+        fs.rmSync(sentinelPath, { force: true });
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    throw err;
   }
 
   try {
@@ -1056,60 +1091,62 @@ export async function controlCarbonLoop(control, cycleId = '') {
     return { ok: true, control: action, cycleId: targetId || undefined, serverOnline: true, queued: true };
   }
 
-  // Offline fallback: strict parse + atomic update of state.json without leaving stale queue commands
-  const state = readStateStrictForWrite(statePath);
-  if (action === 'clear') {
-    const kept = [];
-    const removed = [];
-    for (const c of state.cycles) {
-      if (TERMINAL_STATUSES.has(c.status)) removed.push(c);
-      else kept.push(c);
-    }
-    const nowIso = new Date().toISOString();
-    const prevHistory = Array.isArray(state.cleanedHistory) ? state.cleanedHistory : [];
-    const newEntries = removed.map((c) => buildCleanedHistoryEntry(c, { nowIso, reason: 'manual' }));
-    const cleanedHistory = [...newEntries, ...prevHistory].slice(0, 25);
-    const cleanedTotal = Math.max(0, Number(state.cleanedTotal) || 0) + removed.length;
-    writeJsonAtomic(statePath, {
-      ...state,
-      updatedAt: nowIso,
-      cycles: kept,
-      cleanedTotal,
-      cleanedHistory,
-    });
-    return {
-      ok: true,
-      control: 'clear',
-      serverOnline: false,
-      removed: removed.length,
-      remaining: kept.length,
-      cleanedTotal,
-    };
-  }
-
-  const c = state.cycles.find((x) => x.id === targetId);
-  if (!c) {
-    throw new Error(`Cycle not found: ${targetId}`);
-  }
-  if (action === 'pause') {
-    if (!TERMINAL_STATUSES.has(c.status)) c.status = 'paused';
-  } else if (action === 'stop') {
-    c.status = 'stopped';
-  } else if (action === 'resume' && c.status === 'paused') {
-    const latest = Array.isArray(c.rounds) && c.rounds.length ? c.rounds[c.rounds.length - 1] : null;
-    if (latest?.review?.verdict === 'changes_requested') {
-      if ((Number(c.iteration) || 0) >= (Number(c.maxIterations) || 3)) {
-        throw new Error(`Reached maxIterations (${c.maxIterations || 3}); start a new cycle to continue.`);
+  // Offline fallback: strict parse + locked atomic update of state.json without leaving stale queue commands
+  return withJsonFileLock(statePath, () => {
+    const state = readStateStrictForWrite(statePath);
+    if (action === 'clear') {
+      const kept = [];
+      const removed = [];
+      for (const c of state.cycles) {
+        if (TERMINAL_STATUSES.has(c.status)) removed.push(c);
+        else kept.push(c);
       }
-      c.status = 'changes_requested';
-    } else if (latest?.status === 'failed') {
-      c.status = 'failed';
-    } else {
-      c.status = latest ? 'awaiting_review' : 'planned';
+      const nowIso = new Date().toISOString();
+      const prevHistory = Array.isArray(state.cleanedHistory) ? state.cleanedHistory : [];
+      const newEntries = removed.map((c) => buildCleanedHistoryEntry(c, { nowIso, reason: 'manual' }));
+      const cleanedHistory = [...newEntries, ...prevHistory].slice(0, 25);
+      const cleanedTotal = Math.max(0, Number(state.cleanedTotal) || 0) + removed.length;
+      writeJsonAtomic(statePath, {
+        ...state,
+        updatedAt: nowIso,
+        cycles: kept,
+        cleanedTotal,
+        cleanedHistory,
+      });
+      return {
+        ok: true,
+        control: 'clear',
+        serverOnline: false,
+        removed: removed.length,
+        remaining: kept.length,
+        cleanedTotal,
+      };
     }
-  }
-  c.updatedAt = new Date().toISOString();
-  state.updatedAt = c.updatedAt;
-  writeJsonAtomic(statePath, state);
-  return { ok: true, control: action, cycleId: targetId, serverOnline: false, status: c.status };
+
+    const c = state.cycles.find((x) => x.id === targetId);
+    if (!c) {
+      throw new Error(`Cycle not found: ${targetId}`);
+    }
+    if (action === 'pause') {
+      if (!TERMINAL_STATUSES.has(c.status)) c.status = 'paused';
+    } else if (action === 'stop') {
+      c.status = 'stopped';
+    } else if (action === 'resume' && c.status === 'paused') {
+      const latest = Array.isArray(c.rounds) && c.rounds.length ? c.rounds[c.rounds.length - 1] : null;
+      if (latest?.review?.verdict === 'changes_requested') {
+        if ((Number(c.iteration) || 0) >= (Number(c.maxIterations) || 3)) {
+          throw new Error(`Reached maxIterations (${c.maxIterations || 3}); start a new cycle to continue.`);
+        }
+        c.status = 'changes_requested';
+      } else if (latest?.status === 'failed') {
+        c.status = 'failed';
+      } else {
+        c.status = latest ? 'awaiting_review' : 'planned';
+      }
+    }
+    c.updatedAt = new Date().toISOString();
+    state.updatedAt = c.updatedAt;
+    writeJsonAtomic(statePath, state);
+    return { ok: true, control: action, cycleId: targetId, serverOnline: false, status: c.status };
+  });
 }

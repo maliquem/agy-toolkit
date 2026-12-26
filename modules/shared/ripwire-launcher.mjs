@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveAgyEngineBin } from './agy-engine-client.mjs';
+import { spawnManagedMcpChild } from './cargo-tool-launcher.mjs';
 
 let cachedBackend = null;
 
@@ -137,25 +138,7 @@ function main() {
   const cliArgs =
     backend.mode === 'agy-engine' ? ['mcp-code', ...rawArgs] : filterArgsForLegacyRipwire(rawArgs);
 
-  const child = spawn(backend.bin, cliArgs, {
-    stdio: 'inherit',
-    windowsHide: true,
-  });
-
-  child.on('error', (err) => {
-    process.stderr.write(
-      `[agy-toolkit] Failed to launch ${backend.mode} (${backend.bin}): ${err?.message || err}\n`,
-    );
-    process.exit(1);
-  });
-
-  child.on('exit', (code, signal) => {
-    if (signal) {
-      process.kill(process.pid, signal);
-      return;
-    }
-    process.exit(typeof code === 'number' ? code : 0);
-  });
+  spawnManagedMcpChild(backend.bin, cliArgs, backend.mode);
 }
 
 const isMain =

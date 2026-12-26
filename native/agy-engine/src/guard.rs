@@ -2,9 +2,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::protocol::{EngineError, EngineResult};
 
@@ -15,8 +17,9 @@ const MAX_TRACKED_READS: usize = 128;
 const MAX_CACHED_SESSIONS: usize = 32;
 const MAX_STUB_FILES: usize = 64;
 const MAX_STATE_FILES: usize = 32;
-const MAX_FP_DEPTH: usize = 8;
-const MAX_FP_ENTRIES: usize = 4_000;
+const MAX_FP_DEPTH: usize = 6;
+const MAX_FP_ENTRIES: usize = 512;
+const PRUNE_EVERY_N_TURNS: u64 = 16;
 
 static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -73,6 +76,8 @@ struct SessionGuardData {
     last_command: String,
     #[serde(default)]
     last_workspace_fp: String,
+    #[serde(default)]
+    last_command_at_ms: u64,
     #[serde(default)]
     command_streak: usize,
 }
@@ -202,8 +207,10 @@ fn save_session(state: &GuardState, state_path: &Path, data: &SessionGuardData) 
         if fs::write(&tmp, &json).is_ok() {
             let _ = atomic_rename_with_backoff(&tmp, state_path);
         }
-        if let Some(parent) = state_path.parent() {
-            prune_dir_by_prefix(parent, "guard_state_", ".json", MAX_STATE_FILES);
+        if data.turn_seq % PRUNE_EVERY_N_TURNS == 0 {
+            if let Some(parent) = state_path.parent() {
+                prune_dir_by_prefix(parent, "guard_state_", ".json", MAX_STATE_FILES);
+            }
         }
     }
 
@@ -225,11 +232,91 @@ fn save_session(state: &GuardState, state_path: &Path, data: &SessionGuardData) 
     }
 }
 
-/// Fast recursive workspace mtime/size fingerprint covering up to depth 8 + `.git/index`.
-fn workspace_fingerprint(cwd: &Path) -> String {
-    if !cwd.exists() {
-        return "missing".to_string();
+struct GitContext {
+    repo_root: PathBuf,
+    git_dir: PathBuf,
+    common_dir: PathBuf,
+}
+
+fn resolve_git_context(cwd: &Path) -> Option<GitContext> {
+    let mut cur = cwd.to_path_buf();
+    for _ in 0..16 {
+        let dot_git = cur.join(".git");
+        if let Ok(meta) = fs::metadata(&dot_git) {
+            if meta.is_dir() {
+                return Some(GitContext {
+                    repo_root: cur,
+                    common_dir: dot_git.clone(),
+                    git_dir: dot_git,
+                });
+            }
+            if meta.is_file() {
+                if let Ok(raw) = fs::read_to_string(&dot_git) {
+                    if let Some(rest) = raw.lines().find_map(|l| l.trim().strip_prefix("gitdir:")) {
+                        let p = PathBuf::from(rest.trim());
+                        let git_dir = if p.is_absolute() { p } else { cur.join(p) };
+                        let common_dir = fs::read_to_string(git_dir.join("commondir"))
+                            .ok()
+                            .and_then(|s| s.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string()))
+                            .map(|rel| {
+                                let cp = PathBuf::from(&rel);
+                                if cp.is_absolute() { cp } else { git_dir.join(cp) }
+                            })
+                            .unwrap_or_else(|| git_dir.clone());
+                        return Some(GitContext {
+                            repo_root: cur,
+                            git_dir,
+                            common_dir,
+                        });
+                    }
+                }
+            }
+        }
+        if !cur.pop() {
+            break;
+        }
     }
+    None
+}
+
+fn run_git_status_z(repo_root: &Path) -> Option<Vec<u8>> {
+    let mut cmd = Command::new("git");
+    cmd.args(["--no-optional-locks", "status", "--porcelain=v1", "-z"])
+        .current_dir(repo_root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    match rx.recv_timeout(Duration::from_millis(1500)) {
+        Ok(buf) => {
+            if child.wait().ok()?.success() {
+                Some(buf)
+            } else {
+                None
+            }
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            None
+        }
+    }
+}
+
+fn bounded_walk_fingerprint(cwd: &Path) -> (String, u64) {
     let mut max_mtime: u64 = file_mtime_ms(cwd);
     let mut count: u64 = 0;
     let mut total_size: u64 = 0;
@@ -239,20 +326,6 @@ fn workspace_fingerprint(cwd: &Path) -> String {
         *h ^= v;
         *h = h.wrapping_mul(0x0100_0000_01b3);
     };
-
-    // Check .git/index & .git/HEAD explicitly
-    for git_rel in [".git/index", ".git/HEAD"] {
-        let p = cwd.join(git_rel);
-        if let Ok(m) = fs::metadata(&p) {
-            let mt = m.modified().ok().map(system_time_to_ms).unwrap_or(0);
-            if mt > max_mtime {
-                max_mtime = mt;
-            }
-            total_size = total_size.wrapping_add(m.len());
-            mix(&mut hash_mix, mt ^ m.len());
-            count += 1;
-        }
-    }
 
     let is_skip = |name: &str| {
         matches!(
@@ -309,7 +382,121 @@ fn workspace_fingerprint(cwd: &Path) -> String {
         }
     }
 
-    format!("{max_mtime}:{count}:{total_size}:{hash_mix:016x}")
+    (
+        format!("{max_mtime}:{count}:{total_size}:{hash_mix:016x}"),
+        max_mtime,
+    )
+}
+
+/// Accurate Git + linked worktree (`commondir`) + unstaged working-tree fingerprint on
+/// repeating commands (`normCmd == lastCommand`), with bounded-walk fallback for non-Git
+/// workspaces or when `git` CLI is unavailable.
+/// Returns `(fingerprint, max_mtime_ms)`.
+fn workspace_fingerprint(cwd: &Path) -> (String, u64) {
+    if !cwd.exists() {
+        return ("missing".to_string(), 0);
+    }
+
+    if let Some(git_ctx) = resolve_git_context(cwd) {
+        let mut max_mtime: u64 = file_mtime_ms(cwd);
+        let mut parts: Vec<String> = Vec::with_capacity(8);
+        let mut touch = |label: &str, p: &Path| {
+            if let Ok(m) = fs::metadata(p) {
+                let mt = m.modified().ok().map(system_time_to_ms).unwrap_or(0);
+                if mt > max_mtime {
+                    max_mtime = mt;
+                }
+                parts.push(format!("{label}:{mt}:{}", m.len()));
+            }
+        };
+        touch("idx", &git_ctx.git_dir.join("index"));
+        let head_path = git_ctx.git_dir.join("HEAD");
+        touch("head", &head_path);
+        touch("merge", &git_ctx.git_dir.join("MERGE_HEAD"));
+        touch("packed", &git_ctx.git_dir.join("packed-refs"));
+        let has_common = git_ctx.common_dir != git_ctx.git_dir;
+        if has_common {
+            touch("cpacked", &git_ctx.common_dir.join("packed-refs"));
+        }
+        if let Ok(head_txt) = fs::read_to_string(&head_path) {
+            if let Some(r) = head_txt.trim().strip_prefix("ref:") {
+                let ref_rel = r.trim();
+                if !ref_rel.is_empty() && !ref_rel.contains("..") {
+                    touch("ref", &git_ctx.git_dir.join(ref_rel));
+                    if has_common {
+                        touch("cref", &git_ctx.common_dir.join(ref_rel));
+                    }
+                }
+            }
+        }
+
+        if let Some(raw_status) = run_git_status_z(&git_ctx.repo_root) {
+            let mut wt_count: usize = 0;
+            let mut wt_hash: u64 = 0xcbf2_9ce4_8422_2325;
+            let mix_bytes = |h: &mut u64, bytes: &[u8]| {
+                for &b in bytes {
+                    *h ^= b as u64;
+                    *h = h.wrapping_mul(0x0100_0000_01b3);
+                }
+            };
+            let mix_u64 = |h: &mut u64, v: u64| {
+                *h ^= v;
+                *h = h.wrapping_mul(0x0100_0000_01b3);
+            };
+            let mut skip_next = false;
+            for tok in raw_status.split(|&b| b == 0) {
+                if tok.is_empty() {
+                    continue;
+                }
+                if skip_next {
+                    mix_bytes(&mut wt_hash, tok);
+                    skip_next = false;
+                    continue;
+                }
+                if wt_count >= MAX_FP_ENTRIES {
+                    mix_u64(&mut wt_hash, tok.len() as u64);
+                    wt_count += 1;
+                    continue;
+                }
+                if tok.len() < 4 {
+                    continue;
+                }
+                let x = tok[0];
+                let y = tok[1];
+                if x == b'R' || x == b'C' || y == b'R' || y == b'C' {
+                    skip_next = true;
+                }
+                mix_bytes(&mut wt_hash, tok);
+                let rel = String::from_utf8_lossy(&tok[3..]);
+                let full = git_ctx.repo_root.join(rel.as_ref());
+                if let Ok(m) = fs::metadata(&full) {
+                    let mt = m.modified().ok().map(system_time_to_ms).unwrap_or(0);
+                    if mt > max_mtime {
+                        max_mtime = mt;
+                    }
+                    mix_u64(&mut wt_hash, mt ^ m.len());
+                } else {
+                    mix_u64(&mut wt_hash, 0xDEAD_BEEF_CAFE_BABE);
+                }
+                wt_count += 1;
+            }
+            return (
+                format!("git|{}|{}|wt:{wt_count}:{wt_hash:016x}", max_mtime, parts.join("|")),
+                max_mtime,
+            );
+        }
+
+        let (walk_fp, walk_mtime) = bounded_walk_fingerprint(cwd);
+        if walk_mtime > max_mtime {
+            max_mtime = walk_mtime;
+        }
+        return (
+            format!("git|{}|{}|walk:{walk_fp}", max_mtime, parts.join("|")),
+            max_mtime,
+        );
+    }
+
+    bounded_walk_fingerprint(cwd)
 }
 
 fn check_read(state: &GuardState, req: &GuardCheckParams) -> EngineResult<GuardCheckOutput> {
@@ -501,17 +688,47 @@ fn check_command(state: &GuardState, req: &GuardCheckParams) -> EngineResult<Gua
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    let fp = workspace_fingerprint(&cwd);
 
     let state_path = PathBuf::from(&req.state_path);
     let mut sess = load_session(state, &state_path);
-    let unchanged = sess.last_command == norm_cmd && sess.last_workspace_fp == fp;
-    if unchanged {
-        sess.command_streak = sess.command_streak.saturating_add(1);
-    } else {
+    sess.turn_seq = sess.turn_seq.saturating_add(1);
+    let now_ms = system_time_to_ms(SystemTime::now());
+    let unchanged: bool;
+
+    if sess.last_command != norm_cmd {
+        // 0ms fast path on non-repeating commands when warn_threshold > 2
+        unchanged = false;
         sess.last_command = norm_cmd.clone();
-        sess.last_workspace_fp = fp;
+        sess.last_command_at_ms = now_ms;
         sess.command_streak = 1;
+        if warn_threshold <= 2 {
+            let (fp, _) = workspace_fingerprint(&cwd);
+            sess.last_workspace_fp = fp;
+        } else {
+            sess.last_workspace_fp.clear();
+        }
+    } else {
+        let (fp, max_mtime) = workspace_fingerprint(&cwd);
+        if sess.last_workspace_fp.is_empty() {
+            if max_mtime > sess.last_command_at_ms && sess.last_command_at_ms > 0 {
+                unchanged = false;
+                sess.command_streak = 1;
+            } else {
+                unchanged = true;
+                sess.command_streak = sess.command_streak.max(1).saturating_add(1);
+            }
+            sess.last_workspace_fp = fp;
+            sess.last_command_at_ms = now_ms;
+        } else if sess.last_workspace_fp == fp {
+            unchanged = true;
+            sess.command_streak = sess.command_streak.saturating_add(1);
+            sess.last_command_at_ms = now_ms;
+        } else {
+            unchanged = false;
+            sess.last_workspace_fp = fp;
+            sess.command_streak = 1;
+            sess.last_command_at_ms = now_ms;
+        }
     }
     let streak = sess.command_streak;
     save_session(state, &state_path, &sess);
@@ -661,5 +878,81 @@ mod tests {
         let c4 = check_command(&gs, &mk("npm test")).unwrap();
         assert_eq!(c4.action, "allow");
         assert_eq!(c4.count, 1);
+    }
+
+    #[test]
+    fn git_unstaged_subdir_edit_resets_loop_and_worktree_commondir_resolves() {
+        let dir = tempdir().unwrap();
+        let state_dir = tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let sub = repo.join("src").join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        let tracked = sub.join("lib.rs");
+        fs::write(&tracked, "pub fn a() -> i32 { 1 }\n").unwrap();
+
+        let run_git = |cwd: &Path, args: &[&str]| {
+            let status = Command::new("git")
+                .args(args)
+                .current_dir(cwd)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .expect("git must be installed");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&repo, &["init"]);
+        run_git(&repo, &["config", "user.email", "test@example.com"]);
+        run_git(&repo, &["config", "user.name", "Test"]);
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "init"]);
+
+        let state_file = state_dir.path().join("guard_state_git.json");
+        let gs = GuardState::new();
+        let mk = |cwd: &Path, cmd: &str| GuardCheckParams {
+            kind: "command".into(),
+            session_key: "s_git".into(),
+            state_path: state_file.to_string_lossy().into(),
+            file_path: None,
+            start_line: None,
+            end_line: None,
+            byte_offset: None,
+            stub_dir: None,
+            command: Some(cmd.into()),
+            cwd: Some(cwd.to_string_lossy().into()),
+            duplicate_read_window_turns: None,
+            command_overwrite: None,
+            loop_warn_threshold: Some(3),
+            hard_loop_limit: None,
+        };
+
+        // Run command twice -> streak 2
+        assert_eq!(check_command(&gs, &mk(&repo, "cargo test")).unwrap().action, "allow");
+        assert_eq!(check_command(&gs, &mk(&repo, "cargo test")).unwrap().action, "allow");
+
+        // Unstaged edit to tracked file in nested subdir -> MUST reset streak (no false-positive 3x warn!)
+        thread::sleep(Duration::from_millis(25));
+        fs::write(&tracked, "pub fn a() -> i32 { 2 }\n").unwrap();
+        let after_edit = check_command(&gs, &mk(&repo, "cargo test")).unwrap();
+        assert_eq!(after_edit.action, "allow");
+        assert_eq!(after_edit.count, 1);
+
+        // Two more runs without edits -> warns on 3rd
+        assert_eq!(check_command(&gs, &mk(&repo, "cargo test")).unwrap().action, "allow");
+        assert_eq!(check_command(&gs, &mk(&repo, "cargo test")).unwrap().action, "warn");
+
+        // Linked worktree resolves commondir != git_dir and detects unstaged edits in worktree
+        let wt = dir.path().join("wt1");
+        run_git(&repo, &["worktree", "add", "-b", "wt-branch", &wt.to_string_lossy()]);
+        let ctx = resolve_git_context(&wt).expect("worktree git context must resolve");
+        assert_ne!(ctx.git_dir, ctx.common_dir, "linked worktree must resolve separate commondir");
+        assert!(ctx.common_dir.join("refs").exists() || ctx.common_dir.join("packed-refs").exists());
+
+        let (fp1, _) = workspace_fingerprint(&wt);
+        assert!(fp1.contains("|cref:") || fp1.contains("|cpacked:"), "worktree fp must track commondir refs: {fp1}");
+        thread::sleep(Duration::from_millis(25));
+        fs::write(wt.join("src").join("nested").join("lib.rs"), "pub fn a() -> i32 { 99 }\n").unwrap();
+        let (fp2, _) = workspace_fingerprint(&wt);
+        assert_ne!(fp1, fp2, "worktree unstaged edit must change fingerprint");
     }
 }
