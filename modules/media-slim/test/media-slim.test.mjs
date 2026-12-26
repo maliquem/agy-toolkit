@@ -263,3 +263,120 @@ test('7. appendSavingsLog rotates atomically keeping last keepLines entries, rec
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('9. Regression: PreToolUse never replaces a PNG with a larger re-encoded file even when shrankDims is true', () => {
+  const tmp = makeTempDir('media-slim-png-nogrow-');
+  const cacheDir = path.join(tmp, 'cache');
+  process.env.MEDIA_SLIM_CACHE_DIR = cacheDir;
+  process.env.PLUGIN_DATA = path.join(tmp, 'data');
+  try {
+    // Solid-color 1600x900 PNG compresses to ~2-4 KB originally; Lanczos3 resizing to 1280x720
+    // produces equal or larger PNG bytes when re-encoded, so media-slim MUST keep the original.
+    const flatPng = path.join(tmp, 'ui_flat_1600x900.png');
+    execFileSync(FFMPEG, [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=0x1e2230:s=1600x900',
+      '-frames:v',
+      '1',
+      '-compression_level',
+      '9',
+      flatPng,
+    ]);
+    const origSize = fs.statSync(flatPng).size;
+    assert.deepEqual(probeImageDims(flatPng, '.png'), { width: 1600, height: 900 });
+
+    const out = processPreToolUse(
+      { toolCall: { name: 'read_file', args: { Path: flatPng } } },
+      {
+        enabled: true,
+        optimizeReadFileImages: true,
+        maxImageEdge: 1280,
+        minReadImageBytes: 1,
+        maxMediaBytes: 50 * 1024 * 1024,
+        ffmpegTimeoutMs: 10_000,
+        logSavings: false,
+      },
+    );
+    assert.equal(out.decision, 'allow');
+    if (out.overwrite?.Path) {
+      const newSize = fs.statSync(out.overwrite.Path).size;
+      assert.ok(newSize < origSize, `resized PNG (${newSize}B) must be strictly smaller than original (${origSize}B)`);
+    } else {
+      // Kept original and wrote .skip marker so subsequent calls skip re-encoding AND skip hashing/ledger I/O
+      const skipFiles = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((n) => n.endsWith('.skip')) : [];
+      assert.equal(skipFiles.length, 1);
+      const ledgerPath = path.join(cacheDir, 'recent-reads.json');
+      assert.equal(fs.existsSync(ledgerPath), false, 'skipped PNG must not hash or touch recent-reads.json');
+      const out2 = processPreToolUse(
+        { toolCall: { name: 'read_file', args: { Path: flatPng } } },
+        {
+          enabled: true,
+          optimizeReadFileImages: true,
+          maxImageEdge: 1280,
+          minReadImageBytes: 1,
+          maxMediaBytes: 50 * 1024 * 1024,
+          ffmpegTimeoutMs: 10_000,
+          logSavings: false,
+        },
+      );
+      assert.equal(out2.overwrite, undefined);
+      assert.equal(fs.existsSync(ledgerPath), false, '.skip fast-path must return before hashing/recording');
+    }
+  } finally {
+    delete process.env.MEDIA_SLIM_CACHE_DIR;
+    delete process.env.PLUGIN_DATA;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('8. Main-session large PNG read adds av_verify_visual hint, duplicate read avoids re-encode, subagent omits hint', () => {
+  const tmp = makeTempDir('media-slim-dup-');
+  const cacheDir = path.join(tmp, 'cache');
+  process.env.MEDIA_SLIM_CACHE_DIR = cacheDir;
+  process.env.PLUGIN_DATA = path.join(tmp, 'data');
+  try {
+    const bigPng = path.join(tmp, 'ui_capture.png');
+    execFileSync(FFMPEG, [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=s=1920x1080',
+      '-frames:v',
+      '1',
+      bigPng,
+    ]);
+
+    // 1st main-session read -> compresses + includes av_verify_visual / flash subagent hint
+    const r1 = processPreToolUse({ toolCall: { name: 'read_file', args: { Path: bigPng } } });
+    assert.ok(r1.overwrite?.Path);
+    assert.match(r1.reason || '', /av_verify_visual/);
+    assert.match(r1.reason || '', /flash/);
+
+    // 2nd main-session read -> duplicate detection hits cache without re-encoding
+    const r2 = processPreToolUse({ toolCall: { name: 'read_file', args: { Path: bigPng } } });
+    assert.equal(r2.overwrite?.Path, r1.overwrite.Path);
+    assert.match(r2.reason || '', /duplicada|2×/i);
+
+    // Subagent read -> compresses/caches cleanly WITHOUT nagging to delegate further
+    const subRes = processPreToolUse({
+      toolCall: { name: 'read_file', args: { Path: bigPng } },
+      isSubagent: true,
+    });
+    assert.equal(subRes.overwrite?.Path, r1.overwrite.Path);
+    assert.doesNotMatch(subRes.reason || '', /av_verify_visual/);
+  } finally {
+    delete process.env.MEDIA_SLIM_CACHE_DIR;
+    delete process.env.PLUGIN_DATA;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

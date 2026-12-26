@@ -516,19 +516,33 @@ export function classifyTask(input = {}) {
     hasCodeFileSignal ||
     hasAny(combined, [
       /\b(?:cargo|rustc|cmake|ninja|pytest|node\s+--test|npm\s+test|unit\s+tests?|testes?\s+unitarios?|corrig\w*\s+(?:o\s+|os\s+)?bugs?|fix\s+(?:the\s+)?bugs?)\b/,
+      /\b(?:build|wire|upgrade|integrat(?:e|ing)|integrar|construir|adicionar|add|create|criar|crie|scaffold|export|otimiz\w*|optimiz\w*|editar|edit|update|atualiz\w*|modify|modific\w*)\b/,
     ]);
+  const hasVisualRuleTexOrVis = hasAny(combined, [
+    /\b(?:tex_(?:missing_or_checkerboard|alpha_fringe_halo|stride_pitch_shear|seam_tiling_discontinuity|banding_or_blur_mismatch|[a-z0-9_]+)|vis_[a-z0-9_]+)\b/,
+  ]);
+  const hasVisualRuleUiOrFont = hasAny(combined, [
+    /\b(?:ui_(?:font_baseline_drift|spacing_kerning_anomaly|text_clipping_edge|low_contrast_legibility|element_alignment_overlap|dom_overflow|dom_clipped_text|dom_broken_image|dom_overlap|dom_font_fallback|[a-z0-9_]+)|font_[a-z0-9_]+)\b/,
+  ]);
+  const visualDefectFixIntent =
+    (hasVisualRuleTexOrVis || hasVisualRuleUiOrFont) &&
+    (writeIntent || hasAny(combined, [/\b(?:fix|corrig\w*|corrij\w*|patch|resolv\w*|ajust\w*|repair|remediat\w*)\b/]));
+
   const agyVisionQa =
     !agyVisionCodeEdit &&
+    !visualDefectFixIntent &&
     hasAny(combined, [
-      /\b(?:av_check_dump|av_check_l10n|av_plan_l10n|av_ocr_status|av_run_scene|av_run_batch|av_suite_status|av_diff_golden|av_promote_golden|av_build_gallery|insert_qa_vision)\b/,
-      /(?:--qa-dump|\b(?:qa|dumps?|l10n|golden|cenas?|scenes?)\b[\s\S]{0,40}\bagy-vision\b|\bagy-vision\b[\s\S]{0,40}\b(?:qa|dumps?|l10n|golden|ocr))\b/,
+      /\b(?:av_verify_visual|verify[-_]visual|av_check_dump|av_check_l10n|av_plan_l10n|av_ocr_status|av_run_scene|av_run_batch|av_suite_status|av_diff_golden|av_promote_golden|av_build_gallery|insert_qa_vision|diag_summary\.png)\b/,
+      /\b(?:visual\s+qa\s+inspector|contact\s+sheet|folha\s+de\s+contato|visual\s+verification|verificacao\s+visual)\b/,
+      /(?:--qa-dump|\b(?:qa|dumps?|l10n|golden|cenas?|scenes?)\b[\s\S]{0,40}\bagy-vision\b|\bagy-vision\b[\s\S]{0,40}\b(?:qa|dumps?|l10n|golden|ocr|verify|check|inspect))\b/,
     ]);
 
   const uiVisualCheck =
     agyVisionQa ||
-    hasAny(combined, [
-      /\b(fotografar|take\s+screenshots?|screenshots?|print\s+da\s+tela|agent-desktop|janela\s+escondida|hidden\s+window|alinhamento|check\s+alignment|overlapping|sobreposicao|texto\s+cortado|clipped\s+text|cut-?off\s+text|estado\s+vazio|empty\s+state|hover\/foco|hover\/focus|inspetor\s+(?:visual|telas|de\s+telas|cenas|\d+)|qa\s+visual|visual\s+(?:qa|verifier|check|audit|inspect(?:ion)?|verification|review)|auditor\s+visual|verificador\s+visual|verificacao\s+visual|conferencia\s+visual|telas\s+2d|2d\s+screens?|raw\s+vs\s+composto)\b/,
-    ]);
+    (!visualDefectFixIntent &&
+      hasAny(combined, [
+        /\b(fotografar|take\s+screenshots?|screenshots?|print\s+da\s+tela|agent-desktop|janela\s+escondida|hidden\s+window|alinhamento|check\s+alignment|overlapping|sobreposicao|texto\s+cortado|clipped\s+text|cut-?off\s+text|estado\s+vazio|empty\s+state|hover\/foco|hover\/focus|inspetor\s+(?:visual|telas|de\s+telas|cenas|\d+)|qa\s+visual|visual\s+(?:qa|verifier|check|audit|inspect(?:ion)?|verification|review)|auditor\s+visual|verificador\s+visual|verificacao\s+visual|conferencia\s+visual|telas\s+2d|2d\s+screens?|raw\s+vs\s+composto|diag_summary\.png|contact\s+sheet)\b/,
+      ]));
 
   const isoReinsert = hasAny(combined, [
     /\b(inserir-iso|ponteiro\s+(?:de\s+)?texto|text\s+pointers?|pointer\s+table|patch\s+(?:xdelta|ppf)|repack\s+iso|iso\s+reinsertion|reinsert\s+(?:text|translation))\b/,
@@ -588,6 +602,41 @@ export function classifyTask(input = {}) {
       agyVisionQa
         ? msg(lang, 'QA determinístico agy-vision (Helium Medium / flash)', 'deterministic agy-vision QA (Helium Medium / flash)')
         : msg(lang, 'verificação/inspeção visual (teto flash / Helium Medium)', 'visual inspection / UI QA (flash / Helium Medium cap)'),
+    );
+  }
+
+  // 3.5. Vision-Aware Defect-Fix Routing (TEX_*/VIS_* -> Neon High / Neon XHigh for recomp/Vulkan; UI_*/FONT_* -> Hydrogen High)
+  if (visualDefectFixIntent && hasVisualRuleTexOrVis) {
+    if (extremeSystems) {
+      score += 7;
+      floorTier = Math.max(floorTier, 4); // Neon XHigh
+      reasons.push(
+        msg(
+          lang,
+          'correção de defeito TEX_*/VIS_* em domínio recomp/Vulkan/GPU → Neon XHigh',
+          'TEX_*/VIS_* defect fix in recomp/Vulkan/GPU domain → Neon XHigh',
+        ),
+      );
+    } else {
+      score += 5;
+      floorTier = Math.max(floorTier, 3); // Neon High
+      reasons.push(
+        msg(
+          lang,
+          'correção de defeito de textura/visual (TEX_*/VIS_*) → Neon High',
+          'texture/visual defect fix (TEX_*/VIS_*) → Neon High',
+        ),
+      );
+    }
+  } else if (visualDefectFixIntent && hasVisualRuleUiOrFont && !extremeSystems) {
+    tier1Boost += 2;
+    floorTier = Math.max(floorTier, 1); // Hydrogen High
+    reasons.push(
+      msg(
+        lang,
+        'correção de defeito UI_*/FONT_* (layout/CSS/tipografia) → Hydrogen High',
+        'UI_*/FONT_* defect fix (layout/CSS/typography) → Hydrogen High',
+      ),
     );
   }
 

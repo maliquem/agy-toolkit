@@ -1446,3 +1446,209 @@ spawnSync(process.execPath, process.argv.slice(2), { stdio: 'inherit' });`);
   const solo = spawnSync(process.execPath, [lowered, fila, '--nome', 'prio', '--tipo', 'Medição', '--sozinho', '--', process.execPath, job], { encoding: 'utf8' });
   assert.equal(read(solo.stdout), PRIORITY_NORMAL, solo.stderr);
 });
+
+test('21. runVisualQaForCaptures attaches compact visualQa summary, respects visualQa=false, and fails open when binary absent', async () => {
+  const { extractAllFotoPathsFromSteps, runVisualQaForCaptures } = await import('../lib/runners.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-vqa-'));
+  try {
+    const png1 = path.join(tmp, 'a.png');
+    const png2 = path.join(tmp, 'b.png');
+    fs.writeFileSync(png1, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    fs.writeFileSync(png2, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+    assert.deepEqual(
+      extractAllFotoPathsFromSteps(['esperar 10', 'foto a.png', 'foto --modo hires b.png', 'foto a.png'], tmp),
+      [png1, png2],
+    );
+
+    // Opt-out returns null
+    assert.equal(await runVisualQaForCaptures([png1], { visualQa: false }), null);
+
+    // Missing binary fails open cleanly (null)
+    assert.equal(await runVisualQaForCaptures([png1], { binOverride: '' }), null);
+
+    // Mock agy-vision CLI returning compact JSON with defects
+    const mockJs = path.join(tmp, 'mock-av.cjs');
+    fs.writeFileSync(
+      mockJs,
+      `const fs = require('fs'), path = require('path');
+const outIdx = process.argv.indexOf('--out-dir');
+const outDir = outIdx >= 0 ? process.argv[outIdx + 1] : '';
+const diag = outDir ? path.join(outDir, 'diag_summary.png') : null;
+if (diag) fs.writeFileSync(diag, 'fake');
+console.log(JSON.stringify({
+  verdict: 'FIX_AND_RETRY',
+  passed: false,
+  defect_count: 2,
+  top_defects: [
+    { rule_id: 'UI_TEXT_CLIPPING_EDGE', severity: 'error', fix_hint: 'Increase container width' },
+    { rule_id: 'TEX_ALPHA_FRINGE_HALO', severity: 'warning', fix_hint: 'Premultiply RGB alpha' }
+  ],
+  diag_sheet: diag,
+  visual_inspector_model: 'flash'
+}));`,
+      'utf8',
+    );
+
+    const res = await runVisualQaForCaptures([png1, png2], {
+      binOverride: [process.execPath, mockJs],
+      outDir: path.join(tmp, 'out'),
+    });
+    assert.ok(res);
+    assert.equal(res.passed, false);
+    assert.equal(res.defectCount, 2);
+    assert.equal(res.verdict, 'FIX_AND_RETRY');
+    assert.equal(res.topDefects.length, 2);
+    assert.equal(res.topDefects[0].rule, 'UI_TEXT_CLIPPING_EDGE');
+    assert.ok(res.diagSheet && res.diagSheet.endsWith('diag_summary.png'));
+    assert.equal(res.recommendedModel, 'flash');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('22. buildAcceleratorEnv detects/injects sccache/ccache/lld-link safely and lightweight jobs use 200ms stagger', async () => {
+  const { buildAcceleratorEnv, detectBuildAccelerators } = await import('../lib/runners.mjs');
+  const { DEFAULT_LIGHT_ADMIT_STAGGER_MS } = await import('../lib/queue.mjs');
+
+  assert.equal(DEFAULT_LIGHT_ADMIT_STAGGER_MS, 200);
+
+  // Full accelerator injection when present & not overridden
+  const full = buildAcceleratorEnv({
+    command: 'cargo',
+    ambiente: 'auto',
+    baseEnv: {},
+    accelerators: { sccache: 'C:/bin/sccache.exe', ccache: 'C:/bin/ccache.exe', lldLink: 'C:/bin/lld-link.exe' },
+  });
+  assert.equal(full.env.RUSTC_WRAPPER, 'C:/bin/sccache.exe');
+  assert.equal(full.env.CMAKE_C_COMPILER_LAUNCHER, 'C:/bin/sccache.exe');
+  assert.equal(full.env.CMAKE_CXX_COMPILER_LAUNCHER, 'C:/bin/sccache.exe');
+  if (process.platform === 'win32') {
+    assert.equal(full.env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER, 'C:/bin/lld-link.exe');
+  }
+
+  // Fallback to ccache for CMake when sccache absent
+  const ccacheOnly = buildAcceleratorEnv({
+    command: 'cmake',
+    ambiente: 'recomp',
+    baseEnv: {},
+    accelerators: { sccache: '', ccache: 'C:/bin/ccache.exe', lldLink: '' },
+  });
+  assert.equal(ccacheOnly.env.RUSTC_WRAPPER, undefined);
+  assert.equal(ccacheOnly.env.CMAKE_C_COMPILER_LAUNCHER, 'C:/bin/ccache.exe');
+  assert.equal(ccacheOnly.env.CMAKE_CXX_COMPILER_LAUNCHER, 'C:/bin/ccache.exe');
+
+  // Never overwrites explicit user env vars & respects ambiente="nenhum"
+  const preserved = buildAcceleratorEnv({
+    command: 'cargo',
+    ambiente: 'auto',
+    baseEnv: { RUSTC_WRAPPER: 'custom-wrapper', CMAKE_C_COMPILER_LAUNCHER: 'my-cc' },
+    accelerators: { sccache: 'C:/bin/sccache.exe', ccache: '', lldLink: '' },
+  });
+  assert.equal(preserved.env.RUSTC_WRAPPER, undefined);
+  assert.equal(preserved.env.CMAKE_C_COMPILER_LAUNCHER, undefined);
+  assert.equal(preserved.env.CMAKE_CXX_COMPILER_LAUNCHER, 'C:/bin/sccache.exe');
+
+  const disabled = buildAcceleratorEnv({
+    command: 'cargo',
+    ambiente: 'nenhum',
+    baseEnv: {},
+    accelerators: { sccache: 'C:/bin/sccache.exe', ccache: 'C:/bin/ccache.exe', lldLink: 'C:/bin/lld-link.exe' },
+  });
+  assert.deepEqual(disabled, { env: {}, active: [] });
+
+  // Graceful no-op when nothing installed
+  const empty = buildAcceleratorEnv({
+    command: 'cargo',
+    ambiente: 'auto',
+    baseEnv: {},
+    accelerators: { sccache: '', ccache: '', lldLink: '' },
+  });
+  assert.deepEqual(empty, { env: {}, active: [] });
+
+  // Host detection returns structured object without throwing
+  const detected = detectBuildAccelerators({ bypassCache: true });
+  assert.equal(typeof detected.sccache, 'string');
+  assert.equal(typeof detected.ccache, 'string');
+  assert.equal(typeof detected.lldLink, 'string');
+});
+
+test('23. recomp-lab MCP server drains aborted build_and_test slot.release() on stdin EOF leaving zero orphan fichas', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-eof-s-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-lab-eof-f-'));
+  const child = spawn(process.execPath, ['bin/server.mjs'], {
+    cwd: PLUGIN_ROOT,
+    env: {
+      ...process.env,
+      RECOMP_LAB_SCRIPTS_DIR: emptyScripts,
+      FILA_BUILD_DIR: tmpFila,
+      AGY_TOOLKIT_DISABLE_ACTIVITY: '1',
+      RECOMP_LAB_ADMIT_STAGGER_MS: '0',
+      RECOMP_LAB_LIGHT_ADMIT_STAGGER_MS: '0',
+    },
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  try {
+    child.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'build_and_test',
+          arguments: {
+            cwd: PLUGIN_ROOT,
+            command: process.execPath,
+            args: ['-e', 'setTimeout(() => {}, 20000)'],
+            name: 'eof-drain-test',
+            ambiente: 'nenhum',
+            timeoutSec: 30,
+          },
+        },
+      }) + '\n',
+    );
+
+    // Wait until the queue slot ficha appears on disk
+    const fichasDir = path.join(tmpFila, 'fichas');
+    const deadline = Date.now() + 8000;
+    let sawFicha = false;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(fichasDir)) {
+        const files = fs.readdirSync(fichasDir).filter((n) => n.endsWith('.json'));
+        if (files.length > 0) {
+          sawFicha = true;
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(sawFicha, true, 'expected running build_and_test to create a queue ficha');
+
+    // Close stdin abruptly (MCP client disconnect) and wait for server exit
+    const exitCode = await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('server did not exit within 6s after stdin EOF')), 6000);
+      child.once('close', (code) => {
+        clearTimeout(t);
+        resolve(code);
+      });
+      child.stdin.end();
+    });
+    assert.equal(exitCode, 0);
+
+    // Zero orphan fichas must remain after server exits
+    const leftover = fs.existsSync(fichasDir)
+      ? fs.readdirSync(fichasDir).filter((n) => n.endsWith('.json'))
+      : [];
+    assert.deepEqual(leftover, [], `expected slot.release() to clean all fichas before exit, found: ${leftover}`);
+  } finally {
+    try {
+      child.kill();
+    } catch {
+      // ignore
+    }
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});

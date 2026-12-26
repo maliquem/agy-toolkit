@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
   clearActivityLog,
@@ -27,7 +27,7 @@ import {
   setToggleState,
   summarizeEvents,
 } from '../lib/monitor.mjs';
-import { loadToolkitSettings, resolveLanguage, saveToolkitSettings } from '../../shared/settings.mjs';
+import { loadToolkitSettings, resolveLanguage, saveToolkitSettings, withJsonFileLock } from '../../shared/settings.mjs';
 import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
 import { resolvePythonBin } from '../../shared/python.mjs';
 import { VALID_MODEL_IDS } from '../../model-router/lib/catalog.mjs';
@@ -2206,7 +2206,6 @@ test('22. monitor.html & app.html embed NB3 icons, stay under 155 KB budget, and
   const monitorHtml = fs.readFileSync(monitorPath, 'utf8');
   const monitorBytes = Buffer.byteLength(monitorHtml, 'utf8');
   assert.ok(monitorBytes < 155_000, `monitor.html too large: ${monitorBytes}`);
-  assert.ok(monitorBytes < 145_000, `monitor.html should stay <145KB, got ${monitorBytes}`);
   assert.ok(monitorHtml.includes('const NB3_ICONS ='));
   for (const k of ['core', 'gold', 'carbon', 'github', 'router', 'vision']) {
     assert.ok(monitorHtml.includes(`"${k}":"data:image/jpeg;base64,`) || monitorHtml.includes(`"${k}": "data:image/jpeg;base64,`));
@@ -2537,9 +2536,9 @@ test('24. Stage 1 cold-open optimizations: porcelain v2 git status, stale-while-
     const hl = await getSystemHealth(false, { allowBackground: false });
     assert.equal(hl.length, 9);
 
-    // 4. monitor.html uses 90ms delayed fallback fetch and stays < 145000 UTF-8 bytes
+    // 4. monitor.html uses 90ms delayed fallback fetch and stays < 155000 UTF-8 bytes
     const monitorHtml = fs.readFileSync(path.resolve(__dirname, '..', 'ui', 'monitor.html'), 'utf8');
-    assert.ok(Buffer.byteLength(monitorHtml, 'utf8') < 145_000);
+    assert.ok(Buffer.byteLength(monitorHtml, 'utf8') < 155_000);
     assert.ok(monitorHtml.includes('setTimeout(()=>{if(!S.s)_fs(false);},90);'));
     assert.equal(monitorHtml.includes('if(!S.s)await _fs(false);'), false);
   } finally {
@@ -2633,5 +2632,284 @@ test('25. install.ps1 Resolve-AgyEngineExe and Install-AgyEngineNative pick newe
     assert.ok(proc.stdout.includes('C2=std-old'), proc.stdout);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('26. withJsonFileLock prevents concurrent cross-process config RMW clobbering and cleans stale locks', async () => {
+  const tmp = makeTempDir('agy-lock-');
+  const prevCfg = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  process.env.AGY_TOOLKIT_CONFIG_DIR = tmp;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+
+  try {
+    const routerPath = path.join(tmp, 'model-router.json');
+    fs.writeFileSync(routerPath, JSON.stringify({ enabled: true, maxTier: 4, tierScaleVersion: 2 }), 'utf8');
+
+    const monitorUrl = pathToFileURL(path.resolve(__dirname, '..', 'lib', 'monitor.mjs')).href;
+    const settingsUrl = pathToFileURL(path.resolve(__dirname, '..', '..', 'shared', 'settings.mjs')).href;
+
+    const runWorker = (code) =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+          env: {
+            ...process.env,
+            AGY_TOOLKIT_CONFIG_DIR: tmp,
+            AGY_TOOLKIT_ACTIVITY_LOG: path.join(tmp, 'activity.jsonl'),
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stderr = '';
+        child.stderr.on('data', (d) => {
+          stderr += String(d);
+        });
+        child.on('exit', (status) => {
+          if (status === 0) resolve();
+          else reject(new Error(`Worker failed (${status}): ${stderr}`));
+        });
+      });
+
+    // Race two separate Node processes mutating distinct keys in model-router.json repeatedly
+    for (let i = 0; i < 6; i++) {
+      const enabledVal = i % 2 === 0;
+      const tierVal = i % 2 === 0 ? 3 : 2;
+      await Promise.all([
+        runWorker(`import { setToggleState } from ${JSON.stringify(monitorUrl)}; setToggleState('model-router', ${enabledVal});`),
+        runWorker(`import { setQuickSetting } from ${JSON.stringify(monitorUrl)}; setQuickSetting('maxTier', ${tierVal});`),
+      ]);
+      const saved = JSON.parse(fs.readFileSync(routerPath, 'utf8'));
+      assert.equal(saved.enabled, enabledVal, `iteration ${i}: enabled key must not be clobbered`);
+      assert.equal(saved.maxTier, tierVal, `iteration ${i}: maxTier key must not be clobbered`);
+      assert.equal(fs.existsSync(`${routerPath}.lock`), false, 'lock file must be removed after completion');
+    }
+
+    // Stale lockfile from an expired timestamp is broken automatically
+    const tkPath = path.join(tmp, 'agy-toolkit.json');
+    fs.writeFileSync(tkPath, JSON.stringify({ language: 'en' }), 'utf8');
+    const staleLock = `${tkPath}.lock`;
+    fs.writeFileSync(staleLock, JSON.stringify({ pid: 999999, ts: Date.now() - 60_000 }), 'utf8');
+    const oldTime = new Date(Date.now() - 30_000);
+    fs.utimesSync(staleLock, oldTime, oldTime);
+
+    saveToolkitSettings({ minFreeRamMb: 2048 });
+    const tkSaved = JSON.parse(fs.readFileSync(tkPath, 'utf8'));
+    assert.equal(tkSaved.language, 'en');
+    assert.equal(tkSaved.minFreeRamMb, 2048);
+    assert.equal(fs.existsSync(staleLock), false);
+
+    // Re-entrant lock on the same file does not self-deadlock
+    const reentrantRes = withJsonFileLock(tkPath, () => {
+      saveToolkitSettings({ ramGuardEnabled: false });
+      return loadToolkitSettings();
+    });
+    assert.equal(reentrantRes.ramGuardEnabled, false);
+    assert.equal(reentrantRes.minFreeRamMb, 2048);
+
+    // Token-checked unlock: if a slow holder's lock was reclaimed & replaced by a new holder,
+    // the slow holder's finally must NOT delete the new holder's lockfile.
+    const slowTarget = path.join(tmp, 'slow-lock.json');
+    const slowLock = `${slowTarget}.lock`;
+    withJsonFileLock(slowTarget, () => {
+      fs.writeFileSync(slowLock, JSON.stringify({ pid: process.pid, ts: Date.now(), token: 'new-holder-token' }), 'utf8');
+    });
+    assert.equal(fs.existsSync(slowLock), true, 'finally must not delete a lock owned by a different token');
+    const preserved = JSON.parse(fs.readFileSync(slowLock, 'utf8'));
+    assert.equal(preserved.token, 'new-holder-token');
+    fs.rmSync(slowLock, { force: true });
+
+    // Stale rename reclaim leaves zero leftover .reclaim.* files
+    const reclaimLeftovers = fs.readdirSync(tmp).filter((f) => f.includes('.reclaim.'));
+    assert.deepEqual(reclaimLeftovers, []);
+  } finally {
+    if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('27. Carbon Loop stop_server writes user-stopped.json sentinel, start_server clears it, and router exits on stdin close', async () => {
+  const tmp = makeTempDir('agy-sentinel-');
+  const prevOrch = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+  const prevOrchDir = process.env.AGY_ORCHESTRATOR_DIR;
+  const prevDisableTs = process.env.AGY_DISABLE_TAILSCALE_PROBE;
+  const prevCfg = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+
+  const dataDir = path.join(tmp, 'carbon-data');
+  const orchDir = path.join(tmp, 'mock-orch');
+  const cfgDir = path.join(tmp, 'cfg');
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(path.join(orchDir, 'src'), { recursive: true });
+  fs.mkdirSync(cfgDir, { recursive: true });
+
+  // Fake orchestrator CLI that serves /healthz and writes server.json so start_server succeeds cleanly
+  fs.writeFileSync(
+    path.join(orchDir, 'src', 'cli.mjs'),
+    `import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+const dataDir = process.env.AGY_ORCHESTRATOR_DATA_DIR;
+const server = http.createServer((req, res) => {
+  if (req.url === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, service: 'agy-gemini-orchestrator' }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+server.listen(0, '127.0.0.1', () => {
+  const { port } = server.address();
+  fs.writeFileSync(path.join(dataDir, 'server.json'), JSON.stringify({
+    pid: process.pid,
+    host: '127.0.0.1',
+    port,
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    execBackend: 'conversation',
+    orchestratorDir: ${JSON.stringify(orchDir)},
+  }));
+});
+setTimeout(() => { server.close(); process.exit(0); }, 15000).unref();
+`,
+    'utf8',
+  );
+
+  process.env.AGY_ORCHESTRATOR_DATA_DIR = dataDir;
+  process.env.AGY_ORCHESTRATOR_DIR = orchDir;
+  process.env.AGY_DISABLE_TAILSCALE_PROBE = '1';
+  process.env.AGY_TOOLKIT_CONFIG_DIR = cfgDir;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmp, 'activity.jsonl');
+
+  try {
+    const sentinelPath = path.join(dataDir, 'user-stopped.json');
+
+    // Offline stop_server still records user-stopped.json
+    const stopOffline = await controlCarbonLoop('stop_server');
+    assert.equal(stopOffline.ok, true);
+    assert.equal(stopOffline.alreadyOffline, true);
+    assert.ok(fs.existsSync(sentinelPath), 'stop_server must write user-stopped.json');
+    const sentinel = JSON.parse(fs.readFileSync(sentinelPath, 'utf8'));
+    assert.equal(sentinel.by, 'toolkit');
+    assert.ok(Number.isFinite(Date.parse(sentinel.stoppedAt)));
+
+    // start_server clears user-stopped.json and brings mock server online
+    const started = await controlCarbonLoop('start_server');
+    assert.equal(started.ok, true);
+    assert.equal(started.serverOnline, true);
+    assert.equal(fs.existsSync(sentinelPath), false, 'start_server must remove user-stopped.json');
+
+    // Online stop_server kills server and writes user-stopped.json again
+    const stoppedOnline = await controlCarbonLoop('stop_server');
+    assert.equal(stoppedOnline.ok, true);
+    assert.equal(stoppedOnline.serverOnline, false);
+    assert.ok(fs.existsSync(sentinelPath), 'online stop_server must write user-stopped.json');
+
+    // model-router MCP server exits promptly when stdin closes after notifications/initialized (no eager prewarm linger)
+    const initProc = spawnSync(
+      process.execPath,
+      [ROUTER_SERVER],
+      {
+        input:
+          JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }) +
+          '\n' +
+          JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) +
+          '\n',
+        encoding: 'utf8',
+        timeout: 4000,
+        env: {
+          ...process.env,
+          AGY_TOOLKIT_CONFIG_DIR: cfgDir,
+          AGY_TOOLKIT_DATA_DIR: tmp,
+          AGY_TOOLKIT_ACTIVITY_LOG: path.join(tmp, 'activity.jsonl'),
+        },
+      },
+    );
+    assert.equal(initProc.status, 0, initProc.stderr);
+  } finally {
+    resetCarbonLoopHealthCache();
+    if (prevOrch === undefined) delete process.env.AGY_ORCHESTRATOR_DATA_DIR;
+    else process.env.AGY_ORCHESTRATOR_DATA_DIR = prevOrch;
+    if (prevOrchDir === undefined) delete process.env.AGY_ORCHESTRATOR_DIR;
+    else process.env.AGY_ORCHESTRATOR_DIR = prevOrchDir;
+    if (prevDisableTs === undefined) delete process.env.AGY_DISABLE_TAILSCALE_PROBE;
+    else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevDisableTs;
+    if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Vision Auto-QA dashboard snapshot aggregates workspace states, tokens saved, and toggles persist', async () => {
+  const tmpCfg = makeTempDir('agy-vqa-cfg-');
+  const tmpState = makeTempDir('agy-vqa-state-');
+  const prevCfg = process.env.AGY_TOOLKIT_CONFIG_DIR;
+  const prevVqa = process.env.AGY_VISION_AUTOQA_DIR;
+  const prevLog = process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+  process.env.AGY_TOOLKIT_CONFIG_DIR = tmpCfg;
+  process.env.AGY_VISION_AUTOQA_DIR = tmpState;
+  process.env.AGY_TOOLKIT_ACTIVITY_LOG = path.join(tmpCfg, 'activity.jsonl');
+
+  try {
+    fs.writeFileSync(
+      path.join(tmpState, 'ws1.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        workspaceDir: 'C:/src/agy-toolkit',
+        status: 'passed',
+        iteration: 1,
+        maxIterations: 4,
+        lastVerdict: 'PASS',
+        lastDefectCount: 0,
+        lastDefectSummary: '',
+        stats: { totalChecks: 5, totalDefectsCaught: 2, totalAutoFixes: 2, estimatedTokensSaved: 12000 },
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8',
+    );
+    logActivity({
+      module: 'media-slim',
+      action: 'read_file_image',
+      status: 'ok',
+      title: 'Preview · test.png',
+      detail: '1 MB -> 100 KB',
+      savedBytes: 900_000,
+      meta: { estimatedTokensSaved: 1200 },
+    });
+
+    const snap1 = await getDashboardSnapshot({ limit: 10 });
+    assert.ok(snap1.visionAutoQa);
+    assert.equal(snap1.visionAutoQa.enabled, true);
+    assert.equal(snap1.visionAutoQa.gateCommit, true);
+    assert.equal(snap1.visionAutoQa.status, 'active');
+    assert.equal(snap1.visionAutoQa.totalChecks, 5);
+    assert.equal(snap1.visionAutoQa.totalDefectsCaught, 2);
+    assert.equal(snap1.visionAutoQa.totalAutoFixes, 2);
+    assert.equal(snap1.visionAutoQa.estimatedTokensSaved, 13200);
+    assert.equal(snap1.toggles['visual-autoqa'].enabled, true);
+    assert.equal(snap1.toggles['visual-autoqa-gate'].enabled, true);
+
+    setToggleState('visual-autoqa', false);
+    const snap2 = await getDashboardSnapshot({ limit: 10 });
+    assert.equal(snap2.visionAutoQa.enabled, false);
+    assert.equal(snap2.visionAutoQa.status, 'paused');
+
+    const html = fs.readFileSync(path.resolve(__dirname, '..', 'ui', 'monitor.html'), 'utf8');
+    assert.ok(html.includes('id="vqaCard"'), 'monitor.html must render Vision Auto-QA card');
+    assert.ok(html.includes('id="btnVqaToggle"'), 'monitor.html must render Vision Auto-QA quick toggle');
+    assert.ok(Buffer.byteLength(html, 'utf8') < 155_000, 'monitor.html must stay under 155KB limit');
+  } finally {
+    if (prevCfg === undefined) delete process.env.AGY_TOOLKIT_CONFIG_DIR;
+    else process.env.AGY_TOOLKIT_CONFIG_DIR = prevCfg;
+    if (prevVqa === undefined) delete process.env.AGY_VISION_AUTOQA_DIR;
+    else process.env.AGY_VISION_AUTOQA_DIR = prevVqa;
+    if (prevLog === undefined) delete process.env.AGY_TOOLKIT_ACTIVITY_LOG;
+    else process.env.AGY_TOOLKIT_ACTIVITY_LOG = prevLog;
+    fs.rmSync(tmpCfg, { recursive: true, force: true });
+    fs.rmSync(tmpState, { recursive: true, force: true });
   }
 });

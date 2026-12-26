@@ -326,6 +326,120 @@ export function replaceFileAtomic(tmpPath, targetPath) {
   return false;
 }
 
+export function isSubagentPayload(payload = {}) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (payload.isSubagent === true || payload.subagent === true) return true;
+  if (typeof payload.parentConversationId === 'string' && payload.parentConversationId.trim()) return true;
+  if (typeof payload.transcriptPath === 'string' && /[\\/]subagents[\\/]/i.test(payload.transcriptPath)) return true;
+  if (typeof payload.agentName === 'string' && /^(?:research|self|browser|image-generator|subagent)/i.test(payload.agentName.trim())) return true;
+  return false;
+}
+
+export function estimateImageTokensSaved(beforeBytes, afterBytes) {
+  const diff = Math.max(0, Number(beforeBytes || 0) - Number(afterBytes || 0));
+  if (diff <= 0) return 0;
+  // Conservative multimodal token estimate (~1 token per 750 bytes of raw PNG/JPG payload delta)
+  return Math.max(10, Math.round(diff / 750));
+}
+
+export function computeImageContentHash(filePath, st) {
+  const size = st?.size ?? 0;
+  const maxHashBytes = 16 * 1024 * 1024;
+  try {
+    if (size > 0 && size <= maxHashBytes) {
+      return crypto.createHash('sha1').update(fs.readFileSync(filePath)).digest('hex').slice(0, 24);
+    }
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const head = Buffer.allocUnsafe(65536);
+      const n = fs.readSync(fd, head, 0, head.length, 0);
+      return crypto
+        .createHash('sha1')
+        .update(head.subarray(0, n))
+        .update(`|${size}|${Math.trunc(st?.mtimeMs || 0)}`)
+        .digest('hex')
+        .slice(0, 24);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return crypto
+      .createHash('sha1')
+      .update(`${filePath}|${size}|${Math.trunc(st?.mtimeMs || 0)}`)
+      .digest('hex')
+      .slice(0, 24);
+  }
+}
+
+export function makeImageMetaKey(filePath, st) {
+  const canonical = process.platform === 'win32' ? path.resolve(filePath).toLowerCase() : path.resolve(filePath);
+  return crypto
+    .createHash('sha1')
+    .update(`${canonical}|${st?.size ?? 0}|${Math.trunc(st?.mtimeMs || 0)}`)
+    .digest('hex')
+    .slice(0, 24);
+}
+
+export function recordRecentImageRead(
+  contentHash,
+  filePath,
+  { windowMs = 10 * 60 * 1000, now = Date.now(), metaKey = '' } = {},
+) {
+  const ledgerPath = path.join(getImageCacheDir(), 'recent-reads.json');
+  let entries = {};
+  try {
+    if (fs.existsSync(ledgerPath)) {
+      const parsed = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+      if (parsed && typeof parsed === 'object') entries = parsed;
+    }
+  } catch {
+    entries = {};
+  }
+  const cutoff = now - windowMs;
+  for (const [k, v] of Object.entries(entries)) {
+    if (!v || Number(v.lastReadAt || 0) < cutoff) delete entries[k];
+  }
+
+  let resolvedKey = contentHash || '';
+  if (!resolvedKey && metaKey) {
+    // O(1) metadata-key match avoids re-reading multi-MB image bytes on cache hits
+    if (entries[metaKey]) {
+      resolvedKey = metaKey;
+    } else {
+      for (const [k, v] of Object.entries(entries)) {
+        if (v && v.metaKey === metaKey) {
+          resolvedKey = k;
+          break;
+        }
+      }
+      if (!resolvedKey) resolvedKey = metaKey;
+    }
+  }
+  if (!resolvedKey) {
+    resolvedKey = makeImageMetaKey(filePath, null);
+  }
+
+  const prev = entries[resolvedKey];
+  const isDuplicate = Boolean(prev && Number(prev.lastReadAt || 0) >= cutoff);
+  const next = {
+    count: isDuplicate ? Number(prev.count || 1) + 1 : 1,
+    firstReadAt: isDuplicate ? Number(prev.firstReadAt || now) : now,
+    lastReadAt: now,
+    file: path.basename(String(filePath || '')),
+    ...(metaKey ? { metaKey } : prev?.metaKey ? { metaKey: prev.metaKey } : {}),
+  };
+  entries[resolvedKey] = next;
+  try {
+    fs.mkdirSync(path.dirname(ledgerPath), { recursive: true });
+    const tmp = `${ledgerPath}.${process.pid}.${now}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(entries), 'utf8');
+    replaceFileAtomic(tmp, ledgerPath);
+  } catch {
+    // best-effort duplicate tracking
+  }
+  return { isDuplicate, ...next };
+}
+
 export function makeCachePath(filePath, st, maxEdge, outExt) {
   const canonical = process.platform === 'win32' ? path.resolve(filePath).toLowerCase() : path.resolve(filePath);
   const hash = crypto

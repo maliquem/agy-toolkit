@@ -16,7 +16,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "read_file|view_file|invoke_subagent|run_command|swarm",
+        "matcher": "read_file|view_file|invoke_subagent|run_command|swarm|edit_file|write_file|replace_file_content|multi_replace_file_content|av_verify_visual|av_capture_html|av_check_dump|av_check_l10n|av_run_scene",
         "hooks": [
           {
             "type": "command",

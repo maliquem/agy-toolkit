@@ -7,6 +7,7 @@ import { acquireQueueSlot, getFilaDir, inferJobWeightAndType, isPerfMeasurementJ
 import { spawnWithJobPriority } from '../../shared/priority.mjs';
 import { resolvePowerShellBin } from '../../shared/ps_resolve.mjs';
 import { resolveAgyEngineBin, tryCallEngineSync } from '../../shared/agy-engine-client.mjs';
+import { resolveAgyVisionBin } from '../../shared/agy-vision-launcher.mjs';
 
 export { getFilaDir };
 
@@ -15,6 +16,109 @@ export function getScriptsDir() {
 }
 
 const BUNDLED_DIR = path.join(import.meta.dirname, '..', 'scripts');
+
+let cachedAccelerators = null;
+
+function findExecutableOnPathOrCandidates(exeBase, extraDirs = []) {
+  const exeName = process.platform === 'win32' && !/\.exe$/i.test(exeBase) ? `${exeBase}.exe` : exeBase;
+  const pathDirs = String(process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of [...pathDirs, ...extraDirs]) {
+    if (!dir) continue;
+    const cand = path.join(dir, exeName);
+    try {
+      if (fs.statSync(cand).isFile()) return cand;
+    } catch {
+      // absent
+    }
+  }
+  return '';
+}
+
+/**
+ * Detects installed compiler/linker accelerators (`sccache`, `ccache`, `lld-link`) on PATH
+ * or known local toolchain directories without spawning any subprocesses.
+ */
+export function detectBuildAccelerators({ bypassCache = false, extraDirs = null } = {}) {
+  if (!bypassCache && !extraDirs && cachedAccelerators) return cachedAccelerators;
+  const home = os.homedir();
+  const localApp = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const defaultExtraDirs =
+    Array.isArray(extraDirs)
+      ? extraDirs
+      : process.platform === 'win32'
+        ? [
+            path.join(home, '.cargo', 'bin'),
+            path.join(localApp, 'Microsoft', 'WinGet', 'Links'),
+            path.join(home, '.local', 'share', 'retcomm', 'toolchains', 'cmake-clang-v1', 'latest', 'bin'),
+            path.join(localApp, 'Programs', 'LLVM', 'bin'),
+          ]
+        : [path.join(home, '.cargo', 'bin'), path.join(home, '.local', 'bin'), '/usr/local/bin'];
+
+  const found = {
+    sccache: findExecutableOnPathOrCandidates('sccache', defaultExtraDirs),
+    ccache: findExecutableOnPathOrCandidates('ccache', defaultExtraDirs),
+    lldLink: findExecutableOnPathOrCandidates(process.platform === 'win32' ? 'lld-link' : 'lld', defaultExtraDirs),
+  };
+  if (!extraDirs) cachedAccelerators = found;
+  return found;
+}
+
+/**
+ * Returns additive compiler/linker accelerator environment variables for `ambiente !== 'nenhum'`.
+ * Never overwrites explicitly configured environment variables; graceful no-op if nothing is installed.
+ */
+export function buildAcceleratorEnv({ command = '', ambiente = 'auto', baseEnv = process.env, accelerators = null } = {}) {
+  const amb = String(ambiente ?? 'auto').trim().toLowerCase();
+  if (amb === 'nenhum' || amb === 'none' || process.env.RECOMP_LAB_DISABLE_ACCEL === '1') {
+    return { env: {}, active: [] };
+  }
+  const acc = accelerators || detectBuildAccelerators();
+  const cmdBase = path.basename(String(command || '').trim()).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/i, '');
+  const isRust = cmdBase === 'cargo' || cmdBase === 'rustc' || amb === 'cargo' || amb === 'auto' || amb === 'recomp';
+  const isCmake =
+    cmdBase === 'cmake' ||
+    cmdBase === 'ninja' ||
+    cmdBase === 'ctest' ||
+    cmdBase === 'meson' ||
+    amb === 'recomp' ||
+    amb === 'msvc' ||
+    amb === 'auto';
+
+  const env = {};
+  const active = [];
+
+  if (isRust && acc.sccache && !baseEnv.RUSTC_WRAPPER) {
+    env.RUSTC_WRAPPER = acc.sccache;
+    active.push('sccache:rustc');
+  }
+
+  const ccLauncher = acc.sccache || acc.ccache;
+  if (isCmake && ccLauncher) {
+    const label = acc.sccache ? 'sccache:cmake' : 'ccache:cmake';
+    let added = false;
+    if (!baseEnv.CMAKE_C_COMPILER_LAUNCHER) {
+      env.CMAKE_C_COMPILER_LAUNCHER = ccLauncher;
+      added = true;
+    }
+    if (!baseEnv.CMAKE_CXX_COMPILER_LAUNCHER) {
+      env.CMAKE_CXX_COMPILER_LAUNCHER = ccLauncher;
+      added = true;
+    }
+    if (added) active.push(label);
+  }
+
+  if (
+    process.platform === 'win32' &&
+    isRust &&
+    acc.lldLink &&
+    !baseEnv.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+  ) {
+    env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = acc.lldLink;
+    active.push('lld-link:msvc');
+  }
+
+  return { env, active };
+}
 
 function hasUserScriptOverride(name) {
   const scriptsDir = path.resolve(getScriptsDir());
@@ -297,13 +401,20 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
         CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || '2',
         CMAKE_BUILD_PARALLEL_LEVEL: process.env.CMAKE_BUILD_PARALLEL_LEVEL || '2',
       }
-    : undefined;
+    : {};
+  const accel = buildAcceleratorEnv({
+    command: cmd,
+    ambiente: queueOpts.ambiente ?? 'auto',
+    baseEnv: process.env,
+  });
+  const mergedEnv = { ...accel.env, ...throttleEnv };
+  const effectiveEnv = Object.keys(mergedEnv).length > 0 ? mergedEnv : undefined;
 
   let run;
   try {
     run = await runSpawnAsync(cmd, cmdArgs, {
       cwd,
-      env: throttleEnv,
+      env: effectiveEnv,
       perf: isPerfMeasurementJob({ sozinho: queueOpts.sozinho, tipo: queueOpts.tipo, cmd: fullCmd }),
       timeout: timeoutMs,
       signal: runtimeOpts.signal,
@@ -334,6 +445,7 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
     viaFila: false,
     queueMode: 'builtin',
     ramThrottled: Boolean(slot.ramThrottled),
+    ...(accel.active.length > 0 ? { accelerators: accel.active } : {}),
     totalLines: parsed.totalLines,
     logPath,
     errors,
@@ -354,6 +466,7 @@ export async function buildAndTest(args = {}, runtimeOpts = {}) {
   if (!fs.existsSync(getFilaScript())) {
     return runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, {
       name: args.name || path.basename(cwd),
+      ambiente: args.ambiente ?? 'auto',
       peso: args.peso,
       tipo: args.tipo,
       gpu: args.gpu,
@@ -408,16 +521,166 @@ export async function buildAndTest(args = {}, runtimeOpts = {}) {
 }
 
 export function extractFotoPathFromSteps(steps, cwd) {
-  if (!Array.isArray(steps)) return '';
+  const all = extractAllFotoPathsFromSteps(steps, cwd);
+  return all.length > 0 ? all[0] : '';
+}
+
+export function extractAllFotoPathsFromSteps(steps, cwd) {
+  if (!Array.isArray(steps)) return [];
+  const out = [];
+  const seen = new Set();
   for (const raw of steps) {
     const s = String(raw || '').trim();
     if (!/^foto\b/i.test(s)) continue;
     // Strip leading `foto` and optional `--modo <val>`
     const stripped = s.replace(/^foto\s+/i, '').replace(/--modo(?:=|\s+)\S+\s*/gi, '').trim();
     const m = stripped.match(/^"([^"]+)"|^'([^']+)'|^(.+)$/);
-    if (m) return path.resolve(cwd, m[1] || m[2] || m[3]);
+    if (m) {
+      const resolved = path.resolve(cwd, m[1] || m[2] || m[3]);
+      const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(resolved);
+      }
+    }
   }
-  return '';
+  return out;
+}
+
+function parseVisualQaOutput(rawStdout, outDir) {
+  const text = String(rawStdout || '').trim();
+  if (!text) return null;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // Fallback: extract last JSON object block if CLI printed log lines before JSON
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        parsed = JSON.parse(text.slice(start, end + 1));
+      } catch {
+        parsed = null;
+      }
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const rawDefects = Array.isArray(parsed.top_defects)
+    ? parsed.top_defects
+    : Array.isArray(parsed.topDefects)
+      ? parsed.topDefects
+      : Array.isArray(parsed.defects)
+        ? parsed.defects
+        : Array.isArray(parsed.findings)
+          ? parsed.findings.filter((f) => f && f.passed !== true)
+          : [];
+
+  const defectCount = Number.isFinite(Number(parsed.defect_count ?? parsed.defectCount))
+    ? Number(parsed.defect_count ?? parsed.defectCount)
+    : rawDefects.length;
+  const verdict = String(parsed.verdict || (defectCount === 0 ? 'PASS' : 'FIX_AND_RETRY')).toUpperCase();
+  const passed =
+    typeof parsed.passed === 'boolean'
+      ? parsed.passed
+      : verdict === 'PASS' || defectCount === 0;
+
+  const topDefects = rawDefects.slice(0, 5).map((d) => {
+    if (typeof d === 'string') return { rule: d.slice(0, 64) };
+    const item = {
+      rule: String(d.rule_id || d.ruleId || d.rule || 'UNKNOWN').slice(0, 64),
+    };
+    if (d.severity) item.severity = String(d.severity);
+    if (d.fix_hint || d.fixHint || d.hint) item.hint = String(d.fix_hint || d.fixHint || d.hint).slice(0, 120);
+    if (d.worst_bbox_px || d.bbox) item.bbox = d.worst_bbox_px || d.bbox;
+    return item;
+  });
+
+  const rawDiag = parsed.diag_sheet || parsed.diagSheet || parsed.contact_sheet || parsed.contactSheet || null;
+  const diagSheet = rawDiag
+    ? String(rawDiag)
+    : outDir && fs.existsSync(path.join(outDir, 'diag_summary.png'))
+      ? path.join(outDir, 'diag_summary.png')
+      : null;
+
+  const recommendedModel = String(
+    parsed.recommended_model ||
+      parsed.recommendedModel ||
+      parsed.fix_model ||
+      (diagSheet ? parsed.visual_inspector_model || 'flash' : '') ||
+      '',
+  ) || null;
+
+  return {
+    passed,
+    defectCount,
+    verdict,
+    topDefects,
+    diagSheet,
+    recommendedModel,
+  };
+}
+
+/**
+ * Runs `agy-vision verify-visual` on captured smoke-test PNGs using BelowNormal priority.
+ * Fail-open: returns null if disabled, no PNGs exist, or binary is absent.
+ */
+export async function runVisualQaForCaptures(capturePaths, opts = {}) {
+  if (opts.visualQa === false) return null;
+  const pngs = (Array.isArray(capturePaths) ? capturePaths : [capturePaths])
+    .filter(Boolean)
+    .map((p) => String(p))
+    .filter((p) => /\.png$/i.test(p) && fs.existsSync(p));
+  if (pngs.length === 0) return null;
+
+  let bin = '';
+  let prefixArgs = [];
+  if (Array.isArray(opts.binOverride)) {
+    bin = String(opts.binOverride[0] || '');
+    prefixArgs = opts.binOverride.slice(1).map(String);
+  } else {
+    bin = opts.binOverride !== undefined ? String(opts.binOverride || '') : resolveAgyVisionBin();
+  }
+  if (!bin) return null;
+
+  const profile = String(opts.profile || 'auto').trim() || 'auto';
+  const outDir = opts.outDir || path.join(os.tmpdir(), `recomp-vqa-${crypto.randomUUID().slice(0, 8)}`);
+  const timeoutMs = Math.max(1000, Number(opts.timeoutMs) || 25_000);
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const cliArgs = [...prefixArgs, 'verify-visual', '--profile', profile, '--out-dir', outDir];
+  for (const p of pngs) cliArgs.push('--targets', p);
+
+  const run = await runSpawnAsync(bin, cliArgs, {
+    cwd: opts.cwd || path.dirname(pngs[0]),
+    timeout: timeoutMs,
+    perf: false, // BelowNormal priority guaranteed
+  });
+
+  const parsed = parseVisualQaOutput(run.stdout, outDir);
+  if (parsed) return parsed;
+
+  if (run.timedOut) {
+    return {
+      passed: null,
+      skipped: true,
+      defectCount: 0,
+      verdict: 'TIMEOUT',
+      topDefects: [],
+      diagSheet: null,
+      recommendedModel: null,
+    };
+  }
+  return {
+    passed: null,
+    skipped: true,
+    defectCount: 0,
+    verdict: 'UNAVAILABLE',
+    topDefects: [],
+    diagSheet: null,
+    recommendedModel: null,
+  };
 }
 
 export function buildGameSmokeArgs(args = {}, { checkExists = false } = {}) {
@@ -520,12 +783,15 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
   }
 
   const tail = [run.stdout, run.stderr].filter(Boolean).join('\n').trim().split(/\r?\n/).slice(-20);
+  const stepFotoPaths = extractAllFotoPathsFromSteps(args.steps, cwd);
   const capturePath = args.capturePng
     ? path.resolve(cwd, String(args.capturePng))
-    : extractFotoPathFromSteps(args.steps, cwd);
+    : stepFotoPaths[0] || '';
+  const allCapturePaths = [...new Set([...(capturePath ? [capturePath] : []), ...stepFotoPaths])];
 
   let goldenCompare = null;
   let previewPath = null;
+  let visualQa = null;
   const captureExists = Boolean(capturePath && fs.existsSync(capturePath));
   const useNativeImage = Boolean(resolveNativeLabEngine('imagem.py'));
 
@@ -599,6 +865,16 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
     };
   }
 
+  if (args.visualQa !== false && allCapturePaths.some((p) => /\.png$/i.test(p) && fs.existsSync(p))) {
+    visualQa = await runVisualQaForCaptures(allCapturePaths, {
+      cwd,
+      visualQa: args.visualQa,
+      profile: args.visualQaProfile || 'auto',
+      timeoutMs: Number(args.visualQaTimeoutMs) || 25_000,
+      binOverride: args._agyVisionBinOverride,
+    });
+  }
+
   return {
     ok: run.ok && (goldenCompare === null || goldenCompare.passed),
     exitCode: run.exitCode,
@@ -609,6 +885,7 @@ export async function gameSmoke(args = {}, runtimeOpts = {}) {
     capturePath: captureExists ? capturePath : null,
     previewPath,
     goldenCompare,
+    visualQa,
     outputTail: tail,
   };
 }

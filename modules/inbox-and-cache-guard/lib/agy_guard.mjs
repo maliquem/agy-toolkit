@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import { decodeFilaCmdB64, readJsonSafe } from './cache_guard.mjs';
 import { logActivity } from '../../shared/activity.mjs';
 import { isEngineWorkerActive, tryCallEngineSync } from '../../shared/agy-engine-client.mjs';
 import { readJsonObjSafe } from '../../shared/settings.mjs';
+import { checkVisualCommitGate } from '../../vision-autoqa/hooks/autoqa.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,8 +41,9 @@ const NON_TEXT_EXTS = new Set([
 const BYPASS_PROMPT_RE = /\[(?:no-guard|force-read)\]/i;
 const MAX_STUB_FILES = 64;
 const MAX_STATE_FILES = 32;
-const MAX_FP_DEPTH = 8;
-const MAX_FP_ENTRIES = 4_000;
+const MAX_FP_DEPTH = 6;
+const MAX_FP_ENTRIES = 512;
+const PRUNE_EVERY_N_TURNS = 16;
 const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 
 function isDisabledByEnv() {
@@ -128,7 +131,7 @@ function pruneDirByPrefix(dir, prefix, suffix, maxKeep) {
   }
 }
 
-function writeGuardStateAtomic(filePath, obj) {
+function writeGuardStateAtomic(filePath, obj, { shouldPrune = false } = {}) {
   try {
     const dir = path.dirname(filePath);
     fs.mkdirSync(dir, { recursive: true });
@@ -152,17 +155,54 @@ function writeGuardStateAtomic(filePath, obj) {
         // ignore
       }
     }
-    pruneDirByPrefix(dir, 'guard_state_', '.json', MAX_STATE_FILES);
+    if (shouldPrune) {
+      pruneDirByPrefix(dir, 'guard_state_', '.json', MAX_STATE_FILES);
+    }
   } catch {
     // non-fatal
   }
 }
 
-/**
- * Recursive workspace mtime/size fingerprint covering up to depth 8 + `.git/index`.
- */
-function workspaceFingerprintJs(cwd) {
-  if (!cwd || !fs.existsSync(cwd)) return 'missing';
+function resolveGitContextJs(cwd) {
+  let cur = cwd;
+  for (let i = 0; i < 16; i++) {
+    const dotGit = path.join(cur, '.git');
+    try {
+      const st = fs.statSync(dotGit);
+      if (st.isDirectory()) {
+        return { repoRoot: cur, gitDir: dotGit, commonDir: dotGit };
+      }
+      if (st.isFile()) {
+        const raw = fs.readFileSync(dotGit, 'utf8');
+        const m = raw.match(/^gitdir:\s*(.+)$/im);
+        if (m) {
+          const target = m[1].trim();
+          const gitDir = path.isAbsolute(target) ? path.resolve(target) : path.resolve(cur, target);
+          let commonDir = gitDir;
+          try {
+            const cdRaw = fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8');
+            const cdLine = cdRaw.split(/\r?\n/).find((l) => l.trim());
+            if (cdLine) {
+              const rel = cdLine.trim();
+              commonDir = path.isAbsolute(rel) ? path.resolve(rel) : path.resolve(gitDir, rel);
+            }
+          } catch {
+            // standard submodule or standalone gitdir without commondir
+          }
+          return { repoRoot: cur, gitDir, commonDir };
+        }
+      }
+    } catch {
+      // keep walking up
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
+function boundedWalkFingerprintJs(cwd) {
   let maxMtime = 0;
   let count = 0;
   let totalSize = 0;
@@ -189,8 +229,6 @@ function workspaceFingerprintJs(cwd) {
     }
   };
   touchStat(cwd);
-  touchStat(path.join(cwd, '.git', 'index'));
-  touchStat(path.join(cwd, '.git', 'HEAD'));
 
   const isSkip = (name) =>
     name === '.git' ||
@@ -225,7 +263,126 @@ function workspaceFingerprintJs(cwd) {
       }
     }
   }
-  return `${maxMtime}:${count}:${totalSize}:${hashMix.toString(16)}`;
+  return { fp: `${maxMtime}:${count}:${totalSize}:${hashMix.toString(16)}`, maxMtime };
+}
+
+/**
+ * Accurate Git + linked worktree (`commondir`) + unstaged working-tree fingerprint on
+ * repeating commands, with a bounded walk fallback for non-Git directories or when
+ * `git` CLI is unavailable.
+ * Returns `{ fp, maxMtime }`.
+ */
+function workspaceFingerprintJs(cwd) {
+  if (!cwd || !fs.existsSync(cwd)) return { fp: 'missing', maxMtime: 0 };
+
+  const gitCtx = resolveGitContextJs(cwd);
+  if (gitCtx) {
+    let maxMtime = 0;
+    const parts = [];
+    const touch = (label, p) => {
+      try {
+        const st = fs.statSync(p);
+        const mt = Math.floor(st.mtimeMs);
+        if (mt > maxMtime) maxMtime = mt;
+        parts.push(`${label}:${mt}:${st.size}`);
+      } catch {
+        // absent
+      }
+    };
+    touch('cwd', cwd);
+    touch('idx', path.join(gitCtx.gitDir, 'index'));
+    const headPath = path.join(gitCtx.gitDir, 'HEAD');
+    touch('head', headPath);
+    touch('merge', path.join(gitCtx.gitDir, 'MERGE_HEAD'));
+    touch('packed', path.join(gitCtx.gitDir, 'packed-refs'));
+    const hasCommon = gitCtx.commonDir !== gitCtx.gitDir;
+    if (hasCommon) {
+      touch('cpacked', path.join(gitCtx.commonDir, 'packed-refs'));
+    }
+    try {
+      const headTxt = fs.readFileSync(headPath, 'utf8').trim();
+      if (headTxt.startsWith('ref:')) {
+        const refRel = headTxt.slice(4).trim();
+        if (refRel && !refRel.includes('..')) {
+          touch('ref', path.join(gitCtx.gitDir, refRel));
+          if (hasCommon) {
+            touch('cref', path.join(gitCtx.commonDir, refRel));
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const rawStatus = execFileSync(
+        'git',
+        ['--no-optional-locks', 'status', '--porcelain=v1', '-z'],
+        {
+          cwd: gitCtx.repoRoot,
+          timeout: 1200,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        },
+      );
+      let wtCount = 0;
+      let wtHash = 2166136261 >>> 0;
+      const mixU32 = (v) => {
+        wtHash ^= v >>> 0;
+        wtHash = Math.imul(wtHash, 16777619) >>> 0;
+      };
+      const mixStr = (s) => {
+        for (let i = 0; i < s.length; i++) {
+          wtHash ^= s.charCodeAt(i);
+          wtHash = Math.imul(wtHash, 16777619) >>> 0;
+        }
+      };
+      const tokens = rawStatus.toString('utf8').split('\0');
+      let skipNext = false;
+      for (const tok of tokens) {
+        if (!tok) continue;
+        if (skipNext) {
+          mixStr(tok);
+          skipNext = false;
+          continue;
+        }
+        if (wtCount >= MAX_FP_ENTRIES) {
+          mixU32(tok.length);
+          wtCount += 1;
+          continue;
+        }
+        if (tok.length < 4) continue;
+        const x = tok[0];
+        const y = tok[1];
+        if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
+          skipNext = true;
+        }
+        mixStr(tok);
+        const rel = tok.slice(3);
+        const full = path.join(gitCtx.repoRoot, rel);
+        try {
+          const st = fs.statSync(full);
+          const mt = Math.floor(st.mtimeMs);
+          if (mt > maxMtime) maxMtime = mt;
+          mixU32((mt ^ st.size) >>> 0);
+        } catch {
+          mixU32(0xdeadbeef);
+        }
+        wtCount += 1;
+      }
+      return {
+        fp: `git|${maxMtime}|${parts.join('|')}|wt:${wtCount}:${wtHash.toString(16)}`,
+        maxMtime,
+      };
+    } catch {
+      const walk = boundedWalkFingerprintJs(cwd);
+      if (walk.maxMtime > maxMtime) maxMtime = walk.maxMtime;
+      return { fp: `git|${maxMtime}|${parts.join('|')}|walk:${walk.fp}`, maxMtime };
+    }
+  }
+
+  return boundedWalkFingerprintJs(cwd);
 }
 
 function directGuardRead(params) {
@@ -267,7 +424,7 @@ function directGuardRead(params) {
   } else {
     sess.reads[readKey] = { size, mtimeMs, count: 1, lastTurn: curTurn };
   }
-  writeGuardStateAtomic(params.statePath, sess);
+  writeGuardStateAtomic(params.statePath, sess, { shouldPrune: curTurn % PRUNE_EVERY_N_TURNS === 0 });
 
   if (!unchanged || newCount <= 1) {
     return { action: 'allow', count: newCount, unchanged: false, fileSize: size };
@@ -319,14 +476,51 @@ function directGuardCommand(params) {
   const normCmd = String(params.command || '').replace(/\s+/g, ' ').trim();
   if (!normCmd) return { action: 'allow', count: 0, unchanged: false };
   const warnThreshold = Math.max(2, Number(params.loopWarnThreshold) || 3);
-  const fp = workspaceFingerprintJs(params.cwd);
   const sess = readJsonSafe(params.statePath) || { turnSeq: 0, reads: {} };
-  const unchanged = sess.lastCommand === normCmd && sess.lastWorkspaceFp === fp;
-  const streak = unchanged ? (Number(sess.commandStreak) || 1) + 1 : 1;
-  sess.lastCommand = normCmd;
-  sess.lastWorkspaceFp = fp;
-  sess.commandStreak = streak;
-  writeGuardStateAtomic(params.statePath, sess);
+  sess.turnSeq = (Number(sess.turnSeq) || 0) + 1;
+  const nowMs = Date.now();
+  let unchanged = false;
+  let streak = 1;
+
+  if (sess.lastCommand !== normCmd) {
+    // 0ms fast path: skip workspace fingerprinting completely on non-repeating commands
+    sess.lastCommand = normCmd;
+    sess.lastCommandAtMs = nowMs;
+    sess.commandStreak = 1;
+    if (warnThreshold <= 2) {
+      sess.lastWorkspaceFp = workspaceFingerprintJs(params.cwd).fp;
+    } else {
+      sess.lastWorkspaceFp = '';
+    }
+    streak = 1;
+  } else {
+    const { fp, maxMtime } = workspaceFingerprintJs(params.cwd);
+    if (!sess.lastWorkspaceFp) {
+      const prevAt = Number(sess.lastCommandAtMs) || 0;
+      if (prevAt > 0 && maxMtime > prevAt) {
+        unchanged = false;
+        streak = 1;
+      } else {
+        unchanged = true;
+        streak = Math.max(1, Number(sess.commandStreak) || 1) + 1;
+      }
+      sess.lastWorkspaceFp = fp;
+      sess.lastCommandAtMs = nowMs;
+      sess.commandStreak = streak;
+    } else if (sess.lastWorkspaceFp === fp) {
+      unchanged = true;
+      streak = (Number(sess.commandStreak) || 1) + 1;
+      sess.lastCommandAtMs = nowMs;
+      sess.commandStreak = streak;
+    } else {
+      unchanged = false;
+      streak = 1;
+      sess.lastWorkspaceFp = fp;
+      sess.lastCommandAtMs = nowMs;
+      sess.commandStreak = 1;
+    }
+  }
+  writeGuardStateAtomic(params.statePath, sess, { shouldPrune: sess.turnSeq % PRUNE_EVERY_N_TURNS === 0 });
 
   if (streak >= warnThreshold) {
     return {
@@ -465,18 +659,28 @@ export function processAgyGuardRead(payload = {}, options = {}) {
  */
 export function processAgyGuardCommand(payload = {}, options = {}) {
   const allow = { decision: 'allow' };
-  const config = options.config || loadGuardConfig();
-  if (isGuardBypassed(payload, config)) return allow;
-
-  const sessionKey = resolveSessionKey(payload);
-  if (!sessionKey) return allow;
-
   const rawCmd = String(payload?.toolCall?.args?.CommandLine || '').trim();
   if (!rawCmd) return allow;
 
   const decoded = decodeFilaCmdB64(rawCmd);
   const effectiveCmd = (decoded || rawCmd).replace(/\s+/g, ' ').trim();
   if (!effectiveCmd) return allow;
+
+  // Visual Auto-QA commit/push gate runs per-workspace (does not require a sessionKey)
+  try {
+    const gateRes = checkVisualCommitGate(payload, effectiveCmd, options.visionOptions || {});
+    if (gateRes && gateRes.decision && gateRes.decision !== 'allow') {
+      return gateRes;
+    }
+  } catch {
+    // Fail open on visual commit gate errors
+  }
+
+  const config = options.config || loadGuardConfig();
+  if (isGuardBypassed(payload, config)) return allow;
+
+  const sessionKey = resolveSessionKey(payload);
+  if (!sessionKey) return allow;
 
   const cwd = path.resolve(String(payload.cwd || process.cwd()));
   const statePath = options.statePath || getGuardStatePath(sessionKey);

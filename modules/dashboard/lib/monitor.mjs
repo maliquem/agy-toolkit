@@ -24,6 +24,7 @@ import {
   resolveLanguage,
   saveToolkitSettings,
   stripBom,
+  withJsonFileLock,
   writeJsonAtomic,
 } from '../../shared/settings.mjs';
 import { resolvePythonBin } from '../../shared/python.mjs';
@@ -134,6 +135,26 @@ export const TOGGLE_SPECS = Object.freeze({
     label: 'Visual QA Loop',
     desc: 'Ativa verificação visual fechada (agy-vision + inspeção PNG) em UI/gráficos.',
     descEn: 'Enables closed-loop visual QA (agy-vision + PNG inspection) for UI/graphics.',
+  },
+  'visual-autoqa': {
+    store: 'toolkit',
+    file: 'agy-toolkit.json',
+    key: 'visualAutoQa',
+    defaultVal: true,
+    category: 'quality',
+    label: 'Vision Auto-QA',
+    desc: 'Detecta edições visuais e aciona agy-vision verify-visual automaticamente.',
+    descEn: 'Detects visual edits and triggers agy-vision verify-visual automatically.',
+  },
+  'visual-autoqa-gate': {
+    store: 'toolkit',
+    file: 'agy-toolkit.json',
+    key: 'visualAutoQaGateCommit',
+    defaultVal: true,
+    category: 'quality',
+    label: 'Visual Commit Gate',
+    desc: 'Bloqueia git commit enquanto houver mudanças visuais pendentes ou com defeitos.',
+    descEn: 'Guards git commit while visual changes are unverified or failing QA.',
   },
   'auto-clean-carbon': {
     store: 'carbon',
@@ -268,19 +289,24 @@ export function setToggleState(target, enabled) {
     if (target === 'repo-brain') {
       saveCarbonLoopConfig({ enableRepoBrain: enabled, enablePreFlightPack: enabled });
     } else if (target === 'auto-clean-carbon') {
-      const prev = loadCarbonLoopConfig();
-      const nextPolicy = enabled
-        ? (prev.autoCleanPolicy === 'manual' ? 'immediate' : prev.autoCleanPolicy)
-        : 'manual';
-      saveCarbonLoopConfig({ autoCleanCompleted: enabled, autoCleanPolicy: nextPolicy });
+      const carbonCfgPath = path.join(getCarbonLoopDir(), 'config.json');
+      withJsonFileLock(carbonCfgPath, () => {
+        const prev = loadCarbonLoopConfig();
+        const nextPolicy = enabled
+          ? (prev.autoCleanPolicy === 'manual' ? 'immediate' : prev.autoCleanPolicy)
+          : 'manual';
+        saveCarbonLoopConfig({ autoCleanCompleted: enabled, autoCleanPolicy: nextPolicy });
+      });
     } else {
       saveCarbonLoopConfig({ [spec.key]: enabled });
     }
   } else {
     const cfgPath = path.join(getConfigDir(), spec.file);
-    const current = readJsonObjStrictForWrite(cfgPath);
-    current[spec.key] = enabled;
-    writeJsonAtomic(cfgPath, current);
+    withJsonFileLock(cfgPath, () => {
+      const current = readJsonObjStrictForWrite(cfgPath);
+      current[spec.key] = enabled;
+      writeJsonAtomic(cfgPath, current);
+    });
   }
 
   const lang = resolveLanguage();
@@ -447,19 +473,21 @@ export function setQuickSetting(key, rawValue) {
     saveToolkitSettings({ [spec.key]: cleanVal });
   } else {
     const cfgPath = path.join(getConfigDir(), spec.file);
-    const current = readJsonObjStrictForWrite(cfgPath);
-    const prevVal = current[spec.key];
-    current[spec.key] = cleanVal;
-    if (key === 'maxTier') {
-      current.tierScaleVersion = 2;
-    }
-    // Keep longCmdMinTokens aligned with cacheWarnTokens when it wasn't customized independently
-    if (key === 'cacheWarnTokens') {
-      if (current.longCmdMinTokens === undefined || current.longCmdMinTokens === prevVal || current.longCmdMinTokens === CACHE_DEFAULTS.longCmdMinTokens) {
-        current.longCmdMinTokens = cleanVal;
+    withJsonFileLock(cfgPath, () => {
+      const current = readJsonObjStrictForWrite(cfgPath);
+      const prevVal = current[spec.key];
+      current[spec.key] = cleanVal;
+      if (key === 'maxTier') {
+        current.tierScaleVersion = 2;
       }
-    }
-    writeJsonAtomic(cfgPath, current);
+      // Keep longCmdMinTokens aligned with cacheWarnTokens when it wasn't customized independently
+      if (key === 'cacheWarnTokens') {
+        if (current.longCmdMinTokens === undefined || current.longCmdMinTokens === prevVal || current.longCmdMinTokens === CACHE_DEFAULTS.longCmdMinTokens) {
+          current.longCmdMinTokens = cleanVal;
+        }
+      }
+      writeJsonAtomic(cfgPath, current);
+    });
   }
 
   logActivity({
@@ -1214,6 +1242,89 @@ export function summarizeEvents(allEvents = []) {
   };
 }
 
+export function getVisionAutoQaDir() {
+  return process.env.AGY_VISION_AUTOQA_DIR || path.join(os.homedir(), '.gemini', 'cache', 'agy-toolkit', 'vision-autoqa');
+}
+
+export function getVisionAutoQaSnapshot(allEvents = [], toggles = null) {
+  const effectiveToggles = toggles || getToggleStates();
+  const enabled = Boolean(effectiveToggles['visual-autoqa']?.enabled ?? true);
+  const gateCommit = Boolean(effectiveToggles['visual-autoqa-gate']?.enabled ?? true);
+  const dir = getVisionAutoQaDir();
+
+  let totalChecks = 0;
+  let totalDefectsCaught = 0;
+  let totalAutoFixes = 0;
+  let estimatedTokensSaved = 0;
+  let workspaces = 0;
+  let dirtyCount = 0;
+  let failedCount = 0;
+  let passedCount = 0;
+  let latest = null;
+  let latestTs = 0;
+
+  try {
+    if (fs.existsSync(dir)) {
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith('.json') || name === 'last-verify.json') continue;
+        const data = readJsonObjSafe(path.join(dir, name));
+        if (!data || typeof data !== 'object' || !data.status) continue;
+        workspaces += 1;
+        const st = String(data.status || 'clean');
+        if (st === 'dirty' || st === 'verifying') dirtyCount += 1;
+        else if (st === 'failed') failedCount += 1;
+        else if (st === 'passed') passedCount += 1;
+
+        const stats = data.stats && typeof data.stats === 'object' ? data.stats : {};
+        totalChecks += Math.max(0, Number(stats.totalChecks || 0));
+        totalDefectsCaught += Math.max(0, Number(stats.totalDefectsCaught || 0));
+        totalAutoFixes += Math.max(0, Number(stats.totalAutoFixes || 0));
+        estimatedTokensSaved += Math.max(0, Number(stats.estimatedTokensSaved || 0));
+
+        const ts = Date.parse(data.updatedAt || data.lastVerifiedAt || data.lastDirtyAt || '') || 0;
+        if (!latest || ts >= latestTs) {
+          latestTs = ts;
+          latest = {
+            status: st,
+            workspace: data.workspaceDir ? path.basename(String(data.workspaceDir)) : '',
+            iteration: Math.max(0, Number(data.iteration || 0)),
+            maxIterations: Math.max(1, Number(data.maxIterations || 4)),
+            lastVerdict: data.lastVerdict || null,
+            lastDefectCount: Math.max(0, Number(data.lastDefectCount || 0)),
+            lastDefectSummary: String(data.lastDefectSummary || '').slice(0, 120),
+          };
+        }
+      }
+    }
+  } catch {
+    // Best-effort dashboard telemetry read
+  }
+
+  // Include multimodal token savings logged by media-slim in activity.jsonl
+  if (Array.isArray(allEvents)) {
+    for (const ev of allEvents) {
+      if (ev && ev.module === 'media-slim') {
+        estimatedTokensSaved += Math.max(0, Number(ev.meta?.estimatedTokensSaved || 0));
+      }
+    }
+  }
+
+  return {
+    enabled,
+    gateCommit,
+    status: enabled ? 'active' : 'paused',
+    totalChecks,
+    totalDefectsCaught,
+    totalAutoFixes,
+    estimatedTokensSaved,
+    workspaces,
+    dirtyCount,
+    failedCount,
+    passedCount,
+    latest,
+  };
+}
+
 export async function getDashboardSnapshot({
   moduleFilter = 'all',
   limit = 120,
@@ -1307,6 +1418,9 @@ export async function getDashboardSnapshot({
   const queueRamPct = sysMetrics?.ramPct ?? queue.ramPct ?? null;
   const queueThresholds = queue.thresholds || resolveResourceThresholds();
 
+  const effectiveToggles = togglesOverride || getToggleStates();
+  const visionAutoQa = getVisionAutoQaSnapshot(allEvents, effectiveToggles);
+
   return {
     updatedAt: new Date().toISOString(),
     fromLegacy,
@@ -1317,7 +1431,8 @@ export async function getDashboardSnapshot({
     filteredTotal,
     summary: summarizeEvents(allEvents),
     events,
-    toggles: togglesOverride || getToggleStates(),
+    toggles: effectiveToggles,
+    visionAutoQa,
     settings: getQuickSettings(),
     onboarding: getOnboardingInfo(health, toolkitSettings, resolvedLang),
     queue: {
@@ -1477,34 +1592,42 @@ export async function runDashboardAction(action, opts = {}) {
     if (!p) {
       throw new Error(`Unknown preset: ${String(opts.preset)} (expected campanha10x, recomp_qa, or prototipo).`);
     }
-    // Pre-validate all three config files before mutating any to avoid partial preset writes
-    readJsonObjStrictForWrite(getToolkitSettingsPath());
-    readJsonObjStrictForWrite(path.join(getCarbonLoopDir(), 'config.json'));
+    const toolkitPath = getToolkitSettingsPath();
+    const carbonCfgPath = path.join(getCarbonLoopDir(), 'config.json');
     const routerPath = path.join(getConfigDir(), 'model-router.json');
-    const routerCur = readJsonObjStrictForWrite(routerPath);
-    routerCur.enabled = true;
-    routerCur.maxTier = p.maxTier;
-    routerCur.tierScaleVersion = 2;
+    withJsonFileLock(toolkitPath, () =>
+      withJsonFileLock(carbonCfgPath, () =>
+        withJsonFileLock(routerPath, () => {
+          // Pre-validate all three config files before mutating any to avoid partial preset writes
+          readJsonObjStrictForWrite(toolkitPath);
+          readJsonObjStrictForWrite(carbonCfgPath);
+          const routerCur = readJsonObjStrictForWrite(routerPath);
+          routerCur.enabled = true;
+          routerCur.maxTier = p.maxTier;
+          routerCur.tierScaleVersion = 2;
 
-    saveToolkitSettings({
-      goldQuality: p.goldQuality,
-      goldQualityMode: p.goldQualityMode,
-      ramGuardEnabled: p.ramGuardEnabled,
-      minFreeRamMb: p.minFreeRamMb,
-    });
-    saveCarbonLoopConfig({
-      goldQuality: p.goldQuality,
-      goldQualityMode: p.goldQualityMode,
-      autoAnalise: p.autoAnalise,
-      autoEvidenceGate: p.autoEvidenceGate,
-      enableVisualQaLoop: p.enableVisualQaLoop,
-      enableRepoBrain: p.enableRepoBrain,
-      enablePreFlightPack: p.enablePreFlightPack,
-      autoCleanCompleted: p.autoCleanCompleted,
-      autoCleanPolicy: p.autoCleanPolicy,
-      deleteCompletedConversations: p.deleteCompletedConversations,
-    });
-    writeJsonAtomic(routerPath, routerCur);
+          saveToolkitSettings({
+            goldQuality: p.goldQuality,
+            goldQualityMode: p.goldQualityMode,
+            ramGuardEnabled: p.ramGuardEnabled,
+            minFreeRamMb: p.minFreeRamMb,
+          });
+          saveCarbonLoopConfig({
+            goldQuality: p.goldQuality,
+            goldQualityMode: p.goldQualityMode,
+            autoAnalise: p.autoAnalise,
+            autoEvidenceGate: p.autoEvidenceGate,
+            enableVisualQaLoop: p.enableVisualQaLoop,
+            enableRepoBrain: p.enableRepoBrain,
+            enablePreFlightPack: p.enablePreFlightPack,
+            autoCleanCompleted: p.autoCleanCompleted,
+            autoCleanPolicy: p.autoCleanPolicy,
+            deleteCompletedConversations: p.deleteCompletedConversations,
+          });
+          writeJsonAtomic(routerPath, routerCur);
+        }),
+      ),
+    );
 
     logActivity({
       module: 'toolkit',
@@ -1524,9 +1647,11 @@ export async function runDashboardAction(action, opts = {}) {
   }
   if (action === 'reset_quota_fallback') {
     const routerPath = path.join(getConfigDir(), 'model-router.json');
-    const routerCur = readJsonObjStrictForWrite(routerPath);
-    routerCur.claudeQuotaExhausted = false;
-    writeJsonAtomic(routerPath, routerCur);
+    withJsonFileLock(routerPath, () => {
+      const routerCur = readJsonObjStrictForWrite(routerPath);
+      routerCur.claudeQuotaExhausted = false;
+      writeJsonAtomic(routerPath, routerCur);
+    });
     logActivity({
       module: 'model-router',
       action: 'reset_quota_fallback',

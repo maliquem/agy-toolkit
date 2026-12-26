@@ -8,6 +8,7 @@ import { publishLsBridgeFromEnv } from '../ls_bridge.mjs';
 import { lowerAgentHosts } from '../priority.mjs';
 import { loadToolkitSettings } from '../settings.mjs';
 import { tryCallEngineSync } from '../agy-engine-client.mjs';
+import { getVisionAutoQaSessionLine } from '../../vision-autoqa/hooks/autoqa.mjs';
 
 const MAX_STDIN_BYTES = 256 * 1024;
 const DEFAULT_MAX_BYTES = 1500;
@@ -296,6 +297,101 @@ export function truncateUtf8(text, maxBytes = DEFAULT_MAX_BYTES) {
   return out + suffix;
 }
 
+function resolveMemoryDirFast() {
+  const envDir = String(process.env.AGY_MEMORY_DIR || '').trim();
+  if (envDir) return envDir;
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    return path.join(process.env.LOCALAPPDATA, 'agy-toolkit', 'memory');
+  }
+  return path.join(os.homedir(), '.local', 'share', 'agy-toolkit', 'memory');
+}
+
+/**
+ * Pure-Node <1 ms reader for the `<4 KB` `checkpoints.json` sidecar maintained by `agy-engine`.
+ * Returns `{ hit: true, line }` when sidecar exists (even if no recent topic for this repo),
+ * or `{ hit: false }` when sidecar is absent so the caller can fall back to `agy-engine`.
+ */
+export function readCheckpointFactsFast(workspaceDir, gitBranch = '', dirtyCount = 0, memoryDir = resolveMemoryDirFast()) {
+  const repo = path.basename(String(workspaceDir || '').replace(/[\\/]+$/, ''));
+  if (!repo || !memoryDir) return { hit: false, line: '' };
+  const cpPath = path.join(memoryDir, 'checkpoints.json');
+  let sidecar;
+  try {
+    const raw = fs.readFileSync(cpPath, 'utf8').replace(/^\uFEFF/, '');
+    sidecar = JSON.parse(raw);
+    if (!sidecar || sidecar.version !== 1 || !sidecar.repos || typeof sidecar.repos !== 'object') {
+      return { hit: false, line: '' };
+    }
+  } catch {
+    return { hit: false, line: '' };
+  }
+
+  // Staleness check against episodic.agymem: a vaccine-created stub (episodicSize=0) or
+  // externally modified episodic snapshot must fall through to agy-engine checkpoint_facts.
+  try {
+    const epStat = fs.statSync(path.join(memoryDir, 'episodic.agymem'), { bigint: true });
+    if (epStat.isFile() && epStat.size > 0n) {
+      const scSize = Number(sidecar.episodicSize || 0);
+      const scMtimeNs = Number(sidecar.episodicMtimeNs || 0);
+      if (
+        scSize !== Number(epStat.size) ||
+        scMtimeNs <= 0 ||
+        Math.abs(Number(epStat.mtimeNs) - scMtimeNs) > 5_000_000
+      ) {
+        return { hit: false, line: '' };
+      }
+    }
+  } catch {
+    // episodic.agymem absent -> sidecar (e.g. vaccine-only store) is authoritative
+  }
+
+  const repoLow = repo.toLowerCase();
+  const cutoff14d = Date.now() - 14 * 86_400_000;
+  let bestTs = 0;
+  let bestTopic = '';
+  let vaccines = 0;
+
+  const exact = sidecar.repos[repoLow];
+  if (exact && typeof exact === 'object') {
+    vaccines = Math.max(0, Number(exact.vaccines) || 0);
+    if (typeof exact.lastTopic === 'string' && exact.lastTopic && Number(exact.lastTs) >= cutoff14d) {
+      bestTs = Number(exact.lastTs);
+      bestTopic = exact.lastTopic;
+    }
+  }
+  if (!bestTopic) {
+    for (const [k, entry] of Object.entries(sidecar.repos)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (k.includes(repoLow) || repoLow.includes(k)) {
+        const ts = Number(entry.lastTs) || 0;
+        if (typeof entry.lastTopic === 'string' && entry.lastTopic && ts >= cutoff14d && ts > bestTs) {
+          bestTs = ts;
+          bestTopic = entry.lastTopic;
+        }
+      }
+    }
+  }
+
+  const parts = [];
+  if (bestTopic) {
+    const ageDays = Math.floor(Math.max(0, Date.now() - bestTs) / 86_400_000);
+    const ageLbl = ageDays === 0 ? 'today' : `${ageDays}d ago`;
+    const shortTopic = bestTopic.length > 96 ? `${bestTopic.slice(0, 95)}…` : bestTopic;
+    parts.push(`last="${shortTopic}" (${ageLbl})`);
+  }
+  if (vaccines > 0) {
+    parts.push(`vaccines=${vaccines}`);
+  }
+  if (parts.length === 0) {
+    return { hit: true, line: '' };
+  }
+  const br = String(gitBranch || '').trim();
+  if (br && Number(dirtyCount) > 0) {
+    parts.push(`branch=${br}*${Number(dirtyCount)}`);
+  }
+  return { hit: true, line: truncateUtf8(`memory: ${parts.join(' | ')}`, 220) };
+}
+
 export function buildWorkspaceSnapshot(workspaceDir, options = {}) {
   const maxBytes = Math.max(200, Math.min(DEFAULT_MAX_BYTES, Number(options.maxBytes) || DEFAULT_MAX_BYTES));
   const gitTimeoutMs = Number(options.gitTimeoutMs) || 800;
@@ -327,23 +423,42 @@ export function buildWorkspaceSnapshot(workspaceDir, options = {}) {
     lines.push(`rule-size warn (>16 KB): ${list}`);
   }
 
+  try {
+    const visionLine = getVisionAutoQaSessionLine(workspaceDir, {
+      ...(options.visionOptions || {}),
+      settings,
+      env: options.env || process.env,
+    });
+    if (visionLine) lines.push(visionLine);
+  } catch {
+    // Fail open: never block session snapshot on visual QA state read
+  }
+
   if (options.memoryCheckpoint !== false && process.env.AGY_TOOLKIT_MEMORY_CHECKPOINT !== '0') {
     const branchMatch = gitLine.match(/branch=([^\s|]+)/);
     const dirtyMatch = gitLine.match(/dirty=(\d+)/);
-    const memRes = tryCallEngineSync(
-      'memory_op',
-      {
-        tool: 'checkpoint_facts',
-        arguments: {
-          workspaceDir,
-          gitBranch: branchMatch ? branchMatch[1] : undefined,
-          dirtyCount: dirtyMatch ? Number(dirtyMatch[1]) : 0,
+    const branchVal = branchMatch ? branchMatch[1] : undefined;
+    const dirtyVal = dirtyMatch ? Number(dirtyMatch[1]) : 0;
+    const fastCp = readCheckpointFactsFast(workspaceDir, branchVal, dirtyVal, options.memoryDir);
+    if (fastCp.hit) {
+      if (fastCp.line) lines.push(fastCp.line);
+    } else {
+      const memRes = tryCallEngineSync(
+        'memory_op',
+        {
+          tool: 'checkpoint_facts',
+          arguments: {
+            workspaceDir,
+            gitBranch: branchVal,
+            dirtyCount: dirtyVal,
+            ...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
+          },
         },
-      },
-      300,
-    );
-    if (memRes.used && memRes.ok && memRes.result?.line) {
-      lines.push(memRes.result.line);
+        300,
+      );
+      if (memRes.used && memRes.ok && memRes.result?.line) {
+        lines.push(memRes.result.line);
+      }
     }
   }
 

@@ -14,7 +14,8 @@
       "tools": {
         "fast_search": { "eager": true },
         "fast_find": { "eager": true },
-        "data_query": { "eager": true }
+        "data_query": { "eager": true },
+        "read_slices": { "eager": true }
       }
     },
     "lab": {
@@ -39,7 +40,10 @@
         "mcp",
         "--profile",
         "full"
-      ]
+      ],
+      "tools": {
+        "av_verify_visual": { "eager": true }
+      }
     },
     "probe": {
       "command": "node",

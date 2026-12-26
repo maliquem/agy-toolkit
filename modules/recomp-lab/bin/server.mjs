@@ -4,6 +4,7 @@ import readline from 'node:readline';
 import { buildAndTest, gameSmoke, perfRun, queueStatus } from '../lib/runners.mjs';
 import { isResourceOverloaded, resolveResourceThresholds, sampleSystemMetricsAsync } from '../lib/queue.mjs';
 import { logActivity } from '../../shared/activity.mjs';
+import { shutdownEngineClient } from '../../shared/agy-engine-client.mjs';
 import { resolveLanguage } from '../../shared/settings.mjs';
 
 // Clients give up on long calls (Antigravity: 3 min) and then cancel them, which kills the build.
@@ -13,6 +14,8 @@ const JOB_TTL_MS = Math.max(100, Number(process.env.RECOMP_LAB_JOB_TTL_MS) || 30
 const MAX_FINISHED_JOBS = Math.max(1, Math.trunc(Number(process.env.RECOMP_LAB_MAX_FINISHED_JOBS) || 32));
 const RUNNERS = { build_and_test: buildAndTest, game_smoke: gameSmoke, perf_run: perfRun };
 const jobs = new Map();
+const activeJobs = new Set();
+const activeLinePromises = new Set();
 
 function pruneFinishedJobs(now = Date.now()) {
   const finished = [];
@@ -120,6 +123,8 @@ const TOOLS = [
         diffTol: { type: 'integer', description: 'Per-channel tolerance 0-255 (default 16).' },
         diffLimPct: { type: 'number', description: 'Diff percentage threshold (default 0.1).' },
         previewMax: { type: 'integer', description: 'Max preview edge length (default 1000).' },
+        visualQa: { type: 'boolean', description: 'Automatically run agy-vision verify-visual on captured PNG screenshots (default true; fail-open if binary absent).' },
+        visualQaProfile: { type: 'string', description: 'Optional agy-vision profile for auto verification (default "auto").' },
         timeoutSec: { type: 'integer', description: 'Timeout in seconds (default 180).' },
       },
       required: ['exe', 'steps'],
@@ -198,8 +203,10 @@ async function callTool(name, args, ctrl) {
   pruneFinishedJobs();
   if (Object.hasOwn(RUNNERS, name)) {
     const job = { id: crypto.randomUUID().slice(0, 8), name, ctrl, promise: null, started: Date.now(), finishedAt: 0 };
+    activeJobs.add(job);
     job.promise = runLogged(name, args, ctrl.signal).finally(() => {
       job.finishedAt = Date.now();
+      activeJobs.delete(job);
       pruneFinishedJobs();
     });
     job.promise.catch(() => {}); // a job may fail while no call is waiting for it; queue_status reports it later
@@ -242,16 +249,120 @@ function writeResponse(id, result, error) {
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 const inflightControllers = new Map();
+let stdinClosed = false;
+let shuttingDown = false;
+let exiting = false;
+
+function flushStdoutAndExit(code = 0) {
+  if (exiting) return;
+  exiting = true;
+  try {
+    rl.close();
+  } catch {
+    // ignore
+  }
+  shutdownEngineClient();
+  const finish = () => process.exit(code);
+  if (process.stdout.destroyed || process.stdout.writableEnded) {
+    finish();
+    return;
+  }
+  const failsafe = setTimeout(finish, 2500);
+  failsafe.unref();
+  const endStream = () => {
+    if (process.stdout.isTTY) {
+      finish();
+      return;
+    }
+    try {
+      process.stdout.once('finish', finish);
+      process.stdout.once('close', finish);
+      process.stdout.end();
+    } catch {
+      finish();
+    }
+  };
+  if (process.stdout.writableNeedDrain || process.stdout.writableLength > 0) {
+    process.stdout.once('drain', endStream);
+  } else {
+    endStream();
+  }
+}
+
+async function drainAndExit({ abortRequests = false, flushStdout = true, timeoutMs = 3500 } = {}) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  for (const job of activeJobs) {
+    try {
+      job.ctrl.abort();
+    } catch {
+      // ignore
+    }
+  }
+  for (const job of jobs.values()) {
+    try {
+      job.ctrl.abort();
+    } catch {
+      // ignore
+    }
+  }
+  if (abortRequests) {
+    for (const ctrl of inflightControllers.values()) {
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+    }
+    inflightControllers.clear();
+  }
+
+  const pending = [
+    ...activeLinePromises,
+    ...Array.from(activeJobs, (j) => j.promise).filter(Boolean),
+  ];
+  if (pending.length > 0) {
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+    });
+    await Promise.race([Promise.allSettled(pending), timeout]);
+    clearTimeout(timer);
+  }
+
+  if (flushStdout) {
+    flushStdoutAndExit(0);
+  } else {
+    shutdownEngineClient();
+    process.exit(0);
+  }
+}
 
 rl.on('close', () => {
-  for (const ctrl of inflightControllers.values()) {
-    ctrl.abort();
-  }
-  for (const job of jobs.values()) job.ctrl.abort();
-  inflightControllers.clear();
+  stdinClosed = true;
+  void drainAndExit({ abortRequests: false, flushStdout: true, timeoutMs: 3500 });
 });
+process.stdin.on('end', () => {
+  stdinClosed = true;
+});
+process.stdout.on('error', () => {
+  void drainAndExit({ abortRequests: true, flushStdout: false, timeoutMs: 2500 });
+});
+process.on('SIGINT', () => {
+  void drainAndExit({ abortRequests: true, flushStdout: false, timeoutMs: 3000 });
+});
+process.on('SIGTERM', () => {
+  void drainAndExit({ abortRequests: true, flushStdout: false, timeoutMs: 3000 });
+});
+if (process.platform !== 'win32') {
+  process.on('SIGHUP', () => {
+    void drainAndExit({ abortRequests: true, flushStdout: false, timeoutMs: 3000 });
+  });
+}
 
-rl.on('line', async (line) => {
+rl.on('line', (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
 
@@ -262,44 +373,52 @@ rl.on('line', async (line) => {
     return;
   }
 
-  const { id, method, params } = req;
-  try {
-    if (method === 'initialize') {
-      writeResponse(id, {
-        protocolVersion: '2024-11-05',
-        capabilities: { tools: {} },
-        serverInfo: { name: 'recomp-lab', version: '2.1.0' },
-      });
-    } else if (method === 'notifications/initialized') {
-      // no-op
-    } else if (method === 'notifications/cancelled') {
-      const targetId = params?.requestId;
-      if (targetId !== undefined && inflightControllers.has(targetId)) {
-        inflightControllers.get(targetId).abort();
-      }
-    } else if (method === 'ping') {
-      writeResponse(id, {});
-    } else if (method === 'tools/list') {
-      writeResponse(id, { tools: TOOLS });
-    } else if (method === 'tools/call') {
-      const name = params?.name;
-      const args = params?.arguments || {};
-      const ctrl = new AbortController();
-      if (id !== undefined && id !== null) inflightControllers.set(id, ctrl);
-      let data;
-      try {
-        data = await callTool(name, args, ctrl);
-      } finally {
-        inflightControllers.delete(id);
-      }
+  const lineTask = (async () => {
+    const { id, method, params } = req;
+    try {
+      if (method === 'initialize') {
+        writeResponse(id, {
+          protocolVersion: '2024-11-05',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'recomp-lab', version: '2.1.0' },
+        });
+      } else if (method === 'notifications/initialized') {
+        // no-op
+      } else if (method === 'notifications/cancelled') {
+        const targetId = params?.requestId;
+        if (targetId !== undefined && inflightControllers.has(targetId)) {
+          inflightControllers.get(targetId).abort();
+        }
+      } else if (method === 'ping') {
+        writeResponse(id, {});
+      } else if (method === 'tools/list') {
+        writeResponse(id, { tools: TOOLS });
+      } else if (method === 'tools/call') {
+        const name = params?.name;
+        const args = params?.arguments || {};
+        const ctrl = new AbortController();
+        if (id !== undefined && id !== null) inflightControllers.set(id, ctrl);
+        let data;
+        try {
+          data = await callTool(name, args, ctrl);
+        } finally {
+          inflightControllers.delete(id);
+        }
 
-      writeResponse(id, {
-        content: [{ type: 'text', text: JSON.stringify(data) }],
-      });
-    } else {
-      writeResponse(id, null, new Error(`Unsupported method: ${method}`));
+        writeResponse(id, {
+          content: [{ type: 'text', text: JSON.stringify(data) }],
+        });
+      } else {
+        writeResponse(id, null, new Error(`Unsupported method: ${method}`));
+      }
+    } catch (err) {
+      writeResponse(id, null, err);
     }
-  } catch (err) {
-    writeResponse(id, null, err);
-  }
+  })().finally(() => {
+    activeLinePromises.delete(lineTask);
+    if (stdinClosed && !shuttingDown && activeLinePromises.size === 0 && activeJobs.size === 0) {
+      flushStdoutAndExit(0);
+    }
+  });
+  activeLinePromises.add(lineTask);
 });

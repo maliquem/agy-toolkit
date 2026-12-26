@@ -72,12 +72,10 @@ As skills citam estas seções pelo número (1, 4.1, 4.2, 4.4, 5 e 6). Não renu
 - `cargo` com `-j 2`: mais que isso já faltou memória.
 - Passou 3 vezes seguidas com os mesmos requisitos: dar por conferido. Só repetir se o código ou o teste mudar.
 - Não editar fontes durante uma compilação.
-- Teste com janela: escondida e no mudo, sem tomar o foco nem mandar teclas ou cliques para a área de trabalho dela.
+- Teste e verificação visual de jogos (decisão dela, 2026-12-25): **SEMPRE** em janela escondida e **no mudo (sem som)**, sem tomar o foco nem mandar teclas ou cliques para a área de trabalho dela. Usar `SDL_AUDIODRIVER=dummy`, silenciar o PID no mixer (`mudo.py`) ou flag/hook de silêncio total; **proibido** abrir jogo/emulador/wrapper com som (inclusive em janela visível autorizada), salvo teste explícito de áudio com OK prévio dela.
 - Se ela estiver usando o PC: perguntar antes de abrir jogo ou medir desempenho.
 - Encerrar processo pelo PID da instância de teste, nunca pelo nome.
-- **Interface nova ou alterada:** antes de dizer que está pronto, um subagente fotografa as telas nos estados reais
-  (vazia, cheia, texto longo, dois idiomas, janela pequena e grande, foco) e confere alinhamento, sobreposição e texto
-  cortado. Corrigir e refazer até limpar. As fotos não entram na sessão principal.
+- **Interface, textura, shader ou tradução alterada (QA Visual Fechado):** rodar `av_verify_visual` (`agy-vision`, `profile=auto`, até 4 passadas) para validar layout/DOM, fontes/alinhamento, contraste, texturas e tradução; se gerar `diag_summary.png`, delegar a inspeção a subagente barato (Haiku/`flash`, sem carregar PNG cru na sessão principal), corrigir e re-verificar até 0 defeitos antes de commitar.
 - **Desempenho:** medir primeiro, depois mexer; nunca tentativa e erro. Antes de medir, rodar
   `~/.claude/scripts/preparo-medicao.ps1` e reservar a fila inteira (`sozinho`). Comparar A e B alternados.
 

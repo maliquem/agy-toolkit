@@ -7,11 +7,16 @@ import {
   IMAGE_EXTS,
   appendSavingsLog,
   compressToFile,
+  computeImageContentHash,
+  estimateImageTokensSaved,
   getImageCacheDir,
+  isSubagentPayload,
   loadConfig,
   makeCachePath,
+  makeImageMetaKey,
   probeImageDims,
   pruneImageCache,
+  recordRecentImageRead,
   replaceFileAtomic,
 } from '../lib/media.mjs';
 import { formatBytes, logActivity } from '../../shared/activity.mjs';
@@ -85,26 +90,47 @@ export function processPreToolUse(payload = {}, config = loadConfig()) {
   const skipMarkerPath = `${cachePath}.skip`;
   if (fs.existsSync(skipMarkerPath)) return allow;
 
+  const isMainSession = !isSubagentPayload(payload);
+  const isLargeVisualRead =
+    isMainSession &&
+    (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp') &&
+    (maxDim > config.maxImageEdge || st.size >= config.minReadImageBytes);
+  const kvHint = isLargeVisualRead
+    ? ' — Dica: prefira av_verify_visual ou subagente flash para evitar inflar o KV-cache.'
+    : '';
+  const metaKey = makeImageMetaKey(resolved, st);
+
   if (fs.existsSync(cachePath)) {
+    const readTracker = recordRecentImageRead(null, resolved, { metaKey });
+    let cachedSize = 0;
+    try {
+      cachedSize = fs.statSync(cachePath).size;
+    } catch {
+      // ignore
+    }
+    const savedBytes = cachedSize > 0 ? Math.max(0, st.size - cachedSize) : 0;
+    const estTokens = estimateImageTokensSaved(st.size, cachedSize || st.size);
     if (config.logSavings) {
-      let cachedSize = 0;
-      try {
-        cachedSize = fs.statSync(cachePath).size;
-      } catch {
-        // ignore
-      }
       logActivity({
         module: 'media-slim',
-        action: 'preview_cache_hit',
+        action: readTracker.isDuplicate ? 'preview_duplicate_hit' : 'preview_cache_hit',
         status: 'ok',
-        title: `Cache preview · ${path.basename(resolved)}`,
-        detail: cachedSize > 0 ? `${formatBytes(st.size)} → ${formatBytes(cachedSize)} (reuso instantâneo)` : 'Reuso instantâneo de preview',
-        savedBytes: cachedSize > 0 ? Math.max(0, st.size - cachedSize) : 0,
+        title: `${readTracker.isDuplicate ? 'Duplicado em cache' : 'Cache preview'} · ${path.basename(resolved)}`,
+        detail: cachedSize > 0
+          ? `${formatBytes(st.size)} → ${formatBytes(cachedSize)} (${readTracker.isDuplicate ? `${readTracker.count}× leitura, ` : ''}reuso instantâneo)`
+          : 'Reuso instantâneo de preview',
+        savedBytes,
+        meta: {
+          duplicate: readTracker.isDuplicate,
+          readCount: readTracker.count,
+          estimatedTokensSaved: estTokens,
+        },
       });
     }
+    const dupTag = readTracker.isDuplicate ? ` [${readTracker.count}× leitura duplicada evitou re-encode]` : '';
     return {
       decision: 'allow',
-      reason: `media-slim serviu preview em cache (${config.maxImageEdge}px máx) preservando original intacto`,
+      reason: `media-slim serviu preview em cache (${config.maxImageEdge}px máx) preservando original intacto${dupTag}${kvHint}`,
       overwrite: { [pathKey]: cachePath },
     };
   }
@@ -119,10 +145,12 @@ export function processPreToolUse(payload = {}, config = loadConfig()) {
 
   if (!res.ok) return allow;
 
-  // Only redirect if we actually shrank resolution or cut size meaningfully
+  // Never replace an image (especially PNG) with a larger re-encoded file, even when shrankDims is true.
+  // Only redirect when output is strictly smaller than input AND either shrank dimensions or cut >=12% bytes.
   const shrankDims = maxDim > config.maxImageEdge;
   const shrankBytes = res.size < st.size * 0.88;
-  if (!shrankDims && !shrankBytes) {
+  const grewOrEqual = res.size >= st.size;
+  if (grewOrEqual || (!shrankDims && !shrankBytes)) {
     try {
       fs.rmSync(tmpPath, { force: true });
       fs.mkdirSync(path.dirname(skipMarkerPath), { recursive: true });
@@ -137,10 +165,15 @@ export function processPreToolUse(payload = {}, config = loadConfig()) {
     return allow;
   }
 
+  const contentHash = computeImageContentHash(resolved, st);
+  recordRecentImageRead(contentHash, resolved, { metaKey });
+
   pruneImageCache(cacheDir);
 
+  const savedBytes = Math.max(0, st.size - res.size);
+  const estTokens = estimateImageTokensSaved(st.size, res.size);
   if (config.logSavings) {
-    const savedPct = Math.round(((st.size - res.size) / st.size) * 100);
+    const savedPct = Math.round((savedBytes / st.size) * 100);
     appendSavingsLog({
       kind: 'read_file_image',
       file: path.basename(resolved),
@@ -148,6 +181,7 @@ export function processPreToolUse(payload = {}, config = loadConfig()) {
       beforeBytes: st.size,
       afterBytes: res.size,
       savedPct,
+      estimatedTokensSaved: estTokens,
     });
     logActivity({
       module: 'media-slim',
@@ -155,13 +189,14 @@ export function processPreToolUse(payload = {}, config = loadConfig()) {
       status: 'ok',
       title: `Preview · ${path.basename(resolved)}`,
       detail: `${dims ? `${dims.width}×${dims.height} · ` : ''}${formatBytes(st.size)} → ${formatBytes(res.size)} (-${savedPct}%)`,
-      savedBytes: Math.max(0, st.size - res.size),
+      savedBytes,
+      meta: { estimatedTokensSaved: estTokens },
     });
   }
 
   return {
     decision: 'allow',
-    reason: `media-slim reduziu preview de ${path.basename(resolved)} (${Math.round(st.size / 1024)}KB -> ${Math.round(res.size / 1024)}KB, original intacto)`,
+    reason: `media-slim reduziu preview de ${path.basename(resolved)} (${Math.round(st.size / 1024)}KB -> ${Math.round(res.size / 1024)}KB, original intacto)${kvHint}`,
     overwrite: { [pathKey]: cachePath },
   };
 }

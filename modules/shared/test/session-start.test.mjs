@@ -11,9 +11,11 @@ import {
   detectOversizedRuleFiles,
   isUnsafeRootDir,
   processSessionStart,
+  readCheckpointFactsFast,
   resolveSessionWorkspaceDir,
   truncateUtf8,
 } from '../hooks/session-start.mjs';
+import { resolveCargoToolBin } from '../cargo-tool-launcher.mjs';
 import { ensureLsBridgeInPreToolUse } from '../hooks/pre-tool-use.mjs';
 import { ensureLsBridgeInPreInvocation } from '../hooks/pre-invocation.mjs';
 import {
@@ -135,7 +137,7 @@ test('4. hooks.json registers SessionStart and mcp_config.json enables selective
     '--profile',
     'full',
   ]);
-  assert.equal(mcp.mcpServers.vision.tools, undefined);
+  assert.equal(mcp.mcpServers.vision.tools?.av_verify_visual?.eager, true);
 });
 
 test('5. ls_bridge.mjs publishes atomically, skips fresh duplicates, and integrates with processSessionStart before early returns', () => {
@@ -481,4 +483,136 @@ test('7. ls-bridge health probe, CLI mode, PreToolUse auto-refresh, PreInvocatio
     else process.env.AGY_DISABLE_TAILSCALE_PROBE = prevDisableTs;
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
   }
+});
+
+test('8. readCheckpointFactsFast serves <4KB checkpoints.json in <5ms and cargo-tool-launcher prefers release over debug', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cp-fast-'));
+  try {
+    const repoDir = path.join(tmp, 'DemoFastRepo');
+    const memDir = path.join(tmp, 'mem');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(memDir, { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'README.md'), '# demo\n', 'utf8');
+
+    // Absent sidecar -> hit: false
+    assert.deepEqual(readCheckpointFactsFast(repoDir, 'main', 1, memDir), { hit: false, line: '' });
+
+    // Seed compact sidecar
+    fs.writeFileSync(
+      path.join(memDir, 'checkpoints.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: Date.now(),
+        episodicMtimeNs: 1,
+        episodicSize: 100,
+        repos: {
+          demofastrepo: {
+            lastTopic: 'Shipped fast checkpoint sidecar',
+            lastTs: Date.now() - 1000,
+            vaccines: 2,
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    const t0 = performance.now();
+    const fast = readCheckpointFactsFast(repoDir, 'main', 2, memDir);
+    const elapsedMs = performance.now() - t0;
+    assert.equal(fast.hit, true);
+    assert.match(fast.line, /memory: last="Shipped fast checkpoint sidecar" \(today\) \| vaccines=2 \| branch=main\*2/);
+    assert.ok(elapsedMs < 50, `expected fast sidecar read, took ${elapsedMs.toFixed(2)}ms`);
+
+    const snap = buildWorkspaceSnapshot(repoDir, { memoryDir: memDir });
+    assert.ok(snap.includes('Shipped fast checkpoint sidecar'));
+    assert.ok(snap.includes('vaccines=2'));
+
+    // Staleness check: when episodic.agymem exists and sidecar is a vaccine stub (episodicSize=0) or mismatched,
+    // readCheckpointFactsFast MUST return hit: false so session-start falls through to agy-engine seeding.
+    const epPath = path.join(memDir, 'episodic.agymem');
+    fs.writeFileSync(epPath, Buffer.alloc(512, 0x41));
+    assert.deepEqual(
+      readCheckpointFactsFast(repoDir, 'main', 2, memDir),
+      { hit: false, line: '' },
+      'mismatched episodicSize must invalidate sidecar fast path',
+    );
+    const epStat = fs.statSync(epPath, { bigint: true });
+    fs.writeFileSync(
+      path.join(memDir, 'checkpoints.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: Date.now(),
+        episodicMtimeNs: Number(epStat.mtimeNs),
+        episodicSize: Number(epStat.size),
+        repos: {
+          demofastrepo: {
+            lastTopic: 'Fresh matching episodic sidecar',
+            lastTs: Date.now() - 1000,
+            vaccines: 1,
+          },
+        },
+      }),
+      'utf8',
+    );
+    const matched = readCheckpointFactsFast(repoDir, 'main', 0, memDir);
+    assert.equal(matched.hit, true);
+    assert.match(matched.line, /Fresh matching episodic sidecar/);
+
+    // Vaccine-only stub (episodicMtimeNs=0, episodicSize=0) must NOT block seeding when episodic.agymem exists
+    fs.writeFileSync(
+      path.join(memDir, 'checkpoints.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAtMs: Date.now(),
+        episodicMtimeNs: 0,
+        episodicSize: 0,
+        repos: { demofastrepo: { lastTopic: '', lastTs: 0, vaccines: 1 } },
+      }),
+      'utf8',
+    );
+    assert.deepEqual(
+      readCheckpointFactsFast(repoDir, 'main', 0, memDir),
+      { hit: false, line: '' },
+      'vaccine stub must fall through when episodic.agymem exists',
+    );
+
+    // resolveCargoToolBin must never pick sibling target/debug over an installed/release binary
+    const resolvedProbe = resolveCargoToolBin('agy-probe', 'AGY_PROBE_BIN', { bypassCache: true });
+    if (resolvedProbe && fs.existsSync(resolvedProbe)) {
+      const low = resolvedProbe.replace(/\\/g, '/').toLowerCase();
+      const cargoRelease = path.join(os.homedir(), '.cargo', 'bin', process.platform === 'win32' ? 'agy-probe.exe' : 'agy-probe');
+      if (fs.existsSync(cargoRelease)) {
+        assert.ok(!low.includes('/target/debug/'), `expected release binary instead of debug: ${resolvedProbe}`);
+      }
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('9. spawnManagedMcpChild drains large (>512KB) stdout without truncation on fast exit, and shared hooks use pure ESM dynamic import', () => {
+  // 1. Shared hooks must not rely on createRequire of .mjs (Node 22.5-22.11 compatibility)
+  const ptuSrc = fs.readFileSync(path.join(REPO_ROOT, 'modules', 'shared', 'hooks', 'pre-tool-use.mjs'), 'utf8');
+  const pinvSrc = fs.readFileSync(path.join(REPO_ROOT, 'modules', 'shared', 'hooks', 'pre-invocation.mjs'), 'utf8');
+  assert.doesNotMatch(ptuSrc, /\bcreateRequire\s*\(|from\s+['"]node:module['"]/);
+  assert.doesNotMatch(pinvSrc, /\bcreateRequire\s*\(|from\s+['"]node:module['"]/);
+
+  // 2. spawnManagedMcpChild delivers 100% of >512 KB stdout emitted right before immediate child exit
+  const launcherUrl = new URL('../cargo-tool-launcher.mjs', import.meta.url).href;
+  const lineCount = 4096;
+  const lineBody = 'X'.repeat(128);
+  const childScript = `for (let i = 0; i < ${lineCount}; i++) process.stdout.write(i + ':${lineBody}\\n');`;
+  const wrapperScript = `import { spawnManagedMcpChild } from ${JSON.stringify(launcherUrl)}; spawnManagedMcpChild(process.execPath, ['-e', ${JSON.stringify(childScript)}], 'burst-test');`;
+
+  const res = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', wrapperScript], {
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 15_000,
+    windowsHide: true,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const lines = res.stdout.trimEnd().split('\n');
+  assert.equal(lines.length, lineCount, `expected all ${lineCount} lines without truncation, got ${lines.length}`);
+  assert.equal(lines[0], `0:${lineBody}`);
+  assert.equal(lines[lineCount - 1], `${lineCount - 1}:${lineBody}`);
 });

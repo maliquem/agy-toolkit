@@ -2112,3 +2112,61 @@ test('29. Asymmetric cross-model /analise, 2-gear /auditoria, and high-craft vis
   assert.equal(docsMentioningNodeJs.modelId, 'gemini-4-hydrogen-high');
   assert.equal(docsMentioningNodeJs.subagentModel, 'Gemini Hydrogen (High)');
 });
+
+test('30. Vision-aware routing: QA inspection -> flash; UI_*/FONT_* fixes -> Hydrogen High; TEX_*/VIS_* fixes -> Neon High (XHigh for recomp/Vulkan)', () => {
+  // Visual QA Inspector subagent & av_verify_visual / diag_summary.png / contact sheet -> flash
+  for (const tc of [
+    { role: 'Visual QA Inspector', prompt: 'Inspect diag_summary.png contact sheet from av_verify_visual run.' },
+    { role: 'UI Checker', prompt: 'Run visual verification using agy-vision verify-visual on the captured screens.' },
+  ]) {
+    const r = classifyTask({ role: tc.role, prompt: tc.prompt, typeName: 'self', kind: 'subagent', config: cfgNoLog });
+    assert.equal(r.modelId, 'gemini-helium-medium', tc.prompt);
+    assert.equal(r.subagentModel, 'flash', tc.prompt);
+  }
+
+  // UI_* / FONT_* layout/CSS/typography fixes -> Hydrogen High
+  const uiFix = classifyTask({
+    prompt: 'Fix UI_TEXT_CLIPPING_EDGE and UI_LOW_CONTRAST_LEGIBILITY in monitor.html header.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(uiFix.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(uiFix.subagentModel, 'Gemini Hydrogen (High)');
+
+  const fontFix = classifyTask({
+    prompt: 'Corrija UI_FONT_BASELINE_DRIFT e FONT_FALLBACK na barra lateral.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(fontFix.modelId, 'gemini-4-hydrogen-high');
+  assert.equal(fontFix.subagentModel, 'Gemini Hydrogen (High)');
+
+  // TEX_* / VIS_* fixes (general) -> Neon High
+  const texFix = classifyTask({
+    prompt: 'Fix TEX_ALPHA_FRINGE_HALO and TEX_SEAM_TILING_DISCONTINUITY on menu atlas.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(texFix.modelId, 'gemini-4-neon-high');
+  assert.equal(texFix.subagentModel, 'Gemini Neon (High)');
+
+  // TEX_* / VIS_* fixes in recomp/Vulkan -> Neon XHigh
+  const texVulkanFix = classifyTask({
+    prompt: 'Fix TEX_STRIDE_PITCH_SHEAR corruption in the ps2recomp Vulkan texture decoder.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(texVulkanFix.modelId, 'gemini-4-neon-xhigh');
+  assert.equal(texVulkanFix.subagentModel, 'Gemini Neon (XHigh)');
+
+  // Engineering implementation brief mentioning agy-vision / av_verify_visual must NOT be downgraded to flash
+  const engBrief = classifyTask({
+    role: 'Runtime Integrator',
+    prompt: 'Build and integrate av_verify_visual into agy-vision MCP server and update dashboard telemetry.',
+    typeName: 'self',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.notEqual(engBrief.modelId, 'gemini-helium-medium');
+  assert.notEqual(engBrief.subagentModel, 'flash');
+});
