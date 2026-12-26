@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { buildAndTest, gameSmoke, perfRun, queueStatus } from '../lib/runners.mjs';
@@ -94,6 +95,8 @@ const TOOLS = [
         tipo: { type: 'string', description: 'Optional job type (Build, Teste, Jogo, Medição, Outro).' },
         gpu: { type: 'boolean', description: 'Optional hint that the job uses the GPU.' },
         sozinho: { type: 'boolean', description: 'If true (for performance measurements), reserves the queue exclusively (waits for 0 other jobs).' },
+        incremental: { type: 'boolean', description: 'Optional: when true, queries agy-engine affected tests for dirty files and narrows node --test / cargo test invocations when safe; falls back to full suite otherwise (default false).' },
+        async: { type: 'boolean', description: 'Optional: when true, starts/enqueues the job and returns { running: true, jobId, logPath, statusHint } immediately (<100 ms) for parallel verification via queue_status(jobId).' },
         timeoutSec: { type: 'integer', description: 'Timeout in seconds (default 600).' },
       },
       required: ['cwd', 'command'],
@@ -157,11 +160,14 @@ const TOOLS = [
   },
 ];
 
-async function runLogged(name, args, signal) {
+async function runLogged(name, args, signalOrOpts) {
+  const runtimeOpts = signalOrOpts && typeof signalOrOpts === 'object' && 'signal' in signalOrOpts
+    ? signalOrOpts
+    : { signal: signalOrOpts };
   const started = Date.now();
   const entry = { module: 'lab', action: name, title: `lab · ${name}` };
   try {
-    const data = await RUNNERS[name](args, { signal });
+    const data = await RUNNERS[name](args, runtimeOpts);
     logActivity({
       ...entry,
       status: data?.ok === false ? 'error' : 'ok',
@@ -175,7 +181,22 @@ async function runLogged(name, args, signal) {
   }
 }
 
-async function resultOrJobId(job) {
+async function resultOrJobId(job, { immediate = false } = {}) {
+  if (immediate) {
+    jobs.set(job.id, job);
+    pruneFinishedJobs();
+    return {
+      running: true,
+      jobId: job.id,
+      logPath: job.logPath || null,
+      statusHint: 'Call queue_status(jobId)',
+      tool: job.name,
+      elapsedSec: 0,
+      next: resolveLanguage() === 'en'
+        ? `Started in background. Do not start it again: call queue_status with jobId "${job.id}".`
+        : `Iniciado em background. Não inicie de novo: chame queue_status com jobId "${job.id}".`,
+    };
+  }
   let timer;
   const late = new Promise((resolve) => {
     timer = setTimeout(resolve, REPLY_MS, null);
@@ -191,6 +212,8 @@ async function resultOrJobId(job) {
   return {
     running: true,
     jobId: job.id,
+    ...(job.logPath ? { logPath: job.logPath } : {}),
+    statusHint: 'Call queue_status(jobId)',
     tool: job.name,
     elapsedSec: Math.round((Date.now() - job.started) / 1000),
     next: resolveLanguage() === 'en'
@@ -202,15 +225,19 @@ async function resultOrJobId(job) {
 async function callTool(name, args, ctrl) {
   pruneFinishedJobs();
   if (Object.hasOwn(RUNNERS, name)) {
-    const job = { id: crypto.randomUUID().slice(0, 8), name, ctrl, promise: null, started: Date.now(), finishedAt: 0 };
+    const id = crypto.randomUUID().slice(0, 8);
+    const preLogPath = name === 'build_and_test'
+      ? path.join(os.tmpdir(), 'recomp-lab-logs', `build-${id}.log`)
+      : null;
+    const job = { id, name, ctrl, promise: null, started: Date.now(), finishedAt: 0, logPath: preLogPath };
     activeJobs.add(job);
-    job.promise = runLogged(name, args, ctrl.signal).finally(() => {
+    job.promise = runLogged(name, args, { signal: ctrl.signal, logPath: preLogPath }).finally(() => {
       job.finishedAt = Date.now();
       activeJobs.delete(job);
       pruneFinishedJobs();
     });
     job.promise.catch(() => {}); // a job may fail while no call is waiting for it; queue_status reports it later
-    return resultOrJobId(job);
+    return resultOrJobId(job, { immediate: name === 'build_and_test' && Boolean(args?.async) });
   }
   if (name !== 'queue_status') throw new Error(`Unknown tool: ${name}`);
   if (args.jobId) {

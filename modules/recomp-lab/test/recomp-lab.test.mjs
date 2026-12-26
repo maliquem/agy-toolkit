@@ -19,6 +19,7 @@ import {
   parseFilaResumo,
   perfRun,
   queueStatus,
+  resolveIncrementalCommand,
   runSpawnAsync,
 } from '../lib/runners.mjs';
 import { acquireQueueSlot, detectHeavyBuildCommand, stripHeredocsAndHereStrings } from '../lib/queue.mjs';
@@ -1644,6 +1645,261 @@ test('23. recomp-lab MCP server drains aborted build_and_test slot.release() on 
     assert.deepEqual(leftover, [], `expected slot.release() to clean all fichas before exit, found: ${leftover}`);
   } finally {
     try {
+      child.kill();
+    } catch {
+      // ignore
+    }
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
+
+test('Phase 2/3: resolveIncrementalCommand narrows node --test & cargo test safely and falls back cleanly', async () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-inc-'));
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-inc-scripts-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-inc-fila-'));
+  const prevScripts = process.env.RECOMP_LAB_SCRIPTS_DIR;
+  const prevFila = process.env.FILA_BUILD_DIR;
+  process.env.RECOMP_LAB_SCRIPTS_DIR = emptyScripts;
+  process.env.FILA_BUILD_DIR = tmpFila;
+
+  try {
+    fs.mkdirSync(path.join(tmpRepo, 'tests'), { recursive: true });
+    fs.mkdirSync(path.join(tmpRepo, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(tmpRepo, 'crates', 'av-cli', 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, 'crates', 'av-cli', 'Cargo.toml'), '[package]\nname = "custom-av-pkg"\nversion = "0.1.0"\n', 'utf8');
+    fs.writeFileSync(
+      path.join(tmpRepo, 'tests', 'alpha.test.mjs'),
+      "import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('alpha ok', () => assert.equal(1, 1));\n",
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmpRepo, 'tests', 'unrelated_failing.test.mjs'),
+      "import test from 'node:test';\ntest('boom', () => { throw new Error('should not run when narrowed'); });\n",
+      'utf8',
+    );
+    fs.writeFileSync(path.join(tmpRepo, 'tests', 'integ_a.rs'), '#[test] fn ok() {}\n', 'utf8');
+    fs.writeFileSync(path.join(tmpRepo, 'crates', 'av-cli', 'tests', 'ledger_it.rs'), '#[test] fn ok() {}\n', 'utf8');
+    fs.writeFileSync(path.join(tmpRepo, 'src', 'lib.rs'), 'pub fn x() {}\n', 'utf8');
+
+    // 1. node --test narrowed to recommendedTests while preserving flags
+    const n1 = resolveIncrementalCommand({
+      cwd: tmpRepo,
+      command: 'node',
+      args: ['--test', '--test-reporter=spec'],
+      incremental: true,
+      changedFiles: ['src/lib.js'],
+      engineCaller: () => ({ used: true, ok: true, result: { recommendedTests: ['tests/alpha.test.mjs'] } }),
+    });
+    assert.equal(n1.narrowed, true);
+    assert.deepEqual(n1.args, ['--test', '--test-reporter=spec', 'tests/alpha.test.mjs']);
+
+    // 2. node --test with out-of-scope target falls back cleanly
+    const nOutOfScope = resolveIncrementalCommand({
+      cwd: tmpRepo,
+      command: 'node',
+      args: ['--test', 'other_dir'],
+      incremental: true,
+      changedFiles: ['src/lib.js'],
+      engineCaller: () => ({ used: true, ok: true, result: { recommendedTests: ['tests/alpha.test.mjs'] } }),
+    });
+    assert.equal(nOutOfScope.narrowed, false);
+    assert.equal(nOutOfScope.reason, 'no_matching_tests');
+
+    // 3. cargo test parses Cargo.toml package name (directory av-cli != package custom-av-pkg)
+    const cCrate = resolveIncrementalCommand({
+      cwd: tmpRepo,
+      command: 'cargo',
+      args: ['test', '--', '--nocapture'],
+      incremental: true,
+      changedFiles: ['crates/av-cli/src/main.rs'],
+      engineCaller: () => ({
+        used: true,
+        ok: true,
+        result: { recommendedTests: ['crates/av-cli/tests/ledger_it.rs'] },
+      }),
+    });
+    assert.equal(cCrate.narrowed, true);
+    assert.deepEqual(cCrate.args, ['test', '-p', 'custom-av-pkg', '--test', 'ledger_it', '--', '--nocapture']);
+
+    // 3b. cargo test --workspace falls back safely instead of mixing --workspace and -p
+    const cWorkspace = resolveIncrementalCommand({
+      cwd: tmpRepo,
+      command: 'cargo',
+      args: ['test', '--workspace'],
+      incremental: true,
+      changedFiles: ['crates/av-cli/src/main.rs'],
+      engineCaller: () => ({ used: true, ok: true, result: { recommendedTests: ['crates/av-cli/tests/ledger_it.rs'] } }),
+    });
+    assert.equal(cWorkspace.narrowed, false);
+    assert.equal(cWorkspace.reason, 'command_not_narrowable');
+
+    // 3c. cargo test NEVER mixes root tests/*.rs with crates/<pkg>/tests/*.rs in one broken command
+    const cMixed = resolveIncrementalCommand({
+      cwd: tmpRepo,
+      command: 'cargo',
+      args: ['test'],
+      incremental: true,
+      changedFiles: ['src/lib.rs', 'crates/av-cli/src/main.rs'],
+      engineCaller: () => ({
+        used: true,
+        ok: true,
+        result: { recommendedTests: ['tests/integ_a.rs', 'crates/av-cli/tests/ledger_it.rs'] },
+      }),
+    });
+    assert.equal(cMixed.narrowed, false);
+    assert.equal(cMixed.reason, 'no_safe_cargo_targets');
+
+    // 4. cargo test falls back when only non-crate src file returned (to avoid missing unit tests)
+    const cFallback = resolveIncrementalCommand({
+      cwd: tmpRepo,
+      command: 'cargo',
+      args: ['test'],
+      incremental: true,
+      changedFiles: ['src/lib.rs'],
+      engineCaller: () => ({ used: true, ok: true, result: { recommendedTests: ['src/lib.rs'] } }),
+    });
+    assert.equal(cFallback.narrowed, false);
+    assert.equal(cFallback.reason, 'no_safe_cargo_targets');
+
+    // 5. Non-narrowable command falls back cleanly
+    const cm = resolveIncrementalCommand({
+      cwd: tmpRepo,
+      command: 'cmake',
+      args: ['--build', 'build'],
+      incremental: true,
+      changedFiles: ['src/lib.rs'],
+    });
+    assert.equal(cm.narrowed, false);
+    assert.equal(cm.reason, 'command_not_narrowable');
+
+    // 6. Real buildAndTest execution with incremental: true runs ONLY alpha.test.mjs (skipping unrelated_failing.test.mjs)
+    const resInc = await buildAndTest(
+      {
+        cwd: tmpRepo,
+        command: process.execPath,
+        args: ['--test', 'tests'],
+        ambiente: 'nenhum',
+        incremental: true,
+      },
+      {
+        changedFiles: ['src/lib.js'],
+        engineCaller: () => ({ used: true, ok: true, result: { recommendedTests: ['tests/alpha.test.mjs'] } }),
+      },
+    );
+    assert.equal(resInc.ok, true);
+    assert.equal(resInc.incremental?.narrowed, true);
+    assert.deepEqual(resInc.incremental?.matchedTests, ['tests/alpha.test.mjs']);
+  } finally {
+    if (prevScripts === undefined) delete process.env.RECOMP_LAB_SCRIPTS_DIR;
+    else process.env.RECOMP_LAB_SCRIPTS_DIR = prevScripts;
+    if (prevFila === undefined) delete process.env.FILA_BUILD_DIR;
+    else process.env.FILA_BUILD_DIR = prevFila;
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+    fs.rmSync(emptyScripts, { recursive: true, force: true });
+    fs.rmSync(tmpFila, { recursive: true, force: true });
+  }
+});
+
+test('Phase 2/3: build_and_test async:true returns immediately with jobId & logPath, and queue_status(jobId) retrieves slimmed result', async () => {
+  const emptyScripts = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-async-scripts-'));
+  const tmpFila = fs.mkdtempSync(path.join(os.tmpdir(), 'recomp-async-fila-'));
+  const serverPath = path.join(PLUGIN_ROOT, 'bin', 'server.mjs');
+
+  const child = spawn(process.execPath, [serverPath], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: {
+      ...process.env,
+      RECOMP_LAB_SCRIPTS_DIR: emptyScripts,
+      FILA_BUILD_DIR: tmpFila,
+      RECOMP_LAB_REPLY_MS: '15000',
+    },
+    windowsHide: true,
+  });
+
+  const pending = new Map();
+  let buf = '';
+  child.stdout.on('data', (chunk) => {
+    buf += chunk.toString('utf8');
+    let nl;
+    while ((nl = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      if (msg.id && pending.has(msg.id)) {
+        pending.get(msg.id)(msg);
+        pending.delete(msg.id);
+      }
+    }
+  });
+
+  const rpc = (id, method, params) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`RPC timeout id=${id}`)), 10000);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+
+  try {
+    const initRes = await rpc(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } });
+    assert.ok(initRes.result?.serverInfo);
+
+    // Schema exposes incremental and async properties
+    const toolsList = await rpc(2, 'tools/list', {});
+    const btTool = (toolsList.result?.tools || []).find((t) => t.name === 'build_and_test');
+    assert.ok(btTool?.inputSchema?.properties?.incremental, 'build_and_test must expose incremental');
+    assert.ok(btTool?.inputSchema?.properties?.async, 'build_and_test must expose async');
+
+    // Call build_and_test with async:true on a 450ms command and measure latency
+    const t0 = Date.now();
+    const asyncCall = await rpc(3, 'tools/call', {
+      name: 'build_and_test',
+      arguments: {
+        cwd: PLUGIN_ROOT,
+        command: process.execPath,
+        args: ['-e', 'setTimeout(() => { console.log("ok line 1"); console.log("warning: synthetic warn"); }, 450)'],
+        ambiente: 'nenhum',
+        async: true,
+      },
+    });
+    const elapsedMs = Date.now() - t0;
+    assert.ok(elapsedMs < 250, `async:true must return immediately (<250ms), took ${elapsedMs}ms`);
+    const scStart = JSON.parse(asyncCall.result?.content?.[0]?.text || 'null');
+    assert.equal(scStart?.running, true);
+    assert.ok(scStart?.jobId);
+    assert.ok(scStart?.logPath);
+    assert.equal(scStart?.statusHint, 'Call queue_status(jobId)');
+
+    // Wait via queue_status(jobId) for final result
+    const doneCall = await rpc(4, 'tools/call', {
+      name: 'queue_status',
+      arguments: { jobId: scStart.jobId },
+    });
+    const scDone = JSON.parse(doneCall.result?.content?.[0]?.text || 'null');
+    assert.equal(scDone?.ok, true);
+    assert.equal(scDone?.logPath, scStart.logPath);
+    assert.equal(fs.existsSync(scDone.logPath), true);
+    assert.ok(scDone.warnings.some((w) => w.includes('synthetic warn')));
+
+    // Verify slim_output compression preserves 100% of unique errors & warnings across repetitive noise
+    const noisyLines = [
+      ...Array.from({ length: 120 }, (_, i) => `[${i}/120] Building CXX object foo_${i}.cpp.obj`),
+      'src/bar.cpp(42): error C2065: undeclared identifier',
+      'src/bar.cpp(42): error C2065: undeclared identifier',
+      'src/baz.cpp(19): warning C4996: deprecated symbol',
+      ...Array.from({ length: 100 }, (_, i) => `Linking module_${i}...`),
+    ].join('\n');
+    const slimParsed = parseDirectBuildOutput(noisyLines, { command: 'cmake --build build', exitCode: 2 });
+    assert.ok(slimParsed.errors.some((e) => e.includes('C2065')), 'must retain unique error C2065');
+    assert.ok(slimParsed.warnings.some((w) => w.includes('C4996')), 'must retain unique warning C4996');
+  } finally {
+    try {
+      child.stdin.end();
+      await new Promise((r) => setTimeout(r, 150));
       child.kill();
     } catch {
       // ignore

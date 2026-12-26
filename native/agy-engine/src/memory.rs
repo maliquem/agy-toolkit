@@ -28,6 +28,9 @@ pub const MAX_MAX_BYTES: usize = 32_768;
 pub const SHORTLIST_K: usize = 256;
 pub const REPEATS_MAX_HAMMING: u32 = 138; // (768 - 138) / 768 = 82.03% bit agreement
 pub const WAL_COMPACT_THRESHOLD_BYTES: u64 = 64 * 1024;
+pub const EPISODIC_HOT_WINDOW_DAYS: i64 = 30;
+pub const EPISODIC_WAL_COMPACT_THRESHOLD_BYTES: u64 = 2 * 1024 * 1024;
+pub const SYNC_COOLDOWN_MS: i64 = 30_000;
 pub const CHECKPOINTS_VERSION: u32 = 1;
 const MAX_CHECKPOINT_REPOS: usize = 32;
 const FAST_EPISODIC_SEED_MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -119,7 +122,7 @@ impl SourceKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourceWatermark {
     pub canonical_path: String,
     pub source_kind: SourceKind,
@@ -132,7 +135,7 @@ pub struct SourceWatermark {
     pub is_subagent: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnRecord {
     pub id: u32,
     pub session_id: String,
@@ -153,6 +156,34 @@ pub struct SentenceRecord {
     pub text: String,
     pub sign_bits: [u64; SIGN_WORDS],
     pub token_len: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct WalSentenceRecord {
+    turn_id: u32,
+    lane: Lane,
+    token_len: u16,
+    sign_bits_hex: String,
+    text: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct EpisodicWalEntry {
+    refusal_filtered_delta: u64,
+    watermarks: Vec<SourceWatermark>,
+    #[serde(default)]
+    replace_sessions: Vec<String>,
+    #[serde(default)]
+    backfill_sessions: Vec<(String, String, bool)>,
+    turns: Vec<TurnRecord>,
+    sentences: Vec<WalSentenceRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncMode {
+    Off,
+    Auto,
+    Force,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -287,6 +318,12 @@ pub struct MemoryStore {
     pub handles: HashMap<String, HandleTarget>,
     pub episodic_loaded: bool,
     pub episodic_disk_stat: (u64, u64),
+    pub episodic_hot_stat: (u64, u64),
+    pub episodic_wal_stat: (u64, u64),
+    pub loaded_cold_shards: HashSet<String>,
+    pub all_cold_shards_loaded: bool,
+    pub episodic_wal_compact_threshold: u64,
+    pub last_sync_at_ms: i64,
     pub proc_disk_stat: (u64, u64),
     pub wal_disk_stat: (u64, u64),
 }
@@ -310,6 +347,12 @@ impl MemoryStore {
             handles: HashMap::new(),
             episodic_loaded: false,
             episodic_disk_stat: (0, 0),
+            episodic_hot_stat: (0, 0),
+            episodic_wal_stat: (0, 0),
+            loaded_cold_shards: HashSet::new(),
+            all_cold_shards_loaded: false,
+            episodic_wal_compact_threshold: EPISODIC_WAL_COMPACT_THRESHOLD_BYTES,
+            last_sync_at_ms: 0,
             proc_disk_stat: (0, 0),
             wal_disk_stat: (0, 0),
         }
@@ -317,6 +360,269 @@ impl MemoryStore {
 
     fn episodic_path(&self) -> PathBuf {
         self.dir.join("episodic.agymem")
+    }
+
+    fn episodic_hot_path(&self) -> PathBuf {
+        self.dir.join("episodic-hot.agymem")
+    }
+
+    fn episodic_wal_path(&self) -> PathBuf {
+        self.dir.join("episodic.wal.jsonl")
+    }
+
+    fn episodic_shards_dir(&self) -> PathBuf {
+        self.dir.join("shards")
+    }
+
+    fn episodic_shard_path(&self, ym: &str) -> PathBuf {
+        self.episodic_shards_dir().join(format!("episodic-{ym}.agymem"))
+    }
+
+    fn episodic_lock_path(&self) -> PathBuf {
+        self.dir.join("episodic.lock")
+    }
+
+    fn episodic_legacy_backup_path(&self) -> PathBuf {
+        self.dir.join("episodic.agymem.legacy.bak")
+    }
+
+    /// Authoritative episodic primary file stat (prefers sharded `episodic-hot.agymem` + WAL,
+    /// falling back to legacy monolithic `episodic.agymem`).
+    fn episodic_primary_stat(&self) -> (u64, u64) {
+        if let Some(hot_st) = stat_mtime_size(&self.episodic_hot_path()) {
+            let wal_st = stat_mtime_size(&self.episodic_wal_path()).unwrap_or((0, 0));
+            return (hot_st.0.max(wal_st.0), hot_st.1.saturating_add(wal_st.1));
+        }
+        if let Some(wal_st) = stat_mtime_size(&self.episodic_wal_path()) {
+            return wal_st;
+        }
+        stat_mtime_size(&self.episodic_path()).unwrap_or((0, 0))
+    }
+
+    fn list_cold_shards_on_disk(&self) -> Vec<(String, PathBuf)> {
+        let mut shards = Vec::new();
+        let Ok(rd) = fs::read_dir(self.episodic_shards_dir()) else {
+            return shards;
+        };
+        for ent in rd.flatten() {
+            let path = ent.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if let Some(rest) = name.strip_prefix("episodic-") {
+                if let Some(ym) = rest.strip_suffix(".agymem") {
+                    if ym.len() == 7 && ym.as_bytes()[4] == b'-' {
+                        shards.push((ym.to_string(), path));
+                    }
+                }
+            }
+        }
+        shards.sort_by(|a, b| b.0.cmp(&a.0));
+        shards
+    }
+
+    pub fn has_unloaded_cold_shards(&self) -> bool {
+        if self.all_cold_shards_loaded {
+            return false;
+        }
+        self.list_cold_shards_on_disk()
+            .into_iter()
+            .any(|(ym, _)| !self.loaded_cold_shards.contains(&ym))
+    }
+
+    fn turn_dedup_key(t: &TurnRecord) -> (String, u32, u8, u8, u64) {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in t.text.as_bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        (t.session_id.clone(), t.turn_idx, t.lane as u8, t.role as u8, h)
+    }
+
+    fn merge_cold_shard_from_disk(&mut self, ym: &str, shard_path: &Path) -> Option<usize> {
+        if self.loaded_cold_shards.contains(ym) {
+            return Some(0);
+        }
+        let Ok(bytes) = fs::read(shard_path) else {
+            // Transient read failure: do NOT permanently mark shard as loaded so future queries retry.
+            return None;
+        };
+        let mut tmp = MemoryStore::empty(self.dir.clone());
+        if !decode_episodic_snapshot(&bytes, &mut tmp) {
+            return None;
+        }
+
+        let mut seen_keys: HashSet<(String, u32, u8, u8, u64)> =
+            self.turns.iter().map(Self::turn_dedup_key).collect();
+        let mut id_remap: HashMap<u32, u32> = HashMap::new();
+        let mut added_turns = 0usize;
+
+        for mut t in tmp.turns {
+            let key = Self::turn_dedup_key(&t);
+            if !seen_keys.insert(key) {
+                continue;
+            }
+            let orig_id = t.id;
+            let assigned_id = if self.turn_by_id.contains_key(&orig_id) || orig_id == 0 {
+                let nid = self.next_turn_id;
+                self.next_turn_id = self.next_turn_id.saturating_add(1);
+                nid
+            } else {
+                if orig_id >= self.next_turn_id {
+                    self.next_turn_id = orig_id.saturating_add(1);
+                }
+                orig_id
+            };
+            t.id = assigned_id;
+            id_remap.insert(orig_id, assigned_id);
+            let vec_idx = self.turns.len();
+            self.turn_by_id.insert(assigned_id, vec_idx);
+            self.turns.push(t);
+            added_turns += 1;
+        }
+
+        for mut s in tmp.sentences {
+            if let Some(&new_tid) = id_remap.get(&s.turn_id) {
+                s.turn_id = new_tid;
+                self.sentences.push(s);
+            }
+        }
+
+        self.loaded_cold_shards.insert(ym.to_string());
+        Some(added_turns)
+    }
+
+    pub fn ensure_cold_shards_loaded(&mut self, min_year_month: Option<&str>) -> usize {
+        if self.all_cold_shards_loaded {
+            return 0;
+        }
+        let shards = self.list_cold_shards_on_disk();
+        let mut total_added = 0usize;
+        let mut all_covered = true;
+
+        for (ym, path) in shards {
+            if let Some(min_ym) = min_year_month {
+                if ym.as_str() < min_ym {
+                    all_covered = false;
+                    continue;
+                }
+            }
+            match self.merge_cold_shard_from_disk(&ym, &path) {
+                Some(added) => total_added += added,
+                None => all_covered = false,
+            }
+        }
+
+        if all_covered {
+            self.all_cold_shards_loaded = true;
+        }
+        if total_added > 0 {
+            self.rebuild_indices();
+        }
+        total_added
+    }
+
+    fn replay_episodic_wal_into(target: &mut MemoryStore, wal_path: &Path) -> bool {
+        let Ok(raw) = fs::read_to_string(wal_path) else {
+            return false;
+        };
+        let mut applied_any = false;
+        let mut existing_ids: HashSet<u32> = target.turns.iter().map(|t| t.id).collect();
+        let mut max_id: u32 = target.turns.iter().map(|t| t.id).max().unwrap_or(0);
+        // O(1) deterministic deduplication prevents duplicate turns/sentences on crash-replay
+        let mut seen_keys: HashSet<(String, u32, u8, u8, u64)> =
+            target.turns.iter().map(Self::turn_dedup_key).collect();
+
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(entry) = serde_json::from_str::<EpisodicWalEntry>(trimmed) else {
+                continue;
+            };
+            applied_any = true;
+            target.refusal_filtered = target
+                .refusal_filtered
+                .saturating_add(entry.refusal_filtered_delta);
+
+            if !entry.replace_sessions.is_empty() {
+                let rep_set: HashSet<&str> =
+                    entry.replace_sessions.iter().map(String::as_str).collect();
+                let removed_ids: HashSet<u32> = target
+                    .turns
+                    .iter()
+                    .filter(|t| rep_set.contains(t.session_id.as_str()))
+                    .map(|t| t.id)
+                    .collect();
+                if !removed_ids.is_empty() {
+                    for t in &target.turns {
+                        if removed_ids.contains(&t.id) {
+                            existing_ids.remove(&t.id);
+                            seen_keys.remove(&Self::turn_dedup_key(t));
+                        }
+                    }
+                    target
+                        .turns
+                        .retain(|t| !rep_set.contains(t.session_id.as_str()));
+                    target
+                        .sentences
+                        .retain(|s| !removed_ids.contains(&s.turn_id));
+                }
+            }
+
+            for (sid, repo, is_sub) in entry.backfill_sessions {
+                for t in &mut target.turns {
+                    if t.session_id == sid {
+                        if t.repo.is_empty() && !repo.is_empty() {
+                            t.repo = repo.clone();
+                        }
+                        if is_sub {
+                            t.is_subagent = true;
+                        }
+                    }
+                }
+            }
+
+            for wm in entry.watermarks {
+                target.watermarks.insert(wm.canonical_path.clone(), wm);
+            }
+
+            let mut id_map: HashMap<u32, u32> = HashMap::new();
+            for mut t in entry.turns {
+                let key = Self::turn_dedup_key(&t);
+                if !seen_keys.insert(key) {
+                    continue;
+                }
+                let orig = t.id;
+                let assigned = if orig == 0 || existing_ids.contains(&orig) {
+                    max_id = max_id.saturating_add(1);
+                    max_id
+                } else {
+                    if orig > max_id {
+                        max_id = orig;
+                    }
+                    orig
+                };
+                existing_ids.insert(assigned);
+                t.id = assigned;
+                id_map.insert(orig, assigned);
+                target.turns.push(t);
+            }
+
+            for ws in entry.sentences {
+                if let Some(&new_tid) = id_map.get(&ws.turn_id) {
+                    target.sentences.push(SentenceRecord {
+                        turn_id: new_tid,
+                        lane: ws.lane,
+                        text: ws.text,
+                        sign_bits: decode_sign_bits_hex(&ws.sign_bits_hex),
+                        token_len: ws.token_len,
+                    });
+                }
+            }
+        }
+        applied_any
     }
 
     fn checkpoints_path(&self) -> PathBuf {
@@ -403,11 +709,7 @@ impl MemoryStore {
         });
         items.truncate(MAX_CHECKPOINT_REPOS);
 
-        let ep_stat = if self.episodic_disk_stat != (0, 0) {
-            self.episodic_disk_stat
-        } else {
-            stat_mtime_size(&self.episodic_path()).unwrap_or((0, 0))
-        };
+        let ep_stat = self.episodic_primary_stat();
 
         CheckpointSidecar {
             version: CHECKPOINTS_VERSION,
@@ -652,20 +954,57 @@ impl MemoryStore {
             return;
         }
         self.episodic_loaded = true;
-        let ep_path = self.episodic_path();
-        if let Some(st) = stat_mtime_size(&ep_path) {
-            if let Ok(bytes) = fs::read(&ep_path) {
+        let hot_path = self.episodic_hot_path();
+        let wal_path = self.episodic_wal_path();
+        let legacy_path = self.episodic_path();
+
+        let mut loaded_any = false;
+        if let Some(hot_st) = stat_mtime_size(&hot_path) {
+            if let Ok(bytes) = fs::read(&hot_path) {
+                if decode_episodic_snapshot(&bytes, self) {
+                    self.episodic_hot_stat = hot_st;
+                    self.all_cold_shards_loaded = self.list_cold_shards_on_disk().is_empty();
+                    loaded_any = true;
+                }
+            }
+            if let Some(wal_st) = stat_mtime_size(&wal_path) {
+                if Self::replay_episodic_wal_into(self, &wal_path) {
+                    self.episodic_wal_stat = wal_st;
+                    loaded_any = true;
+                }
+            }
+        } else if let Some(st) = stat_mtime_size(&legacy_path) {
+            // 100% backward-compatible read of legacy monolithic episodic.agymem
+            if let Ok(bytes) = fs::read(&legacy_path) {
                 if decode_episodic_snapshot(&bytes, self) {
                     self.episodic_disk_stat = st;
-                    self.rebuild_indices();
-                    let sidecar_stale = self
-                        .read_checkpoints_sidecar()
-                        .map(|sc| sc.episodic_mtime_ns != st.0 || sc.episodic_size != st.1)
-                        .unwrap_or(true);
-                    if sidecar_stale {
-                        let _ = self.write_checkpoints_sidecar();
-                    }
+                    self.all_cold_shards_loaded = true;
+                    loaded_any = true;
                 }
+            }
+            if let Some(wal_st) = stat_mtime_size(&wal_path) {
+                if Self::replay_episodic_wal_into(self, &wal_path) {
+                    self.episodic_wal_stat = wal_st;
+                    loaded_any = true;
+                }
+            }
+        } else if let Some(wal_st) = stat_mtime_size(&wal_path) {
+            if Self::replay_episodic_wal_into(self, &wal_path) {
+                self.episodic_wal_stat = wal_st;
+                self.all_cold_shards_loaded = self.list_cold_shards_on_disk().is_empty();
+                loaded_any = true;
+            }
+        }
+
+        if loaded_any {
+            self.rebuild_indices();
+            let primary_st = self.episodic_primary_stat();
+            let sidecar_stale = self
+                .read_checkpoints_sidecar()
+                .map(|sc| sc.episodic_mtime_ns != primary_st.0 || sc.episodic_size != primary_st.1)
+                .unwrap_or(true);
+            if sidecar_stale {
+                let _ = self.write_checkpoints_sidecar();
             }
         }
     }
@@ -722,39 +1061,319 @@ impl MemoryStore {
         }
     }
 
-    fn refresh_if_externally_modified(&mut self) {
+    pub(crate) fn refresh_if_externally_modified(&mut self) {
         if self.episodic_loaded {
-            let ep_stat = stat_mtime_size(&self.episodic_path()).unwrap_or((0, 0));
-            if ep_stat != (0, 0) && ep_stat != self.episodic_disk_stat {
-                if let Ok(bytes) = fs::read(self.episodic_path()) {
-                    let mut fresh = MemoryStore::empty(self.dir.clone());
-                    if decode_episodic_snapshot(&bytes, &mut fresh) {
-                        fresh.rebuild_indices();
-                        self.watermarks = fresh.watermarks;
-                        self.turns = fresh.turns;
-                        self.turn_by_id = fresh.turn_by_id;
-                        self.session_turns = fresh.session_turns;
-                        self.sentences = fresh.sentences;
-                        self.lane_sentence_indices = fresh.lane_sentence_indices;
-                        self.inverted = fresh.inverted;
-                        self.inverted_ready = fresh.inverted_ready;
-                        self.avg_sent_len = fresh.avg_sent_len;
-                        self.next_turn_id = fresh.next_turn_id;
-                        self.refusal_filtered = fresh.refusal_filtered;
-                        self.episodic_disk_stat = ep_stat;
-                    }
+            let hot_stat = stat_mtime_size(&self.episodic_hot_path()).unwrap_or((0, 0));
+            let wal_stat = stat_mtime_size(&self.episodic_wal_path()).unwrap_or((0, 0));
+            let leg_stat = stat_mtime_size(&self.episodic_path()).unwrap_or((0, 0));
+
+            let changed = if hot_stat != (0, 0) || wal_stat != (0, 0) {
+                hot_stat != self.episodic_hot_stat || wal_stat != self.episodic_wal_stat
+            } else {
+                leg_stat != (0, 0) && leg_stat != self.episodic_disk_stat
+            };
+
+            if changed {
+                let mut fresh = MemoryStore::empty(self.dir.clone());
+                fresh.episodic_wal_compact_threshold = self.episodic_wal_compact_threshold;
+                fresh.ensure_episodic_loaded();
+                if !fresh.turns.is_empty() || !fresh.watermarks.is_empty() {
+                    self.watermarks = fresh.watermarks;
+                    self.turns = fresh.turns;
+                    self.turn_by_id = fresh.turn_by_id;
+                    self.session_turns = fresh.session_turns;
+                    self.sentences = fresh.sentences;
+                    self.lane_sentence_indices = fresh.lane_sentence_indices;
+                    self.inverted = fresh.inverted;
+                    self.inverted_ready = fresh.inverted_ready;
+                    self.avg_sent_len = fresh.avg_sent_len;
+                    self.next_turn_id = fresh.next_turn_id;
+                    self.refusal_filtered = fresh.refusal_filtered;
+                    self.episodic_disk_stat = fresh.episodic_disk_stat;
+                    self.episodic_hot_stat = fresh.episodic_hot_stat;
+                    self.episodic_wal_stat = fresh.episodic_wal_stat;
+                    self.loaded_cold_shards = fresh.loaded_cold_shards;
+                    self.all_cold_shards_loaded = fresh.all_cold_shards_loaded;
                 }
             }
         }
         self.refresh_procedural_if_externally_modified();
     }
 
-    fn save_episodic_snapshot(&mut self) -> EngineResult<()> {
+    /// Compacts in-memory episodic state into hot (`episodic-hot.agymem`, <=30 days)
+    /// + cold monthly shards (`shards/episodic-YYYY-MM.agymem`, >30 days), clears
+    /// `episodic.wal.jsonl`, and preserves any legacy `episodic.agymem` safely as `.legacy.bak`.
+    /// MUST be called under `episodic.lock`.
+    fn compact_and_shard_episodic_locked(&mut self, reload_from_disk_first: bool) -> EngineResult<()> {
         self.episodic_loaded = true;
-        let ep_path = self.episodic_path();
-        let encoded = encode_episodic_snapshot(self);
-        atomic_write_bytes(&ep_path, &encoded, "agymem")?;
-        self.episodic_disk_stat = stat_mtime_size(&ep_path).unwrap_or((0, 0));
+
+        // Under episodic.lock, reload authoritative hot shard + full WAL from disk so
+        // concurrent writers' WAL entries are NEVER wiped by compaction.
+        if reload_from_disk_first {
+            let mut disk_view = MemoryStore::empty(self.dir.clone());
+            disk_view.episodic_wal_compact_threshold = self.episodic_wal_compact_threshold;
+            let hot_path = self.episodic_hot_path();
+            let wal_path = self.episodic_wal_path();
+            let legacy_path = self.episodic_path();
+            let mut loaded_base = false;
+
+            if hot_path.exists() {
+                let bytes = fs::read(&hot_path)?;
+                if !decode_episodic_snapshot(&bytes, &mut disk_view) {
+                    return Err(EngineError::Other(format!(
+                        "Failed to decode hot shard {} during compaction",
+                        hot_path.display()
+                    )));
+                }
+                loaded_base = true;
+            } else if legacy_path.exists() {
+                let bytes = fs::read(&legacy_path)?;
+                if !decode_episodic_snapshot(&bytes, &mut disk_view) {
+                    return Err(EngineError::Other(format!(
+                        "Failed to decode legacy {} during compaction",
+                        legacy_path.display()
+                    )));
+                }
+                loaded_base = true;
+            }
+
+            if wal_path.exists() {
+                let _ = Self::replay_episodic_wal_into(&mut disk_view, &wal_path);
+                loaded_base = true;
+            }
+
+            if loaded_base {
+                // Preserve any already-loaded cold shards by keeping them marked appropriately
+                // while adopting the authoritative disk hot + WAL union.
+                let mut seen_keys: HashSet<(String, u32, u8, u8, u64)> =
+                    disk_view.turns.iter().map(Self::turn_dedup_key).collect();
+                let mut used_ids: HashSet<u32> = disk_view.turns.iter().map(|t| t.id).collect();
+                let mut max_id: u32 = disk_view.turns.iter().map(|t| t.id).max().unwrap_or(0);
+                let mut id_map: HashMap<u32, u32> = HashMap::new();
+
+                // Merge any in-memory cold-shard turns already loaded in self so they stay intact
+                for t in &self.turns {
+                    let k = Self::turn_dedup_key(t);
+                    if seen_keys.insert(k) {
+                        let assigned = if t.id == 0 || used_ids.contains(&t.id) {
+                            max_id = max_id.saturating_add(1);
+                            max_id
+                        } else {
+                            if t.id > max_id {
+                                max_id = t.id;
+                            }
+                            t.id
+                        };
+                        used_ids.insert(assigned);
+                        id_map.insert(t.id, assigned);
+                        let mut cloned = t.clone();
+                        cloned.id = assigned;
+                        disk_view.turns.push(cloned);
+                    }
+                }
+                for s in &self.sentences {
+                    if let Some(&ntid) = id_map.get(&s.turn_id) {
+                        let mut cloned = s.clone();
+                        cloned.turn_id = ntid;
+                        disk_view.sentences.push(cloned);
+                    }
+                }
+                for (k, wm) in &self.watermarks {
+                    disk_view.watermarks.entry(k.clone()).or_insert_with(|| wm.clone());
+                }
+
+                disk_view.rebuild_indices();
+                self.watermarks = disk_view.watermarks;
+                self.turns = disk_view.turns;
+                self.turn_by_id = disk_view.turn_by_id;
+                self.session_turns = disk_view.session_turns;
+                self.sentences = disk_view.sentences;
+                self.lane_sentence_indices = disk_view.lane_sentence_indices;
+                self.inverted = disk_view.inverted;
+                self.inverted_ready = disk_view.inverted_ready;
+                self.avg_sent_len = disk_view.avg_sent_len;
+                self.next_turn_id = disk_view.next_turn_id;
+                self.refusal_filtered = self.refusal_filtered.max(disk_view.refusal_filtered);
+            }
+        }
+
+        let hot_cutoff = now_ms() - EPISODIC_HOT_WINDOW_DAYS * 86_400_000;
+
+        // Partition sessions by their latest turn timestamp so a session is never split across shards.
+        let mut session_latest: HashMap<&str, i64> = HashMap::new();
+        for t in &self.turns {
+            let entry = session_latest.entry(t.session_id.as_str()).or_insert(i64::MIN);
+            if t.timestamp_ms > *entry {
+                *entry = t.timestamp_ms;
+            }
+        }
+
+        let mut hot_turns: Vec<TurnRecord> = Vec::new();
+        let mut hot_turn_ids: HashSet<u32> = HashSet::new();
+        let mut cold_turns_by_ym: HashMap<String, Vec<TurnRecord>> = HashMap::new();
+        let mut cold_turn_ym: HashMap<u32, String> = HashMap::new();
+
+        for t in &self.turns {
+            let latest = session_latest.get(t.session_id.as_str()).copied().unwrap_or(0);
+            if latest <= 0 || latest >= hot_cutoff {
+                hot_turn_ids.insert(t.id);
+                hot_turns.push(t.clone());
+            } else {
+                let ym = year_month_from_ms(latest);
+                cold_turn_ym.insert(t.id, ym.clone());
+                cold_turns_by_ym.entry(ym).or_default().push(t.clone());
+            }
+        }
+
+        let mut hot_sentences: Vec<SentenceRecord> = Vec::new();
+        let mut cold_sents_by_ym: HashMap<String, Vec<SentenceRecord>> = HashMap::new();
+        for s in &self.sentences {
+            if hot_turn_ids.contains(&s.turn_id) {
+                hot_sentences.push(s.clone());
+            } else if let Some(ym) = cold_turn_ym.get(&s.turn_id) {
+                cold_sents_by_ym.entry(ym.clone()).or_default().push(s.clone());
+            }
+        }
+
+        // Write cold monthly shards first (merging with any unloaded pre-existing shard of same month;
+        // REFUSE to overwrite if reading/decoding an existing shard fails!).
+        if !cold_turns_by_ym.is_empty() {
+            fs::create_dir_all(self.episodic_shards_dir())?;
+            for (ym, mut c_turns) in cold_turns_by_ym {
+                let mut c_sents = cold_sents_by_ym.remove(&ym).unwrap_or_default();
+                let shard_path = self.episodic_shard_path(&ym);
+
+                if !self.loaded_cold_shards.contains(&ym) && shard_path.exists() {
+                    let old_bytes = fs::read(&shard_path)?;
+                    let mut existing = MemoryStore::empty(self.dir.clone());
+                    if !decode_episodic_snapshot(&old_bytes, &mut existing) {
+                        return Err(EngineError::Other(format!(
+                            "Corrupt or unreadable cold shard {}; refusing to overwrite",
+                            shard_path.display()
+                        )));
+                    }
+                    let mut seen_keys: HashSet<(String, u32, u8, u8, u64)> =
+                        c_turns.iter().map(Self::turn_dedup_key).collect();
+                    let mut used_ids: HashSet<u32> = c_turns.iter().map(|t| t.id).collect();
+                    let mut max_id = c_turns.iter().map(|t| t.id).max().unwrap_or(0);
+                    let mut remap: HashMap<u32, u32> = HashMap::new();
+                    for mut ot in existing.turns {
+                        if !seen_keys.insert(Self::turn_dedup_key(&ot)) {
+                            continue;
+                        }
+                        let orig = ot.id;
+                        let assigned = if orig == 0 || used_ids.contains(&orig) {
+                            max_id = max_id.saturating_add(1);
+                            max_id
+                        } else {
+                            if orig > max_id {
+                                max_id = orig;
+                            }
+                            orig
+                        };
+                        used_ids.insert(assigned);
+                        ot.id = assigned;
+                        remap.insert(orig, assigned);
+                        c_turns.push(ot);
+                    }
+                    for mut os in existing.sentences {
+                        if let Some(&ntid) = remap.get(&os.turn_id) {
+                            os.turn_id = ntid;
+                            c_sents.push(os);
+                        }
+                    }
+                }
+
+                let mut shard_store = MemoryStore::empty(self.dir.clone());
+                shard_store.turns = c_turns;
+                shard_store.sentences = c_sents;
+                let encoded = encode_episodic_snapshot(&shard_store);
+                atomic_write_bytes(&shard_path, &encoded, "agymem")?;
+            }
+        }
+
+        // Write hot shard (`episodic-hot.agymem`) containing authoritative watermarks + hot turns/sentences
+        let mut hot_store = MemoryStore::empty(self.dir.clone());
+        hot_store.refusal_filtered = self.refusal_filtered;
+        hot_store.watermarks = self.watermarks.clone();
+        hot_store.turns = hot_turns;
+        hot_store.sentences = hot_sentences;
+        let hot_bytes = encode_episodic_snapshot(&hot_store);
+        let hot_path = self.episodic_hot_path();
+        atomic_write_bytes(&hot_path, &hot_bytes, "agymem")?;
+
+        // Clear compacted delta WAL with retry backoff & error propagation (never silently ignore)
+        let wal_path = self.episodic_wal_path();
+        if wal_path.exists() {
+            let mut removed = false;
+            let mut last_err = None;
+            for attempt in 0..5u64 {
+                match fs::remove_file(&wal_path) {
+                    Ok(()) => {
+                        removed = true;
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        removed = true;
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = Some(e);
+                        std::thread::sleep(std::time::Duration::from_millis(5 * (attempt + 1)));
+                    }
+                }
+            }
+            if !removed {
+                return Err(EngineError::Io(last_err.unwrap_or_else(|| {
+                    std::io::Error::other("failed to remove compacted episodic.wal.jsonl")
+                })));
+            }
+        }
+
+        // Safely preserve legacy monolithic `episodic.agymem` as `.legacy.bak` after successful sharding
+        let legacy_path = self.episodic_path();
+        if legacy_path.exists() {
+            let bak_path = self.episodic_legacy_backup_path();
+            if !bak_path.exists() {
+                fs::rename(&legacy_path, &bak_path)?;
+            } else {
+                fs::remove_file(&legacy_path)?;
+            }
+            self.episodic_disk_stat = (0, 0);
+        }
+
+        self.episodic_hot_stat = stat_mtime_size(&hot_path).unwrap_or((0, 0));
+        self.episodic_wal_stat = (0, 0);
+        let _ = self.write_checkpoints_sidecar();
+        Ok(())
+    }
+
+    fn append_episodic_wal_or_compact(&mut self, delta: EpisodicWalEntry) -> EngineResult<()> {
+        fs::create_dir_all(&self.dir)?;
+        let _lock = ProceduralFileLock::acquire(&self.episodic_lock_path())?;
+
+        // First write on a brand-new or legacy monolithic store -> shard cleanly right away
+        if !self.episodic_hot_path().exists() {
+            return self.compact_and_shard_episodic_locked(false);
+        }
+
+        // Fast incremental append-only WAL write (<2ms vs rewriting hundreds of MB!)
+        let wal_path = self.episodic_wal_path();
+        let line = serde_json::to_string(&delta)?;
+        {
+            let mut file = OpenOptions::new().create(true).append(true).open(&wal_path)?;
+            file.write_all(line.as_bytes())?;
+            file.write_all(b"\n")?;
+            let _ = file.sync_data();
+        }
+        let wal_stat = stat_mtime_size(&wal_path).unwrap_or((0, 0));
+        self.episodic_wal_stat = wal_stat;
+
+        if wal_stat.1 >= self.episodic_wal_compact_threshold {
+            // Reload hot + full WAL under lock before compacting so concurrent writers are preserved!
+            return self.compact_and_shard_episodic_locked(true);
+        }
+
         let _ = self.write_checkpoints_sidecar();
         Ok(())
     }
@@ -1347,6 +1966,46 @@ fn decode_episodic_snapshot(bytes: &[u8], store: &mut MemoryStore) -> bool {
     store.turns = turns;
     store.sentences = sentences;
     true
+}
+
+// ---------- Hex Sign-Bits & Year-Month Date Helpers ----------
+
+fn encode_sign_bits_hex(bits: &[u64; SIGN_WORDS]) -> String {
+    let mut out = String::with_capacity(SIGN_WORDS * 16);
+    for &w in bits {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{w:016x}");
+    }
+    out
+}
+
+fn decode_sign_bits_hex(hex: &str) -> [u64; SIGN_WORDS] {
+    let mut out = [0u64; SIGN_WORDS];
+    if hex.len() < SIGN_WORDS * 16 {
+        return out;
+    }
+    for (i, slot) in out.iter_mut().enumerate() {
+        let start = i * 16;
+        if let Ok(v) = u64::from_str_radix(&hex[start..start + 16], 16) {
+            *slot = v;
+        }
+    }
+    out
+}
+
+/// Exact Gregorian YYYY-MM from Unix timestamp in milliseconds (Howard Hinnant civil-from-days).
+fn year_month_from_ms(ts_ms: i64) -> String {
+    let days = ts_ms.div_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}")
 }
 
 // ---------- UTF-8, Time, and Path Helpers ----------
@@ -2795,11 +3454,36 @@ pub struct SyncReport {
 
 /// Incrementally syncs all configured multi-agent sources into the Episodic store.
 /// Unchanged files (matching canonical_path + mtime_ns + size_bytes) cost 0 re-parses.
+/// Uses append-only `episodic.wal.jsonl` delta persistence with automatic hot/cold sharding.
 pub fn sync_episodic(
     store: &mut MemoryStore,
     sources_override: Option<&SourcesOverride>,
 ) -> EngineResult<SyncReport> {
+    sync_episodic_with_mode(store, sources_override, SyncMode::Force)
+}
+
+pub fn sync_episodic_with_mode(
+    store: &mut MemoryStore,
+    sources_override: Option<&SourcesOverride>,
+    mode: SyncMode,
+) -> EngineResult<SyncReport> {
     let t0 = std::time::Instant::now();
+    if mode == SyncMode::Off {
+        return Ok(SyncReport::default());
+    }
+    // Decouple heavy disk rescan from query hot-path when synced recently (<30s)
+    if mode == SyncMode::Auto
+        && sources_override.is_none()
+        && store.last_sync_at_ms > 0
+        && now_ms().saturating_sub(store.last_sync_at_ms) < SYNC_COOLDOWN_MS
+    {
+        return Ok(SyncReport {
+            sources_checked: store.watermarks.len(),
+            sources_skipped_unchanged: store.watermarks.len(),
+            ..Default::default()
+        });
+    }
+
     let discovered = discover_sources(sources_override);
     let mut report = SyncReport {
         sources_checked: discovered.len(),
@@ -2861,8 +3545,20 @@ pub fn sync_episodic(
     }
 
     if work.is_empty() {
+        store.last_sync_at_ms = now_ms();
         report.elapsed_ms = t0.elapsed().as_millis() as u64;
         return Ok(report);
+    }
+
+    // If an updated transcript belongs to an archived cold session not yet in RAM, load cold shards first
+    if !store.all_cold_shards_loaded
+        && work.iter().any(|w| {
+            w.prev
+                .as_ref()
+                .is_some_and(|p| !store.session_turns.contains_key(&p.session_id))
+        })
+    {
+        store.ensure_cold_shards_loaded(None);
     }
 
     let outcomes: Vec<FileIngestOutcome> = work
@@ -2903,18 +3599,29 @@ pub fn sync_episodic(
         store.sentences.retain(|s| !removed_turn_ids.contains(&s.turn_id));
     }
 
+    let mut wal_delta = EpisodicWalEntry {
+        replace_sessions: sessions_to_replace.iter().cloned().collect(),
+        ..Default::default()
+    };
+
     let need_full_rebuild = !sessions_to_replace.is_empty();
     let mut touched_sessions: HashSet<String> = HashSet::new();
     for out in outcomes {
         report.sources_ingested += 1;
         report.refusal_filtered += out.refusal_filtered;
         store.refusal_filtered += out.refusal_filtered;
+        wal_delta.refusal_filtered_delta = wal_delta
+            .refusal_filtered_delta
+            .saturating_add(out.refusal_filtered);
 
         // Backfill late-discovered repo or subagent classification onto earlier turns in the same session
         let wm_sid = out.watermark.session_id.clone();
         let wm_repo = out.watermark.repo.clone();
         let wm_sub = out.watermark.is_subagent;
         if !out.replace_session && (!wm_repo.is_empty() || wm_sub) {
+            wal_delta
+                .backfill_sessions
+                .push((wm_sid.clone(), wm_repo.clone(), wm_sub));
             if need_full_rebuild {
                 // `store.turns.retain` shifted indices above; match by session_id directly
                 for t in &mut store.turns {
@@ -2939,6 +3646,7 @@ pub fn sync_episodic(
             }
         }
 
+        wal_delta.watermarks.push(out.watermark.clone());
         store
             .watermarks
             .insert(out.watermark.canonical_path.clone(), out.watermark);
@@ -2948,7 +3656,7 @@ pub fn sync_episodic(
             store.next_turn_id = store.next_turn_id.saturating_add(1);
             let turn_vec_idx = store.turns.len();
             let sid_for_idx = d.session_id.clone();
-            store.turns.push(TurnRecord {
+            let turn_rec = TurnRecord {
                 id: tid,
                 session_id: d.session_id,
                 source_kind: d.source_kind,
@@ -2959,7 +3667,9 @@ pub fn sync_episodic(
                 timestamp_ms: d.timestamp_ms,
                 is_subagent: d.is_subagent,
                 text: d.text,
-            });
+            };
+            wal_delta.turns.push(turn_rec.clone());
+            store.turns.push(turn_rec);
             report.turns_added += 1;
 
             if !need_full_rebuild {
@@ -2987,6 +3697,13 @@ pub fn sync_episodic(
                         }
                     }
                 }
+                wal_delta.sentences.push(WalSentenceRecord {
+                    turn_id: tid,
+                    lane: d.lane,
+                    token_len: tlen,
+                    sign_bits_hex: encode_sign_bits_hex(&sbits),
+                    text: stext.clone(),
+                });
                 store.sentences.push(SentenceRecord {
                     turn_id: tid,
                     lane: d.lane,
@@ -3014,9 +3731,10 @@ pub fn sync_episodic(
     }
 
     if report.sources_ingested > 0 {
-        store.save_episodic_snapshot()?;
+        store.append_episodic_wal_or_compact(wal_delta)?;
     }
 
+    store.last_sync_at_ms = now_ms();
     report.elapsed_ms = t0.elapsed().as_millis() as u64;
     Ok(report)
 }
@@ -3033,6 +3751,8 @@ pub struct SearchOptions {
     pub since_top: bool,
     pub include_subagents: bool,
     pub sync: bool,
+    pub sync_mode: Option<SyncMode>,
+    pub include_cold: Option<bool>,
     pub sources: Option<SourcesOverride>,
 }
 
@@ -3047,7 +3767,22 @@ impl Default for SearchOptions {
             since_top: true,
             include_subagents: true,
             sync: true,
+            sync_mode: None,
+            include_cold: None,
             sources: None,
+        }
+    }
+}
+
+impl SearchOptions {
+    fn effective_sync_mode(&self) -> SyncMode {
+        if let Some(m) = self.sync_mode {
+            return m;
+        }
+        if self.sync {
+            SyncMode::Auto
+        } else {
+            SyncMode::Off
         }
     }
 }
@@ -3098,8 +3833,12 @@ impl PartialOrd for HammingCand {
 
 pub fn search_memory(store: &mut MemoryStore, opts: &SearchOptions) -> EngineResult<Value> {
     let t0 = std::time::Instant::now();
-    if opts.sync {
-        let _ = sync_episodic(store, opts.sources.as_ref());
+    let sync_mode = opts.effective_sync_mode();
+    if sync_mode != SyncMode::Off {
+        let _ = sync_episodic_with_mode(store, opts.sources.as_ref(), sync_mode);
+    }
+    if opts.include_cold == Some(true) {
+        store.ensure_cold_shards_loaded(None);
     }
     store.ensure_inverted_index();
 
@@ -3132,240 +3871,252 @@ pub fn search_memory(store: &mut MemoryStore, opts: &SearchOptions) -> EngineRes
     let q_tok_set: HashSet<&str> = q_toks.iter().map(String::as_str).collect();
     let now = now_ms();
 
-    // --- Stage 1: Hardware POPCNT Hamming Shortlist (top 256, lane-partitioned!) ---
-    let mut heap: BinaryHeap<HammingCand> = BinaryHeap::with_capacity(SHORTLIST_K + 1);
-    for lane in [Lane::Transcript, Lane::Tool, Lane::Document, Lane::Procedural] {
-        if !lane_allowed(lane, &lane_filter) {
-            continue;
-        }
-        for &s_idx_u32 in &store.lane_sentence_indices[lane as usize] {
-            let s_idx = s_idx_u32 as usize;
-            let sent = &store.sentences[s_idx];
-            if !opts.include_subagents {
-                if let Some(&ti) = store.turn_by_id.get(&sent.turn_id) {
-                    if store.turns[ti].is_subagent {
-                        continue;
-                    }
-                }
+    let score_current_store = |st: &MemoryStore| -> (Vec<RankedHit>, bool) {
+        // --- Stage 1: Hardware POPCNT Hamming Shortlist (top 256, lane-partitioned!) ---
+        let mut heap: BinaryHeap<HammingCand> = BinaryHeap::with_capacity(SHORTLIST_K + 1);
+        for lane in [Lane::Transcript, Lane::Tool, Lane::Document, Lane::Procedural] {
+            if !lane_allowed(lane, &lane_filter) {
+                continue;
             }
-            let dist = hamming_768(&sent.sign_bits, &q_bits);
-            if heap.len() < SHORTLIST_K {
-                heap.push(HammingCand { dist, idx: s_idx });
-            } else if let Some(worst) = heap.peek() {
-                if dist < worst.dist {
-                    heap.pop();
-                    heap.push(HammingCand { dist, idx: s_idx });
-                }
-            }
-        }
-    }
-
-    // --- Stage 2: 256-Entry Byte-Wise Asymmetric LUT Rerank ---
-    let mut lut_scored: Vec<(usize, f32)> = heap
-        .into_iter()
-        .map(|c| {
-            let score = score_asymmetric_lut(&lut, &store.sentences[c.idx].sign_bits);
-            (c.idx, score)
-        })
-        .collect();
-    lut_scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-
-    let mut lut_ranks: HashMap<usize, (usize, f32, f32)> = HashMap::with_capacity(lut_scored.len());
-    for (rank, &(s_idx, lscore)) in lut_scored.iter().enumerate() {
-        lut_ranks.insert(s_idx, (rank + 1, lscore, lscore / q_l1));
-    }
-
-    // --- Stage 3: Inverted Token/Identifier BM25 + RRF Fusion ---
-    let n_docs = store.sentences.len().max(1) as f32;
-    let avg_dl = store.avg_sent_len.max(1.0);
-    let mut bm25_scores: HashMap<usize, f32> = HashMap::new();
-    let unique_q_toks: Vec<&str> = q_tok_set.iter().copied().collect();
-
-    for tok in &unique_q_toks {
-        if let Some(postings) = store.inverted.get(*tok) {
-            let df = postings.len() as f32;
-            let idf = ((n_docs - df + 0.5) / (df + 0.5) + 1.0).ln().max(0.05);
-            let boost = if tok.starts_with("0x") || tok.contains('_') {
-                1.6
-            } else {
-                1.0
-            };
-            for &(s_idx_u32, tf_u16) in postings {
+            for &s_idx_u32 in &st.lane_sentence_indices[lane as usize] {
                 let s_idx = s_idx_u32 as usize;
-                let sent = &store.sentences[s_idx];
-                if !lane_allowed(sent.lane, &lane_filter) {
-                    continue;
-                }
+                let sent = &st.sentences[s_idx];
                 if !opts.include_subagents {
-                    if let Some(&ti) = store.turn_by_id.get(&sent.turn_id) {
-                        if store.turns[ti].is_subagent {
+                    if let Some(&ti) = st.turn_by_id.get(&sent.turn_id) {
+                        if st.turns[ti].is_subagent {
                             continue;
                         }
                     }
                 }
-                let tf = tf_u16 as f32;
-                let dl = sent.token_len.max(1) as f32;
-                let k1 = 1.2f32;
-                let b = 0.75f32;
-                let score = idf * boost * (tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * (dl / avg_dl)));
-                *bm25_scores.entry(s_idx).or_insert(0.0) += score;
-            }
-        }
-    }
-
-    let mut bm25_sorted: Vec<(usize, f32)> = bm25_scores.into_iter().collect();
-    bm25_sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
-    bm25_sorted.truncate(SHORTLIST_K);
-
-    let mut bm25_ranks: HashMap<usize, usize> = HashMap::with_capacity(bm25_sorted.len());
-    for (rank, &(s_idx, _)) in bm25_sorted.iter().enumerate() {
-        bm25_ranks.insert(s_idx, rank + 1);
-    }
-
-    let mut all_cands: HashSet<usize> = HashSet::with_capacity(lut_ranks.len() + bm25_ranks.len());
-    all_cands.extend(lut_ranks.keys().copied());
-    all_cands.extend(bm25_ranks.keys().copied());
-
-    // Fuse RRF + recency decay + same-repo affinity, deduplicating by turn_id.
-    // Because q_vec is L2-normalized, E[lut_score]=0 and std=1.0 for random bits regardless of sparsity.
-    // Require either an inverted BM25 match or >= 4.2 sigma + >= 0.22 L1 alignment.
-    let mut best_by_turn: HashMap<u32, (f32, usize)> = HashMap::new();
-    for s_idx in all_cands {
-        let has_bm25 = bm25_ranks.contains_key(&s_idx);
-        let lut_entry = lut_ranks.get(&s_idx).copied();
-        let (lut_z, lut_norm) = lut_entry.map(|(_, z, norm)| (z, norm)).unwrap_or((0.0, 0.0));
-        if !has_bm25 && (lut_z < 4.2 || lut_norm < 0.22) {
-            continue;
-        }
-        let sent = &store.sentences[s_idx];
-        let Some(&t_idx) = store.turn_by_id.get(&sent.turn_id) else {
-            continue;
-        };
-        let turn = &store.turns[t_idx];
-        let r_lut = lut_entry
-            .filter(|&(_, z, _)| z >= 2.0)
-            .map(|(r, _, _)| 1.0 / (60.0 + r as f32))
-            .unwrap_or(0.0);
-        let r_bm25 = bm25_ranks
-            .get(&s_idx)
-            .map(|&r| 1.20 / (60.0 + r as f32))
-            .unwrap_or(0.0);
-        let mut score = r_lut + r_bm25;
-
-        // Recency decay (45-day half-life)
-        let age_days = ((now - turn.timestamp_ms).max(0) as f32) / 86_400_000.0;
-        let recency = 0.85 + 0.15 / (1.0 + age_days / 45.0);
-        score *= recency;
-
-        // Same-repo affinity boost
-        if let Some(ref rh) = repo_hint {
-            let trepo = turn.repo.to_ascii_lowercase();
-            if !trepo.is_empty() && (trepo == *rh || trepo.contains(rh) || rh.contains(&trepo)) {
-                score *= 1.28;
+                let dist = hamming_768(&sent.sign_bits, &q_bits);
+                if heap.len() < SHORTLIST_K {
+                    heap.push(HammingCand { dist, idx: s_idx });
+                } else if let Some(worst) = heap.peek() {
+                    if dist < worst.dist {
+                        heap.pop();
+                        heap.push(HammingCand { dist, idx: s_idx });
+                    }
+                }
             }
         }
 
-        // Slight preference for master chat over subagent prose when scores tie
-        if turn.is_subagent {
-            score *= 0.94;
+        // --- Stage 2: 256-Entry Byte-Wise Asymmetric LUT Rerank ---
+        let mut lut_scored: Vec<(usize, f32)> = heap
+            .into_iter()
+            .map(|c| {
+                let score = score_asymmetric_lut(&lut, &st.sentences[c.idx].sign_bits);
+                (c.idx, score)
+            })
+            .collect();
+        lut_scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+        let mut lut_ranks: HashMap<usize, (usize, f32, f32)> = HashMap::with_capacity(lut_scored.len());
+        for (rank, &(s_idx, lscore)) in lut_scored.iter().enumerate() {
+            lut_ranks.insert(s_idx, (rank + 1, lscore, lscore / q_l1));
         }
 
-        let entry = best_by_turn.entry(sent.turn_id).or_insert((f32::NEG_INFINITY, s_idx));
-        if score > entry.0 {
-            *entry = (score, s_idx);
+        // --- Stage 3: Inverted Token/Identifier BM25 + RRF Fusion ---
+        let n_docs = st.sentences.len().max(1) as f32;
+        let avg_dl = st.avg_sent_len.max(1.0);
+        let mut bm25_scores: HashMap<usize, f32> = HashMap::new();
+        let unique_q_toks: Vec<&str> = q_tok_set.iter().copied().collect();
+
+        for tok in &unique_q_toks {
+            if let Some(postings) = st.inverted.get(*tok) {
+                let df = postings.len() as f32;
+                let idf = ((n_docs - df + 0.5) / (df + 0.5) + 1.0).ln().max(0.05);
+                let boost = if tok.starts_with("0x") || tok.contains('_') {
+                    1.6
+                } else {
+                    1.0
+                };
+                for &(s_idx_u32, tf_u16) in postings {
+                    let s_idx = s_idx_u32 as usize;
+                    let sent = &st.sentences[s_idx];
+                    if !lane_allowed(sent.lane, &lane_filter) {
+                        continue;
+                    }
+                    if !opts.include_subagents {
+                        if let Some(&ti) = st.turn_by_id.get(&sent.turn_id) {
+                            if st.turns[ti].is_subagent {
+                                continue;
+                            }
+                        }
+                    }
+                    let tf = tf_u16 as f32;
+                    let dl = sent.token_len.max(1) as f32;
+                    let k1 = 1.2f32;
+                    let b = 0.75f32;
+                    let score = idf * boost * (tf * (k1 + 1.0)) / (tf + k1 * (1.0 - b + b * (dl / avg_dl)));
+                    *bm25_scores.entry(s_idx).or_insert(0.0) += score;
+                }
+            }
         }
-    }
 
-    let mut ranked: Vec<RankedHit> = Vec::with_capacity(best_by_turn.len() + 8);
-    for (turn_id, (score, s_idx)) in best_by_turn {
-        let Some(&t_idx) = store.turn_by_id.get(&turn_id) else {
-            continue;
-        };
-        let turn = &store.turns[t_idx];
-        let snippet = store.sentences[s_idx].text.clone();
-        ranked.push(RankedHit {
-            target: HandleTarget::Turn(turn_id),
-            score,
-            lane: turn.lane.as_str().to_string(),
-            source: turn.source_kind.as_str().to_string(),
-            role: turn.role.as_str().to_string(),
-            repo: turn.repo.clone(),
-            turn_idx: Some(turn.turn_idx),
-            timestamp_ms: turn.timestamp_ms,
-            is_subagent: turn.is_subagent,
-            full_snippet: snippet,
-        });
-    }
+        let mut bm25_sorted: Vec<(usize, f32)> = bm25_scores.into_iter().collect();
+        bm25_sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
+        bm25_sorted.truncate(SHORTLIST_K);
 
-    // Also include procedural vaccines & inbox messages when procedural lane is enabled
-    if lane_allowed(Lane::Procedural, &lane_filter) {
-        for v in &store.procedural.vaccines {
-            let v_text = format!("{} | {} -> {}", v.signature, v.cause, v.fix);
-            let v_toks = extract_bm25_tokens(&v_text);
-            let overlap = v_toks
-                .iter()
-                .filter(|t| q_tok_set.contains(t.as_str()))
-                .count();
-            let lut_raw = score_asymmetric_lut(&lut, &v.sign_bits);
-            let lut_s = lut_raw / q_l1;
-            if overlap == 0 && (lut_raw < 4.2 || lut_s < 0.22) {
+        let mut bm25_ranks: HashMap<usize, usize> = HashMap::with_capacity(bm25_sorted.len());
+        for (rank, &(s_idx, _)) in bm25_sorted.iter().enumerate() {
+            bm25_ranks.insert(s_idx, rank + 1);
+        }
+
+        let mut all_cands: HashSet<usize> = HashSet::with_capacity(lut_ranks.len() + bm25_ranks.len());
+        all_cands.extend(lut_ranks.keys().copied());
+        all_cands.extend(bm25_ranks.keys().copied());
+
+        let mut best_by_turn: HashMap<u32, (f32, usize)> = HashMap::new();
+        for s_idx in all_cands {
+            let has_bm25 = bm25_ranks.contains_key(&s_idx);
+            let lut_entry = lut_ranks.get(&s_idx).copied();
+            let (lut_z, lut_norm) = lut_entry.map(|(_, z, norm)| (z, norm)).unwrap_or((0.0, 0.0));
+            if !has_bm25 && (lut_z < 4.2 || lut_norm < 0.22) {
                 continue;
             }
-            let mut score = (overlap as f32 * 0.012) + (lut_s.max(0.0) * 0.025);
+            let sent = &st.sentences[s_idx];
+            let Some(&t_idx) = st.turn_by_id.get(&sent.turn_id) else {
+                continue;
+            };
+            let turn = &st.turns[t_idx];
+            let r_lut = lut_entry
+                .filter(|&(_, z, _)| z >= 2.0)
+                .map(|(r, _, _)| 1.0 / (60.0 + r as f32))
+                .unwrap_or(0.0);
+            let r_bm25 = bm25_ranks
+                .get(&s_idx)
+                .map(|&r| 1.20 / (60.0 + r as f32))
+                .unwrap_or(0.0);
+            let mut score = r_lut + r_bm25;
+
+            let age_days = ((now - turn.timestamp_ms).max(0) as f32) / 86_400_000.0;
+            let recency = 0.85 + 0.15 / (1.0 + age_days / 45.0);
+            score *= recency;
+
             if let Some(ref rh) = repo_hint {
-                if v.repo.to_ascii_lowercase() == *rh {
+                let trepo = turn.repo.to_ascii_lowercase();
+                if !trepo.is_empty() && (trepo == *rh || trepo.contains(rh) || rh.contains(&trepo)) {
                     score *= 1.28;
                 }
             }
+
+            if turn.is_subagent {
+                score *= 0.94;
+            }
+
+            let entry = best_by_turn.entry(sent.turn_id).or_insert((f32::NEG_INFINITY, s_idx));
+            if score > entry.0 {
+                *entry = (score, s_idx);
+            }
+        }
+
+        let mut ranked: Vec<RankedHit> = Vec::with_capacity(best_by_turn.len() + 8);
+        for (turn_id, (score, s_idx)) in best_by_turn {
+            let Some(&t_idx) = st.turn_by_id.get(&turn_id) else {
+                continue;
+            };
+            let turn = &st.turns[t_idx];
+            let snippet = st.sentences[s_idx].text.clone();
             ranked.push(RankedHit {
-                target: HandleTarget::Vaccine(v.id.clone()),
+                target: HandleTarget::Turn(turn_id),
                 score,
-                lane: "procedural".to_string(),
-                source: "vaccine".to_string(),
-                role: "vaccine".to_string(),
-                repo: v.repo.clone(),
-                turn_idx: None,
-                timestamp_ms: v.created_at,
-                is_subagent: false,
-                full_snippet: v_text,
+                lane: turn.lane.as_str().to_string(),
+                source: turn.source_kind.as_str().to_string(),
+                role: turn.role.as_str().to_string(),
+                repo: turn.repo.clone(),
+                turn_idx: Some(turn.turn_idx),
+                timestamp_ms: turn.timestamp_ms,
+                is_subagent: turn.is_subagent,
+                full_snippet: snippet,
             });
         }
 
-        for m in &store.procedural.messages {
-            let m_text = format!("[{}] {}: {}", m.kind, m.subject, m.body);
-            let m_toks = extract_bm25_tokens(&m_text);
-            let overlap = m_toks
-                .iter()
-                .filter(|t| q_tok_set.contains(t.as_str()))
-                .count();
-            if overlap == 0 {
-                continue;
-            }
-            let mut score = overlap as f32 * 0.011;
-            if let Some(ref rh) = repo_hint {
-                if m.project.to_ascii_lowercase() == *rh
-                    || normalize_repo_path(&m.repo_path).ends_with(rh)
-                {
-                    score *= 1.25;
+        if lane_allowed(Lane::Procedural, &lane_filter) {
+            for v in &st.procedural.vaccines {
+                let v_text = format!("{} | {} -> {}", v.signature, v.cause, v.fix);
+                let v_toks = extract_bm25_tokens(&v_text);
+                let overlap = v_toks
+                    .iter()
+                    .filter(|t| q_tok_set.contains(t.as_str()))
+                    .count();
+                let lut_raw = score_asymmetric_lut(&lut, &v.sign_bits);
+                let lut_s = lut_raw / q_l1;
+                if overlap == 0 && (lut_raw < 4.2 || lut_s < 0.22) {
+                    continue;
                 }
+                let mut score = (overlap as f32 * 0.012) + (lut_s.max(0.0) * 0.025);
+                if let Some(ref rh) = repo_hint {
+                    if v.repo.to_ascii_lowercase() == *rh {
+                        score *= 1.28;
+                    }
+                }
+                ranked.push(RankedHit {
+                    target: HandleTarget::Vaccine(v.id.clone()),
+                    score,
+                    lane: "procedural".to_string(),
+                    source: "vaccine".to_string(),
+                    role: "vaccine".to_string(),
+                    repo: v.repo.clone(),
+                    turn_idx: None,
+                    timestamp_ms: v.created_at,
+                    is_subagent: false,
+                    full_snippet: v_text,
+                });
             }
-            ranked.push(RankedHit {
-                target: HandleTarget::Message(m.id.clone()),
-                score,
-                lane: "procedural".to_string(),
-                source: "inbox".to_string(),
-                role: m.from_agent.clone(),
-                repo: m.project.clone(),
-                turn_idx: None,
-                timestamp_ms: m.created_at,
-                is_subagent: false,
-                full_snippet: m_text,
-            });
+
+            for m in &st.procedural.messages {
+                let m_text = format!("[{}] {}: {}", m.kind, m.subject, m.body);
+                let m_toks = extract_bm25_tokens(&m_text);
+                let overlap = m_toks
+                    .iter()
+                    .filter(|t| q_tok_set.contains(t.as_str()))
+                    .count();
+                if overlap == 0 {
+                    continue;
+                }
+                let mut score = overlap as f32 * 0.011;
+                if let Some(ref rh) = repo_hint {
+                    if m.project.to_ascii_lowercase() == *rh
+                        || normalize_repo_path(&m.repo_path).ends_with(rh)
+                    {
+                        score *= 1.25;
+                    }
+                }
+                ranked.push(RankedHit {
+                    target: HandleTarget::Message(m.id.clone()),
+                    score,
+                    lane: "procedural".to_string(),
+                    source: "inbox".to_string(),
+                    role: m.from_agent.clone(),
+                    repo: m.project.clone(),
+                    turn_idx: None,
+                    timestamp_ms: m.created_at,
+                    is_subagent: false,
+                    full_snippet: m_text,
+                });
+            }
+        }
+
+        ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
+        let top_has_bm25 = !bm25_ranks.is_empty();
+        ranked.truncate(limit);
+        (ranked, top_has_bm25)
+    };
+
+    let (mut ranked, top_has_bm25) = score_current_store(store);
+
+    // Lazy cold-shard expansion: preserve 100% recall across full history whenever hot shard
+    // does not fill `limit` or has no lexical BM25 hit (unless caller explicitly requested hot-only).
+    if opts.include_cold != Some(false)
+        && store.has_unloaded_cold_shards()
+        && (ranked.len() < limit || !top_has_bm25)
+    {
+        if store.ensure_cold_shards_loaded(None) > 0 {
+            store.ensure_inverted_index();
+            let (expanded, _) = score_current_store(store);
+            ranked = expanded;
         }
     }
-
-    ranked.sort_by(|a, b| b.score.total_cmp(&a.score));
-    ranked.truncate(limit);
 
     // --- `since_top` Temporal Decision Chain ---
     let mut since_top_chain: Vec<(HandleTarget, u32, String, i64, String)> = Vec::new();
@@ -3667,6 +4418,9 @@ pub fn zoom_memory(
 
     match target {
         HandleTarget::Turn(tid) => {
+            if !store.turn_by_id.contains_key(&tid) && store.has_unloaded_cold_shards() {
+                store.ensure_cold_shards_loaded(None);
+            }
             let Some(&vec_idx) = store.turn_by_id.get(&tid) else {
                 return Err(EngineError::InvalidInput(format!("Turn {tid} não encontrado.")));
             };
@@ -3860,6 +4614,7 @@ pub fn detect_repeats(store: &MemoryStore, repo_filter: Option<&str>, limit: usi
     out
 }
 
+#[cfg(test)]
 pub fn memory_timeline(
     store: &mut MemoryStore,
     repo: Option<&str>,
@@ -3869,14 +4624,41 @@ pub fn memory_timeline(
     sync: bool,
     sources: Option<&SourcesOverride>,
 ) -> EngineResult<Value> {
-    if sync {
-        let _ = sync_episodic(store, sources);
+    memory_timeline_with_mode(
+        store,
+        repo,
+        days,
+        limit,
+        include_repeats,
+        if sync { SyncMode::Auto } else { SyncMode::Off },
+        sources,
+    )
+}
+
+pub fn memory_timeline_with_mode(
+    store: &mut MemoryStore,
+    repo: Option<&str>,
+    days: u64,
+    limit: usize,
+    include_repeats: bool,
+    sync_mode: SyncMode,
+    sources: Option<&SourcesOverride>,
+) -> EngineResult<Value> {
+    if sync_mode != SyncMode::Off {
+        let _ = sync_episodic_with_mode(store, sources, sync_mode);
     }
     let cutoff = if days > 0 {
         now_ms() - (days as i64) * 86_400_000
     } else {
         i64::MIN
     };
+    // Load cold monthly shards lazily only when requested timeline reaches past the 30-day hot window
+    if days == 0 {
+        store.ensure_cold_shards_loaded(None);
+    } else if days > EPISODIC_HOT_WINDOW_DAYS as u64 {
+        let min_ym = year_month_from_ms(cutoff);
+        store.ensure_cold_shards_loaded(Some(&min_ym));
+    }
     let rf = repo
         .map(|r| {
             if r.contains('/') || r.contains('\\') {
@@ -3981,6 +4763,7 @@ pub fn memory_timeline(
 
 // ---------- memory_about (Coupled In-Process to Phase 3 RepoCodeIndex) ----------
 
+#[cfg(test)]
 pub fn memory_about(
     store: &mut MemoryStore,
     target: &str,
@@ -3990,12 +4773,32 @@ pub fn memory_about(
     sync: bool,
     sources: Option<&SourcesOverride>,
 ) -> EngineResult<Value> {
+    memory_about_with_mode(
+        store,
+        target,
+        code_index,
+        repo,
+        max_bytes,
+        if sync { SyncMode::Auto } else { SyncMode::Off },
+        sources,
+    )
+}
+
+pub fn memory_about_with_mode(
+    store: &mut MemoryStore,
+    target: &str,
+    code_index: Option<&RepoCodeIndex>,
+    repo: Option<&str>,
+    max_bytes: usize,
+    sync_mode: SyncMode,
+    sources: Option<&SourcesOverride>,
+) -> EngineResult<Value> {
     let tgt = target.trim();
     if tgt.is_empty() {
         return Err(EngineError::InvalidInput("`target` é obrigatório.".into()));
     }
-    if sync {
-        let _ = sync_episodic(store, sources);
+    if sync_mode != SyncMode::Off {
+        let _ = sync_episodic_with_mode(store, sources, sync_mode);
     }
 
     let mut code_ctx = serde_json::Map::new();
@@ -4110,6 +4913,8 @@ pub fn memory_about(
             since_top: true,
             include_subagents: true,
             sync: false, // already synced above
+            sync_mode: Some(SyncMode::Off),
+            include_cold: None,
             sources: None,
         },
     )?;
@@ -4770,7 +5575,10 @@ pub fn checkpoint_facts(
     let mut best_topic = String::new();
 
     if !store.episodic_loaded {
-        let ep_stat = stat_mtime_size(&store.episodic_path());
+        let ep_stat = {
+            let st = store.episodic_primary_stat();
+            if st == (0, 0) { None } else { Some(st) }
+        };
         if let Some(sidecar) = store.read_checkpoints_sidecar() {
             if let Some(exact) = sidecar.repos.get(&repo_low) {
                 if !exact.last_topic.is_empty() && exact.last_ts >= cutoff_14d {
@@ -4844,7 +5652,7 @@ pub fn checkpoint_facts(
             }
         }
         if store.dir.is_dir() {
-            let ep_stat = stat_mtime_size(&store.episodic_path()).unwrap_or((0, 0));
+            let ep_stat = store.episodic_primary_stat();
             let needs_write = match store.read_checkpoints_sidecar() {
                 Some(sc) => sc.episodic_mtime_ns != ep_stat.0 || sc.episodic_size != ep_stat.1,
                 None => true,
@@ -4944,7 +5752,15 @@ pub fn memory_stats(
         .iter()
         .filter(|m| m.state == "pending")
         .count();
-    let ep_size = fs::metadata(store.episodic_path()).map(|m| m.len()).unwrap_or(0);
+    let legacy_size = fs::metadata(store.episodic_path()).map(|m| m.len()).unwrap_or(0);
+    let hot_size = fs::metadata(store.episodic_hot_path()).map(|m| m.len()).unwrap_or(0);
+    let ep_wal_size = fs::metadata(store.episodic_wal_path()).map(|m| m.len()).unwrap_or(0);
+    let cold_shards = store.list_cold_shards_on_disk();
+    let cold_size: u64 = cold_shards
+        .iter()
+        .filter_map(|(_, p)| fs::metadata(p).ok().map(|m| m.len()))
+        .sum();
+    let ep_size = legacy_size + hot_size + ep_wal_size + cold_size;
     let proc_size = fs::metadata(store.procedural_path()).map(|m| m.len()).unwrap_or(0)
         + fs::metadata(store.wal_path()).map(|m| m.len()).unwrap_or(0);
 
@@ -4952,11 +5768,18 @@ pub fn memory_stats(
         "memoryDir": store.dir.to_string_lossy(),
         "storageBytes": {
             "episodic": ep_size,
+            "episodicHot": hot_size,
+            "episodicWal": ep_wal_size,
+            "episodicCold": cold_size,
+            "episodicLegacy": legacy_size,
             "procedural": proc_size,
             "total": ep_size + proc_size,
             "bytesPerSentenceVector": SIGN_WORDS * 8,
         },
         "episodic": {
+            "sharded": hot_size > 0 || !cold_shards.is_empty(),
+            "coldShardsOnDisk": cold_shards.len(),
+            "coldShardsLoaded": store.loaded_cold_shards.len(),
             "sourcesTracked": store.watermarks.len(),
             "sessions": store.session_turns.len(),
             "turns": store.turns.len(),
@@ -5550,5 +6373,363 @@ mod tests {
             line.contains("Updated external topic beta"),
             "checkpoint_facts must refresh externally modified episodic.agymem when already loaded, got: {line}"
         );
+    }
+
+    #[test]
+    fn sharded_episodic_hot_cold_wal_compaction_and_full_recall() {
+        assert_eq!(year_month_from_ms(1_798_243_200_000), "2026-12"); // 2026-12-26
+        assert_eq!(year_month_from_ms(1_767_225_600_000), "2026-01"); // 2026-01-01
+
+        let dir = tempdir().unwrap();
+        let mem_dir = dir.path().join("mem-sharded");
+        let brain = dir.path().join("brain");
+
+        // Old session (>90 days ago -> cold shard 2026-08)
+        let old_logs = brain.join("sess-cold-aug").join(".system_generated").join("logs");
+        fs::create_dir_all(&old_logs).unwrap();
+        fs::write(
+            old_logs.join("transcript.jsonl"),
+            concat!(
+                "{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"2026-08-14T10:00:00Z\",\"content\":\"<USER_REQUEST>\\nFix ancient PS2 VIF1 DMA stall token_cold_archive_7741 in shadow renderer.\\n</USER_REQUEST>\"}\n",
+                "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"created_at\":\"2026-08-14T10:01:00Z\",\"content\":\"Resolved ancient PS2 VIF1 DMA stall token_cold_archive_7741 by draining FIFO.\\n\"}\n"
+            ),
+        )
+        .unwrap();
+
+        // Recent hot session (today -> episodic-hot.agymem)
+        let hot_logs = brain.join("sess-hot-dec").join(".system_generated").join("logs");
+        fs::create_dir_all(&hot_logs).unwrap();
+        fs::write(
+            hot_logs.join("transcript.jsonl"),
+            concat!(
+                "{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"2026-12-25T10:00:00Z\",\"content\":\"<USER_REQUEST>\\nOptimize recent Vulkan swapchain token_hot_recent_8822 latency.\\n</USER_REQUEST>\"}\n",
+                "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"created_at\":\"2026-12-25T10:01:00Z\",\"content\":\"Tuned Vulkan swapchain token_hot_recent_8822 with mailbox present mode.\\n\"}\n"
+            ),
+        )
+        .unwrap();
+
+        let sources = SourcesOverride {
+            antigravity_brain_dir: Some(brain.to_string_lossy().into_owned()),
+            carbon_loop_state: None,
+            claude_projects_dir: None,
+        };
+
+        // 1. Initial sync creates episodic-hot.agymem + shards/episodic-2026-08.agymem
+        let mut store = MemoryStore::load_from_disk(mem_dir.clone());
+        let rep1 = sync_episodic(&mut store, Some(&sources)).unwrap();
+        assert_eq!(rep1.sources_ingested, 2);
+        assert!(mem_dir.join("episodic-hot.agymem").exists(), "hot shard must exist");
+        assert!(
+            mem_dir.join("shards").join("episodic-2026-08.agymem").exists(),
+            "cold monthly shard 2026-08 must exist"
+        );
+        assert!(!mem_dir.join("episodic.agymem").exists(), "new sharded store must not write monolithic file");
+
+        // 2. Subsequent incremental update appends ONLY to episodic.wal.jsonl without rewriting hot shard
+        let hot_mtime_before = stat_mtime_size(&mem_dir.join("episodic-hot.agymem")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let hot2_logs = brain.join("sess-hot-wal").join(".system_generated").join("logs");
+        fs::create_dir_all(&hot2_logs).unwrap();
+        fs::write(
+            hot2_logs.join("transcript.jsonl"),
+            "{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"2026-12-26T09:00:00Z\",\"content\":\"<USER_REQUEST>\\nDelta WAL fast append token_wal_delta_9933 works cleanly.\\n</USER_REQUEST>\"}\n",
+        )
+        .unwrap();
+        let rep2 = sync_episodic(&mut store, Some(&sources)).unwrap();
+        assert_eq!(rep2.sources_ingested, 1);
+        assert!(mem_dir.join("episodic.wal.jsonl").exists(), "incremental sync must append delta WAL");
+        assert_eq!(
+            stat_mtime_size(&mem_dir.join("episodic-hot.agymem")).unwrap(),
+            hot_mtime_before,
+            "hot shard must NOT be rewritten on small incremental WAL append"
+        );
+
+        // 3. Fresh store loads ONLY hot shard + WAL (cold shard remains unloaded on disk!)
+        let mut fresh = MemoryStore::load_from_disk(mem_dir.clone());
+        assert!(fresh.has_unloaded_cold_shards(), "cold shard must stay lazy on startup");
+        assert!(
+            fresh.turns.iter().any(|t| t.text.contains("token_hot_recent_8822")),
+            "hot turn must be loaded"
+        );
+        assert!(
+            fresh.turns.iter().any(|t| t.text.contains("token_wal_delta_9933")),
+            "WAL delta turn must be replayed on startup"
+        );
+        assert!(
+            !fresh.turns.iter().any(|t| t.text.contains("token_cold_archive_7741")),
+            "cold archive turn must NOT be eagerly loaded into RAM"
+        );
+
+        // 4. 30-day timeline stays hot-only; querying cold term lazily loads cold shard with 100% recall!
+        let tl_hot = memory_timeline(&mut fresh, None, 30, 10, false, false, None).unwrap();
+        assert!(fresh.has_unloaded_cold_shards(), "30-day timeline must not load cold shards");
+        assert_eq!(tl_hot["count"].as_u64().unwrap(), 2);
+
+        let cold_hit = search_memory(
+            &mut fresh,
+            &SearchOptions {
+                query: "token_cold_archive_7741 VIF1 DMA".into(),
+                sync: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !cold_hit["hits"].as_array().unwrap().is_empty(),
+            "lazy cold-shard expansion must achieve 100% recall on archived history"
+        );
+        assert!(!fresh.has_unloaded_cold_shards(), "cold shard must now be loaded");
+
+        // 5. WAL compaction triggers cleanly when threshold is crossed
+        fresh.episodic_wal_compact_threshold = 64;
+        let hot3_logs = brain.join("sess-hot-compact").join(".system_generated").join("logs");
+        fs::create_dir_all(&hot3_logs).unwrap();
+        fs::write(
+            hot3_logs.join("transcript.jsonl"),
+            "{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"2026-12-26T10:30:00Z\",\"content\":\"<USER_REQUEST>\\nTrigger WAL compaction token_compact_5511 into hot shard.\\n</USER_REQUEST>\"}\n",
+        )
+        .unwrap();
+        sync_episodic(&mut fresh, Some(&sources)).unwrap();
+        assert!(!mem_dir.join("episodic.wal.jsonl").exists(), "compaction must clear episodic.wal.jsonl");
+
+        let after_compact = MemoryStore::load_from_disk(mem_dir);
+        assert!(after_compact.turns.iter().any(|t| t.text.contains("token_compact_5511")));
+        assert!(after_compact.turns.iter().any(|t| t.text.contains("token_wal_delta_9933")));
+    }
+
+    #[test]
+    fn legacy_monolithic_episodic_reads_transparently_and_migrates_safely_with_backup() {
+        let dir = tempdir().unwrap();
+        let mem_dir = dir.path().join("mem-legacy");
+        let brain = dir.path().join("brain");
+        fs::create_dir_all(&mem_dir).unwrap();
+
+        // Build a synthetic legacy monolithic episodic.agymem containing 1 cold + 1 hot session
+        let mut legacy_store = MemoryStore::empty(mem_dir.clone());
+        legacy_store.turns.push(TurnRecord {
+            id: 1,
+            session_id: "leg-cold".into(),
+            source_kind: SourceKind::Antigravity,
+            lane: Lane::Transcript,
+            role: Role::User,
+            repo: "LegacyRepo".into(),
+            turn_idx: 0,
+            timestamp_ms: 1_780_000_000_000, // 2026-05 (cold)
+            is_subagent: false,
+            text: "Legacy cold session token_legacy_cold_4412".into(),
+        });
+        let s1_vec = embed_768("Legacy cold session token_legacy_cold_4412");
+        legacy_store.sentences.push(SentenceRecord {
+            turn_id: 1,
+            lane: Lane::Transcript,
+            text: "Legacy cold session token_legacy_cold_4412".into(),
+            sign_bits: quantize_1bit(&s1_vec),
+            token_len: 5,
+        });
+        legacy_store.turns.push(TurnRecord {
+            id: 2,
+            session_id: "leg-hot".into(),
+            source_kind: SourceKind::Antigravity,
+            lane: Lane::Transcript,
+            role: Role::User,
+            repo: "LegacyRepo".into(),
+            turn_idx: 0,
+            timestamp_ms: now_ms() - 3_600_000, // 1 hour ago (hot)
+            is_subagent: false,
+            text: "Legacy hot session token_legacy_hot_4413".into(),
+        });
+        let s2_vec = embed_768("Legacy hot session token_legacy_hot_4413");
+        legacy_store.sentences.push(SentenceRecord {
+            turn_id: 2,
+            lane: Lane::Transcript,
+            text: "Legacy hot session token_legacy_hot_4413".into(),
+            sign_bits: quantize_1bit(&s2_vec),
+            token_len: 5,
+        });
+        let raw_legacy = encode_episodic_snapshot(&legacy_store);
+        fs::write(mem_dir.join("episodic.agymem"), &raw_legacy).unwrap();
+
+        // 1. Transparent read works without mutating legacy file
+        let mut loaded = MemoryStore::load_from_disk(mem_dir.clone());
+        assert_eq!(loaded.turns.len(), 2);
+        assert!(mem_dir.join("episodic.agymem").exists());
+
+        // 2. Syncing new data migrates atomically to hot + cold shard + preserves .legacy.bak
+        let s_new = brain.join("leg-new").join(".system_generated").join("logs");
+        fs::create_dir_all(&s_new).unwrap();
+        fs::write(
+            s_new.join("transcript.jsonl"),
+            "{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"2026-12-26T11:00:00Z\",\"content\":\"<USER_REQUEST>\\nNew post-migration turn token_migrated_4414.\\n</USER_REQUEST>\"}\n",
+        )
+        .unwrap();
+        let sources = SourcesOverride {
+            antigravity_brain_dir: Some(brain.to_string_lossy().into_owned()),
+            carbon_loop_state: None,
+            claude_projects_dir: None,
+        };
+        sync_episodic(&mut loaded, Some(&sources)).unwrap();
+
+        assert!(mem_dir.join("episodic-hot.agymem").exists());
+        assert!(mem_dir.join("episodic.agymem.legacy.bak").exists(), "legacy backup must be preserved");
+        assert!(!mem_dir.join("episodic.agymem").exists(), "legacy monolithic file renamed to backup");
+        assert!(!loaded.list_cold_shards_on_disk().is_empty(), "cold turn migrated into monthly shard");
+
+        // 3. Reloaded store recalls ALL 3 turns (hot + new + cold) with zero data loss
+        let mut verify = MemoryStore::load_from_disk(mem_dir);
+        let r_cold = search_memory(
+            &mut verify,
+            &SearchOptions {
+                query: "token_legacy_cold_4412".into(),
+                sync: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            r_cold["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|h| h["snippet"].as_str().unwrap_or("").contains("token_legacy_cold_4412")),
+            "cold migrated turn must be recalled after lazy cold shard load"
+        );
+        let r_hot = search_memory(
+            &mut verify,
+            &SearchOptions {
+                query: "token_legacy_hot_4413".into(),
+                sync: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            r_hot["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|h| h["snippet"].as_str().unwrap_or("").contains("token_legacy_hot_4413")),
+            "hot migrated turn must be recalled"
+        );
+    }
+
+    #[test]
+    fn sync_cooldown_decouples_hot_query_path_while_explicit_sync_forces_refresh() {
+        let dir = tempdir().unwrap();
+        let mem_dir = dir.path().join("mem-cool");
+        let mut store = MemoryStore::load_from_disk(mem_dir);
+        store.last_sync_at_ms = now_ms();
+        // Auto mode within 30s cooldown skips disk rescan completely
+        let auto_rep = sync_episodic_with_mode(&mut store, None, SyncMode::Auto).unwrap();
+        assert_eq!(auto_rep.sources_ingested, 0);
+        assert_eq!(auto_rep.elapsed_ms, 0);
+    }
+
+    #[test]
+    fn compaction_preserves_concurrent_wal_crash_replay_has_zero_dups_and_zoom_loads_cold() {
+        let dir = tempdir().unwrap();
+        let mem_dir = dir.path().join("mem-conc");
+        let brain = dir.path().join("brain");
+
+        // Seed 1 cold session (2026-07) + 1 hot session (2026-12)
+        let write_tr = |sid: &str, iso: &str, text: &str| {
+            let logs = brain.join(sid).join(".system_generated").join("logs");
+            fs::create_dir_all(&logs).unwrap();
+            fs::write(
+                logs.join("transcript.jsonl"),
+                format!(
+                    "{{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"{iso}\",\"content\":\"<USER_REQUEST>\\n{text}\\n</USER_REQUEST>\"}}\n"
+                ),
+            )
+            .unwrap();
+        };
+        write_tr("s-cold-zoom", "2026-07-10T10:00:00Z", "Cold archive turn_zoom_target_7711 for lazy zoom test");
+        write_tr("s-hot-base", "2026-12-26T08:00:00Z", "Hot base session token_base_8800");
+
+        let sources = SourcesOverride {
+            antigravity_brain_dir: Some(brain.to_string_lossy().into_owned()),
+            carbon_loop_state: None,
+            claude_projects_dir: None,
+        };
+
+        let mut writer_a = MemoryStore::load_from_disk(mem_dir.clone());
+        sync_episodic(&mut writer_a, Some(&sources)).unwrap();
+
+        // Capture cold turn ID before dropping
+        let cold_tid = writer_a
+            .turns
+            .iter()
+            .find(|t| t.text.contains("turn_zoom_target_7711"))
+            .expect("cold turn must exist")
+            .id;
+
+        // 1. Concurrent Writer B appends a WAL entry that Writer A does NOT have in RAM
+        let mut writer_b = MemoryStore::load_from_disk(mem_dir.clone());
+        write_tr("s-hot-writer-b", "2026-12-26T09:00:00Z", "Concurrent writer B record token_conc_b_9191");
+        sync_episodic(&mut writer_b, Some(&sources)).unwrap();
+        assert!(mem_dir.join("episodic.wal.jsonl").exists());
+
+        // Snapshot WAL bytes so we can simulate crash-before-WAL-delete right after compaction!
+        let saved_wal_before_compact = fs::read(mem_dir.join("episodic.wal.jsonl")).unwrap();
+
+        // 2. Writer A (with stale RAM) adds a session and triggers compaction -> MUST preserve Writer B!
+        writer_a.episodic_wal_compact_threshold = 32;
+        write_tr("s-hot-writer-a", "2026-12-26T10:00:00Z", "Concurrent writer A record token_conc_a_9292");
+        sync_episodic(&mut writer_a, Some(&sources)).unwrap();
+        assert!(!mem_dir.join("episodic.wal.jsonl").exists(), "compaction must clear WAL");
+
+        let after_compact = MemoryStore::load_from_disk(mem_dir.clone());
+        assert!(
+            after_compact.turns.iter().any(|t| t.text.contains("token_conc_b_9191")),
+            "compaction must preserve concurrent writer B's WAL entry"
+        );
+        assert!(
+            after_compact.turns.iter().any(|t| t.text.contains("token_conc_a_9292")),
+            "compaction must preserve writer A's entry"
+        );
+        let turns_before_crash_replay = after_compact.turns.len();
+        let sents_before_crash_replay = after_compact.sentences.len();
+
+        // 3. Simulate crash right after writing hot shard & before deleting WAL: restore WAL and reload!
+        fs::write(mem_dir.join("episodic.wal.jsonl"), &saved_wal_before_compact).unwrap();
+        let after_crash_replay = MemoryStore::load_from_disk(mem_dir.clone());
+        assert_eq!(
+            after_crash_replay.turns.len(),
+            turns_before_crash_replay,
+            "crash-replay of already-compacted WAL must produce ZERO duplicate turns"
+        );
+        assert_eq!(
+            after_crash_replay.sentences.len(),
+            sents_before_crash_replay,
+            "crash-replay of already-compacted WAL must produce ZERO duplicate sentences"
+        );
+        let _ = fs::remove_file(mem_dir.join("episodic.wal.jsonl"));
+
+        // 4. zoom_memory on a cold turn ID lazily loads cold shards and returns the turn
+        let mut hot_only = MemoryStore::load_from_disk(mem_dir.clone());
+        assert!(hot_only.has_unloaded_cold_shards());
+        assert!(!hot_only.turn_by_id.contains_key(&cold_tid));
+        let zoomed = zoom_memory(&mut hot_only, &format!("turn:{cold_tid}"), 1, 4000).unwrap();
+        assert_eq!(zoomed["kind"], "turn");
+        assert!(zoomed["text"].as_str().unwrap_or("").contains("turn_zoom_target_7711"));
+
+        // 5. Refusing to overwrite a corrupt cold shard during compaction
+        let corrupt_shard = mem_dir.join("shards").join("episodic-2026-07.agymem");
+        fs::write(&corrupt_shard, b"NOT_AGYMEM_CORRUPT").unwrap();
+        let mut stale_store = MemoryStore::empty(mem_dir);
+        stale_store.turns.push(TurnRecord {
+            id: 99,
+            session_id: "s-cold-overwrite-attempt".into(),
+            source_kind: SourceKind::Antigravity,
+            lane: Lane::Transcript,
+            role: Role::User,
+            repo: "R".into(),
+            turn_idx: 0,
+            timestamp_ms: 1_783_677_600_000, // 2026-07-10
+            is_subagent: false,
+            text: "Must fail rather than clobber corrupt shard".into(),
+        });
+        let err = stale_store.compact_and_shard_episodic_locked(false);
+        assert!(err.is_err(), "must refuse to overwrite corrupt existing cold shard");
+        assert_eq!(fs::read(&corrupt_shard).unwrap(), b"NOT_AGYMEM_CORRUPT");
     }
 }

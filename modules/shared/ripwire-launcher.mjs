@@ -8,7 +8,7 @@ import { spawnManagedMcpChild } from './cargo-tool-launcher.mjs';
 
 let cachedBackend = null;
 
-const AGY_CODE_ONLY_TOOLS = new Set(['ffi_bridge', 'recomp_symbol_map', 'diff_callers']);
+const AGY_CODE_ONLY_TOOLS = new Set(['ffi_bridge', 'recomp_symbol_map', 'diff_callers', 'context_pack']);
 
 function isEnvTruthy(name) {
   const v = String(process.env[name] || '').trim().toLowerCase();
@@ -79,7 +79,7 @@ export function filterArgsForLegacyRipwire(argv) {
 /**
  * Resolves the code-intelligence MCP backend:
  * 1. Explicit legacy `RIPWIRE_BIN` pointing to a non-agy-engine binary -> legacy `ripwire`
- * 2. Native `agy-engine` (`mcp-code`, 14 tools, 8 language families) unless `RIPWIRE_FORCE_LEGACY=1` or `AGY_ENGINE_DISABLE=1`
+ * 2. Native `agy-engine` (`mcp-code`, 15 tools, 8 language families) unless `RIPWIRE_FORCE_LEGACY=1` or `AGY_ENGINE_DISABLE=1`
  * 3. Fallback to legacy `ripwire` binary if installed
  */
 export function resolveCodeIntelBackend({ bypassCache = false } = {}) {

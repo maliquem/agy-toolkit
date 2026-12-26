@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -2912,4 +2913,237 @@ test('Vision Auto-QA dashboard snapshot aggregates workspace states, tokens save
     fs.rmSync(tmpCfg, { recursive: true, force: true });
     fs.rmSync(tmpState, { recursive: true, force: true });
   }
+});
+
+test('29. monitor.html subscribes to Desktop SSE over HTTP, adapts polling 2500<->15000ms, and honors agy-desktop-visibility park/resume', async () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '..', 'ui', 'monitor.html'), 'utf8');
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'monitor.html inline script must exist');
+
+  async function runMonitorHarness({ protocol, hostToken }) {
+    const winListeners = new Map();
+    const docListeners = new Map();
+    const elements = new Map();
+    const intervalLog = [];
+    const rpcCalls = [];
+    const sseInstances = [];
+    let clearedIntervals = 0;
+    let nextTimerId = 1;
+
+    const makeEl = (id) => ({
+      id,
+      className: '',
+      classList: { toggle() {}, add() {}, remove() {} },
+      dataset: {},
+      style: {},
+      innerHTML: '',
+      textContent: '',
+      value: '',
+      disabled: false,
+      src: '',
+      title: '',
+      placeholder: '',
+      setAttribute() {},
+      getAttribute() { return 'false'; },
+      addEventListener() {},
+      querySelectorAll() { return []; },
+      querySelector() { return null; },
+      contains() { return false; },
+      getBoundingClientRect() { return { height: 600 }; },
+      focus() {},
+      blur() {},
+    });
+
+    const documentMock = {
+      documentElement: { lang: 'en', dataset: {}, style: { colorScheme: 'dark', setProperty() {} } },
+      title: '',
+      visibilityState: 'visible',
+      activeElement: null,
+      getElementById(id) {
+        if (!elements.has(id)) elements.set(id, makeEl(id));
+        return elements.get(id);
+      },
+      querySelectorAll() { return []; },
+      querySelector() { return makeEl('shell'); },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      },
+      createElement() { return makeEl('tmp'); },
+      body: { appendChild() {}, removeChild() {} },
+    };
+
+    class MockEventSource {
+      constructor(url) {
+        this.url = url;
+        this.listeners = new Map();
+        this.closed = false;
+        this.readyState = 1;
+        sseInstances.push(this);
+      }
+      addEventListener(type, fn) {
+        if (!this.listeners.has(type)) this.listeners.set(type, []);
+        this.listeners.get(type).push(fn);
+      }
+      emit(type, data = '') {
+        for (const fn of this.listeners.get(type) || []) fn({ data });
+      }
+      close() {
+        this.closed = true;
+        this.readyState = 2;
+      }
+    }
+
+    const windowMock = {
+      location: { protocol, origin: protocol === 'http:' ? 'http://127.0.0.1:4878' : 'null', search: '' },
+      parent: {
+        postMessage(msg) {
+          rpcCalls.push(msg);
+          if (msg?.method === 'ui/initialize' && msg.id !== undefined) {
+            queueMicrotask(() => {
+              const reply = {
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: {
+                  protocolVersion: '2026-01-26',
+                  hostContext: hostToken ? { theme: 'dark', sseToken: hostToken } : { theme: 'dark' },
+                },
+              };
+              for (const fn of winListeners.get('message') || []) {
+                fn({ data: reply, origin: windowMock.location.origin, source: windowMock.parent });
+              }
+            });
+          } else if (msg?.method === 'tools/call' && msg.id !== undefined) {
+            queueMicrotask(() => {
+              const reply = {
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: { structuredContent: { updatedAt: new Date().toISOString(), events: [], toggles: {}, settings: {}, health: [] } },
+              };
+              for (const fn of winListeners.get('message') || []) {
+                fn({ data: reply, origin: windowMock.location.origin, source: windowMock.parent });
+              }
+            });
+          }
+        },
+      },
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+      matchMedia() { return { matches: false }; },
+    };
+
+    const ctx = vm.createContext({
+      window: windowMock,
+      document: documentMock,
+      location: windowMock.location,
+      navigator: { language: 'en-US', clipboard: { writeText: async () => {} } },
+      EventSource: MockEventSource,
+      URLSearchParams,
+      Map,
+      Set,
+      Object,
+      Array,
+      Number,
+      String,
+      Boolean,
+      Date,
+      Math,
+      JSON,
+      Promise,
+      Error,
+      encodeURIComponent,
+      setTimeout,
+      clearTimeout,
+      setInterval(fn, ms) {
+        const id = nextTimerId++;
+        intervalLog.push({ id, ms, fn });
+        return id;
+      },
+      clearInterval() {
+        clearedIntervals += 1;
+      },
+    });
+
+    vm.runInContext(scriptMatch[1], ctx);
+    await new Promise((r) => setTimeout(r, 30));
+
+    return { windowMock, winListeners, intervalLog, rpcCalls, sseInstances, getClearedCount: () => clearedIntervals };
+  }
+
+  // 1. Desktop HTTP host mode with SSE token
+  const httpRun = await runMonitorHarness({ protocol: 'http:', hostToken: 'tok secret+1' });
+  assert.equal(httpRun.sseInstances.length, 1);
+  assert.equal(httpRun.sseInstances[0].url, '/api/events?token=tok%20secret%2B1');
+  assert.equal(httpRun.intervalLog[0]?.ms, 2500);
+
+  // SSE open relaxes fallback polling to 15000ms
+  httpRun.sseInstances[0].emit('open');
+  assert.equal(httpRun.intervalLog.at(-1)?.ms, 15000);
+
+  // event: dirty triggers debounced refresh
+  const callsBeforeDirty = httpRun.rpcCalls.filter((m) => m?.params?.name === 'monitor_snapshot').length;
+  httpRun.sseInstances[0].emit('dirty', '{"reason":"activity"}');
+  await new Promise((r) => setTimeout(r, 170));
+  const callsAfterDirty = httpRun.rpcCalls.filter((m) => m?.params?.name === 'monitor_snapshot').length;
+  assert.ok(callsAfterDirty > callsBeforeDirty, 'SSE dirty event must trigger debounced monitor_snapshot');
+
+  // agy-desktop-visibility: false suspends polling and skips refreshes while parked
+  const clearedBeforePark = httpRun.getClearedCount();
+  for (const fn of httpRun.winListeners.get('message') || []) {
+    fn({
+      data: { type: 'agy-desktop-visibility', visible: false },
+      origin: 'http://127.0.0.1:4878',
+      source: httpRun.windowMock.parent,
+    });
+  }
+  assert.ok(httpRun.getClearedCount() > clearedBeforePark, 'parking must clear polling timer');
+  const callsWhileParkedBefore = httpRun.rpcCalls.filter((m) => m?.params?.name === 'monitor_snapshot').length;
+  httpRun.sseInstances[0].emit('dirty', '{"reason":"ignored-while-parked"}');
+  await new Promise((r) => setTimeout(r, 160));
+  const callsWhileParkedAfter = httpRun.rpcCalls.filter((m) => m?.params?.name === 'monitor_snapshot').length;
+  assert.equal(callsWhileParkedAfter, callsWhileParkedBefore, 'dirty event while parked must not trigger refresh');
+
+  // agy-desktop-visibility CustomEvent visible=true restarts polling and performs immediate catch-up refresh
+  const lenBeforeResume = httpRun.intervalLog.length;
+  for (const fn of httpRun.winListeners.get('agy-desktop-visibility') || []) {
+    fn({ detail: { visible: true } });
+  }
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(httpRun.intervalLog.length > lenBeforeResume, 'resume must restart polling timer');
+  const callsAfterResume = httpRun.rpcCalls.filter((m) => m?.params?.name === 'monitor_snapshot').length;
+  assert.ok(callsAfterResume > callsWhileParkedAfter, 'resume must trigger immediate catch-up refresh');
+
+  // SSE error reverts fallback polling from 15000ms -> 2500ms
+  httpRun.sseInstances[0].emit('error');
+  assert.equal(httpRun.intervalLog.at(-1)?.ms, 2500);
+
+  // Reconnect when previous EventSource transitioned to CLOSED (readyState === 2) even with same token
+  httpRun.sseInstances[0].readyState = 2;
+  for (const fn of httpRun.winListeners.get('message') || []) {
+    fn({
+      data: { type: 'agy-toolkit-token', token: 'tok secret+1' },
+      origin: 'http://127.0.0.1:4878',
+      source: httpRun.windowMock.parent,
+    });
+  }
+  assert.equal(httpRun.sseInstances.length, 2, 'must reconnect when previous EventSource readyState === 2');
+
+  // Guard against sandboxed "null" origin spoofing (even if protocol/origin were both 'null')
+  const nullRun = await runMonitorHarness({ protocol: 'about:', hostToken: '' });
+  const clearedBeforeNullSpoof = nullRun.getClearedCount();
+  for (const fn of nullRun.winListeners.get('message') || []) {
+    fn({
+      data: { type: 'agy-desktop-visibility', visible: false },
+      origin: 'null',
+      source: {},
+    });
+  }
+  assert.equal(nullRun.getClearedCount(), clearedBeforeNullSpoof, 'sandboxed null origin from non-parent source must be rejected');
+
+  // 2. Standalone MCP App mode (non-HTTP) keeps 2500ms polling and opens no EventSource
+  const mcpRun = await runMonitorHarness({ protocol: 'about:', hostToken: 'tok123' });
+  assert.equal(mcpRun.sseInstances.length, 0);
+  assert.equal(mcpRun.intervalLog[0]?.ms, 2500);
 });

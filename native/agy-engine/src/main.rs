@@ -16,8 +16,12 @@ mod slim;
 use clap::{Parser, Subcommand};
 use serde_json::Value;
 use std::io::{self, BufRead, Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use protocol::{ENGINE_VERSION, EngineResult, EngineState, RpcRequest, RpcResponse};
+use protocol::{
+    ENGINE_VERSION, EngineResult, EngineState, RpcRequest, RpcResponse, current_binary_short_hash,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -40,17 +44,26 @@ struct Cli {
 enum Commands {
     /// Persistent newline-delimited JSON-RPC over stdin/stdout
     Worker,
-    /// Persistent Win32 Named Pipe daemon with idle self-exit
+    /// Persistent multi-threaded Win32 Named Pipe daemon with idle self-exit
     Daemon {
         #[arg(long)]
         pipe: Option<String>,
-        #[arg(long, default_value_t = 600)]
+        #[arg(long, default_value_t = 900)]
         idle_secs: u64,
+        /// Disable idle auto-exit (for supervised services)
+        #[arg(long)]
+        supervised: bool,
+        /// Keep Normal process priority instead of auto-lowering to BelowNormal
+        #[arg(long = "normal-priority")]
+        normal_priority: bool,
     },
-    /// One-shot stdin -> stdout JSON execution
+    /// One-shot stdin (or --input JSON) -> stdout JSON execution
     Exec {
         #[arg(long)]
         op: String,
+        /// Optional inline JSON params (skips reading stdin when provided)
+        #[arg(long)]
+        input: Option<String>,
     },
     /// Native polyglot agy-code MCP stdio server (ripwire-compatible)
     #[command(name = "mcp-code", disable_version_flag = true)]
@@ -102,11 +115,30 @@ enum Commands {
 fn dispatch_op(state: &EngineState, op: &str, params: Value) -> EngineResult<Value> {
     state.record_op(op);
     match op {
-        "ping" => Ok(serde_json::json!({
-            "pong": true,
-            "version": ENGINE_VERSION,
-            "pid": std::process::id(),
-        })),
+        "ping" => {
+            let pipe_name = state
+                .active_pipe_name
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or_else(pipe::default_pipe_name);
+            Ok(serde_json::json!({
+                "pong": true,
+                "version": ENGINE_VERSION,
+                "binaryHash": current_binary_short_hash(),
+                "pipeName": pipe_name,
+                "daemon": state.is_daemon.load(Ordering::Relaxed),
+                "pid": std::process::id(),
+            }))
+        }
+        "shutdown" => {
+            state.shutdown_requested.store(true, Ordering::SeqCst);
+            Ok(serde_json::json!({
+                "ok": true,
+                "shuttingDown": true,
+                "pid": std::process::id(),
+            }))
+        }
         "stats" => Ok(state.stats_json()),
         "fast_find" => search::run_fast_find(&state.dir_cache, params),
         "fast_search" => search::run_fast_search(&state.dir_cache, params),
@@ -118,6 +150,7 @@ fn dispatch_op(state: &EngineState, op: &str, params: Value) -> EngineResult<Val
         "guard_check" => guard::run_guard_check(&state.guard_state, params),
         "review_diff" => review_gate::run_review_diff(&state.dir_cache, params),
         "code_intel" => mcp_code::run_code_intel_op(state, params),
+        "context_pack" => mcp_code::run_context_pack_op(state, params),
         "memory_op" => mcp_memory::run_memory_op(state, params),
         "lab_measure" => lab::run_lab_measure_rpc(params),
         "lab_image" => lab::run_lab_image_rpc(params),
@@ -152,6 +185,9 @@ fn run_worker(state: &EngineState) -> io::Result<()> {
     let mut line = String::new();
 
     loop {
+        if state.shutdown_requested.load(Ordering::Acquire) {
+            break;
+        }
         line.clear();
         let n = reader.read_line(&mut line)?;
         if n == 0 {
@@ -180,7 +216,7 @@ fn main() {
         .build_global();
 
     let cli = Cli::parse();
-    let state = EngineState::new();
+    let state = Arc::new(EngineState::new());
 
     match cli.command {
         Some(Commands::Worker) => {
@@ -189,19 +225,34 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some(Commands::Daemon { pipe, idle_secs }) => {
+        Some(Commands::Daemon {
+            pipe,
+            idle_secs,
+            supervised,
+            normal_priority,
+        }) => {
+            if !normal_priority {
+                priority::set_current_process_below_normal();
+            }
             let pipe_name = pipe.unwrap_or_else(pipe::default_pipe_name);
-            if let Err(e) = pipe::run_daemon(&pipe_name, idle_secs, &state, dispatch_line) {
+            let disp = Arc::new(dispatch_line);
+            if let Err(e) = pipe::run_daemon(&pipe_name, idle_secs, supervised, Arc::clone(&state), disp) {
                 eprintln!("[agy-engine] daemon error: {e}");
                 std::process::exit(1);
             }
         }
-        Some(Commands::Exec { op }) => {
-            let mut raw = String::new();
-            if let Err(e) = io::stdin().read_to_string(&mut raw) {
-                eprintln!("[agy-engine] stdin error: {e}");
-                std::process::exit(1);
-            }
+        Some(Commands::Exec { op, input }) => {
+            let raw = match input {
+                Some(s) => s,
+                None => {
+                    let mut buf = String::new();
+                    if let Err(e) = io::stdin().read_to_string(&mut buf) {
+                        eprintln!("[agy-engine] stdin error: {e}");
+                        std::process::exit(1);
+                    }
+                    buf
+                }
+            };
             let params: Value = if raw.trim().is_empty() {
                 Value::Object(Default::default())
             } else {

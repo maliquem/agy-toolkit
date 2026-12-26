@@ -18,7 +18,7 @@
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/modules/shared/ripwire-launcher.mjs",
         "--mcp",
-        "--mcp-tools=for,find_symbol,find_referencing_symbols,fetch_body,impact,affected,slice,edit_check,quality_delta,doc_drift,batch,ffi_bridge,recomp_symbol_map,diff_callers"
+        "--mcp-tools=for,find_symbol,find_referencing_symbols,fetch_body,impact,affected,slice,edit_check,quality_delta,doc_drift,batch,ffi_bridge,recomp_symbol_map,diff_callers,context_pack"
       ]
     },
     "perfhelper": {

@@ -3,10 +3,10 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 
 use crate::memory::{
-    DEFAULT_MAX_BYTES, LegacyInboxRow, SearchOptions, SourcesOverride, checkpoint_facts, inbox_ack,
-    inbox_import_legacy_batch, inbox_list, inbox_needs_legacy_import, inbox_pop, inbox_send,
-    lookup_vaccines, memory_about, memory_stats, memory_timeline, record_vaccine, search_memory,
-    seed_checkpoints, zoom_memory,
+    DEFAULT_MAX_BYTES, LegacyInboxRow, SearchOptions, SourcesOverride, SyncMode, checkpoint_facts,
+    inbox_ack, inbox_import_legacy_batch, inbox_list, inbox_needs_legacy_import, inbox_pop,
+    inbox_send, lookup_vaccines, memory_about_with_mode, memory_stats, memory_timeline_with_mode,
+    record_vaccine, search_memory, seed_checkpoints, zoom_memory,
 };
 use crate::protocol::{ENGINE_VERSION, EngineError, EngineResult, EngineState};
 
@@ -87,6 +87,14 @@ fn string_vec_opt(args: &Value, keys: &[&str]) -> Vec<String> {
     Vec::new()
 }
 
+fn sync_mode_opt(args: &Value) -> SyncMode {
+    match args.get("sync").and_then(Value::as_bool) {
+        Some(true) => SyncMode::Force,
+        Some(false) => SyncMode::Off,
+        None => SyncMode::Auto,
+    }
+}
+
 fn sources_override_opt(args: &Value) -> Option<SourcesOverride> {
     args.get("sources")
         .and_then(|v| serde_json::from_value::<SourcesOverride>(v.clone()).ok())
@@ -110,7 +118,11 @@ pub fn dispatch_memory_tool(
             let max_bytes = usize_opt(&args, &["maxBytes", "max_bytes"], DEFAULT_MAX_BYTES);
             let since_top = bool_opt(&args, &["since_top", "sinceTop"], true);
             let include_subagents = bool_opt(&args, &["includeSubagents", "include_subagents"], true);
-            let sync = bool_opt(&args, &["sync"], true);
+            let sync_mode = sync_mode_opt(&args);
+            let include_cold = args
+                .get("includeCold")
+                .or_else(|| args.get("include_cold"))
+                .and_then(Value::as_bool);
             let sources = sources_override_opt(&args);
 
             state.memory_cache.with_store(mem_dir.as_deref(), |store| {
@@ -124,7 +136,9 @@ pub fn dispatch_memory_tool(
                         max_bytes,
                         since_top,
                         include_subagents,
-                        sync,
+                        sync: sync_mode != SyncMode::Off,
+                        sync_mode: Some(sync_mode),
+                        include_cold,
                         sources,
                     },
                 )
@@ -143,16 +157,16 @@ pub fn dispatch_memory_tool(
             let days = u64_opt(&args, &["days"], 30);
             let limit = usize_opt(&args, &["limit"], 15);
             let include_repeats = bool_opt(&args, &["includeRepeats", "include_repeats"], false);
-            let sync = bool_opt(&args, &["sync"], true);
+            let sync_mode = sync_mode_opt(&args);
             let sources = sources_override_opt(&args);
             state.memory_cache.with_store(mem_dir.as_deref(), |store| {
-                memory_timeline(
+                memory_timeline_with_mode(
                     store,
                     repo.as_deref(),
                     days,
                     limit,
                     include_repeats,
-                    sync,
+                    sync_mode,
                     sources.as_ref(),
                 )
             })
@@ -164,7 +178,7 @@ pub fn dispatch_memory_tool(
             let path_opt = str_opt(&args, &["path", "root", "repoPath", "repo_path"]).map(String::from);
             let repo = str_opt(&args, &["repo", "project"]).map(String::from);
             let max_bytes = usize_opt(&args, &["maxBytes", "max_bytes"], DEFAULT_MAX_BYTES);
-            let sync = bool_opt(&args, &["sync"], true);
+            let sync_mode = sync_mode_opt(&args);
             let sources = sources_override_opt(&args);
 
             // Couple in-process to Phase 3 RepoCodeIndex when repo path exists on disk
@@ -178,13 +192,13 @@ pub fn dispatch_memory_tool(
             });
 
             state.memory_cache.with_store(mem_dir.as_deref(), |store| {
-                memory_about(
+                memory_about_with_mode(
                     store,
                     &target,
                     code_idx.as_deref(),
                     repo.as_deref(),
                     max_bytes,
-                    sync,
+                    sync_mode,
                     sources.as_ref(),
                 )
             })
@@ -386,7 +400,8 @@ fn tool_schema_entry(name: &str) -> Option<Value> {
                     "maxBytes": { "type": "integer", "description": "Strict UTF-8 byte budget for leanReply (512..32768, default 4000)." },
                     "since_top": { "type": "boolean", "description": "Attach up to 5 newer related turns from the top hit's session (default true)." },
                     "includeSubagents": { "type": "boolean", "description": "Include subagent sessions (default true)." },
-                    "sync": { "type": "boolean", "description": "Run incremental watermarked source sync before searching (default true)." }
+                    "includeCold": { "type": "boolean", "description": "Cold monthly shard control: omit for automatic lazy full-history recall, false for hot-only (<=30d), true to eagerly load all cold shards." },
+                    "sync": { "type": "boolean", "description": "Run incremental watermarked source sync before searching (default auto with 30s cooldown; explicit true forces rescan)." }
                 },
                 "required": ["query"]
             },
@@ -823,6 +838,7 @@ mod tests {
             memory_cache: MemoryStoreCache::with_dir(mem_dir),
             guard_state: GuardState::new(),
             metrics: Mutex::new(Default::default()),
+            ..EngineState::new()
         }
     }
 
@@ -930,7 +946,10 @@ mod tests {
             )
             .unwrap();
             assert!(!seeded["hits"].as_array().unwrap().is_empty());
-            assert!(mem_dir.join("episodic.agymem").is_file());
+            assert!(
+                mem_dir.join("episodic-hot.agymem").is_file()
+                    || mem_dir.join("episodic.agymem").is_file()
+            );
         }
 
         // Fresh EngineState: procedural inbox & vaccine operations must NOT load episodic.agymem

@@ -53,6 +53,7 @@ export const SKILLS = {
       'use subagentes nativos (`invoke_subagent`) ou `run_workflow` seguindo',
       'use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-helium-medium` → `haiku`, `gemini-helium-high` / `gemini-4-neon-high` → `sonnet`, `gemini-4-carbon-high` → `opus`), seguindo',
     ],
+    ['via `run_workflow` (ou lotes assíncronos', 'via subagentes `Agent` em paralelo (ou lotes assíncronos'],
     SUB_HAIKU,
     ['com subagente `flash` (incluindo', 'com subagente `haiku` (incluindo'],
     [/Pós-Colab \(`(?:gemini-helium|gemini-4-hydrogen)`\)/, 'Pós-Colab (subagente `haiku`)'],

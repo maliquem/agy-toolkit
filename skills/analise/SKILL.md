@@ -23,6 +23,16 @@ Aceita opcionalmente `<base>` (commit/ref base) como argumento.
   - `.rs` → `rust.md`; `.c`/`.h` → `c.md`; `.cpp`/`.hpp`/`.cc`/`.cxx` → `cpp.md`; `.js`/`.mjs`/`.cjs`/`.ts`/`.tsx` → `js-ts.md`; `.py` → `python.md`; `.ps1`/`.psm1` → `powershell.md`.
   - Se o diff tocar UI/HTML/CSS/Direct2D/GPUI/HUD, renderização/shaders/GPU/FMV de recomp ou localização/VWF/fontes/scripts/texturas (`.SF2`/`.TSF`): marcar `VISUAL_L10N_TOUCHED=sim` (`UI_TOUCHED=sim` legado; exige evidência concreta de auditoria `agy-vision` + verificação multimodal pelo subagente `Visual QA Inspector`).
 
+## 1.5. Pipeline Especulativo em Paralelo (`Build || QA Visual || /analise`)
+
+Para evitar esperar build/testes, QA visual e revisão em série (e evitar expirar o KV cache de ~5 min em sessões >120K), use o pipeline especulativo sobreposto logo após concluir as edições:
+1. **Portão determinístico 0-token (<50 ms):** rode `agy-toolkit_tools/review_diff` + `agy-toolkit_code` (`edit_check` / `diff_callers`) antes de abrir qualquer subagente — se acusar erro óbvio de sintaxe, caller quebrado ou hazard trivial, corrija antes de disparar o paralelo.
+2. **Disparo paralelo no mesmo turno:** lance simultaneamente:
+   - `agy-toolkit_lab/build_and_test` com **`async: true`** (retorna `jobId` em <100 ms sem bloquear o turno; em loops internos de iteração rápida, pode usar **`incremental: true`** para rodar apenas os testes afetados via `agy-code affected`);
+   - **QA visual** (`av_verify_visual` / `av_run_batch` com delta skip `final_buffer_blake3`, quando `VISUAL_L10N_TOUCHED=sim`);
+   - **Subagente `/analise`** (contexto limpo, roteamento assimétrico da Seção 2).
+3. **Passada única unificada de correção + portão final síncrono:** recolha o resultado do `queue_status(jobId)` + QA visual + achados de `/analise`, corrija **tudo em uma única passada anti-loop** e finalize **OBRIGATORIAMENTE** com um `build_and_test` **completo e síncrono** (`incremental: false`, `async: false`) estritamente após a última edição.
+
 ## 2. Revisor (subagente de contexto limpo — roteamento assimétrico cross-model)
 
 Toda sessão mestre que alterar arquivos abre **este único subagente** `research` de contexto limpo antes de encerrar, chamando `invoke_subagent` com `TypeName: "research"`, `Role: "Clean Code Reviewer"` e política **assimétrica cross-model** aplicada pelo `model-router` (nunca `inherit` cego em código):

@@ -1,3 +1,4 @@
+use rayon::prelude::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -37,6 +38,7 @@ pub const ALL_CODE_TOOLS: &[&str] = &[
     "ffi_bridge",
     "recomp_symbol_map",
     "diff_callers",
+    "context_pack",
 ];
 
 pub fn mcp_version_banner() -> String {
@@ -1881,7 +1883,7 @@ fn tool_doc_drift(idx: &RepoCodeIndex, args: &Value) -> EngineResult<Value> {
     ))
 }
 
-// ---------- Tool 11: `batch` ----------
+// ---------- Tool 11: `batch` (Rayon parallel execution, exact index order preserved) ----------
 
 fn tool_batch(state: &EngineState, args: &Value) -> EngineResult<Value> {
     let default_path = str_param(args, &["path", "cwd", "repo"]).map(String::from);
@@ -1892,67 +1894,83 @@ fn tool_batch(state: &EngineState, args: &Value) -> EngineResult<Value> {
         .ok_or_else(|| EngineError::InvalidInput("`batch` requires `queries` (or `calls`) array".into()))?;
 
     let cap = items.len().min(16);
-    let mut results = Vec::with_capacity(cap);
+    if cap == 0 {
+        return Ok(json!({
+            "count": 0,
+            "truncatedInput": false,
+            "results": [],
+        }));
+    }
 
-    for (i, item) in items.iter().take(cap).enumerate() {
-        let (tool_name, mut sub_args) = if let Some(s) = item.as_str() {
-            // Support ripwire shorthand `"callers:foo"`
-            if let Some((v, arg)) = s.split_once(':') {
-                let mapped = match v.trim() {
+    // Pre-warm default root index once so parallel sub-queries share the warm Arc<RepoCodeIndex>
+    if let Some(ref dp) = default_path {
+        let p = Path::new(dp);
+        if p.exists() {
+            let _ = state.code_cache.get_or_update(&state.dir_cache, p);
+        }
+    }
+
+    // Indexed par_iter().enumerate().collect() preserves exact 0..cap input order deterministically.
+    let results: Vec<Value> = items[..cap]
+        .par_iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let (tool_name, mut sub_args) = if let Some(s) = item.as_str() {
+                if let Some((v, arg)) = s.split_once(':') {
+                    let mapped = match v.trim() {
+                        "callers" => "find_referencing_symbols",
+                        "callees" => "find_symbol",
+                        other => other,
+                    };
+                    (mapped.to_string(), json!({ "symbol": arg.trim() }))
+                } else {
+                    return json!({ "index": i, "ok": false, "error": format!("Invalid shorthand query: {s}") });
+                }
+            } else if let Some(obj) = item.as_object() {
+                let raw_tool = obj
+                    .get("tool")
+                    .or_else(|| obj.get("verb"))
+                    .or_else(|| obj.get("name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let mapped = match raw_tool {
                     "callers" => "find_referencing_symbols",
                     "callees" => "find_symbol",
                     other => other,
                 };
-                (mapped.to_string(), json!({ "symbol": arg.trim() }))
+                let used_name_selector =
+                    obj.get("tool").is_none() && obj.get("verb").is_none() && obj.get("name").is_some();
+                let sub = if let Some(a) = obj.get("arguments") {
+                    a.clone()
+                } else {
+                    let mut m = obj.clone();
+                    m.remove("tool");
+                    m.remove("verb");
+                    if used_name_selector {
+                        m.remove("name");
+                    }
+                    Value::Object(m)
+                };
+                (mapped.to_string(), sub)
             } else {
-                results.push(json!({ "index": i, "ok": false, "error": format!("Invalid shorthand query: {s}") }));
-                continue;
-            }
-        } else if let Some(obj) = item.as_object() {
-            let raw_tool = obj
-                .get("tool")
-                .or_else(|| obj.get("verb"))
-                .or_else(|| obj.get("name"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let mapped = match raw_tool {
-                "callers" => "find_referencing_symbols",
-                "callees" => "find_symbol",
-                other => other,
+                return json!({ "index": i, "ok": false, "error": "Invalid query item" });
             };
-            let used_name_selector = obj.get("tool").is_none() && obj.get("verb").is_none() && obj.get("name").is_some();
-            let sub = if let Some(a) = obj.get("arguments") {
-                a.clone()
-            } else {
-                let mut m = obj.clone();
-                m.remove("tool");
-                m.remove("verb");
-                if used_name_selector {
-                    m.remove("name");
+
+            if tool_name == "batch" {
+                return json!({ "index": i, "tool": "batch", "ok": false, "error": "Nested batch is disallowed" });
+            }
+            if let (Some(dp), Some(m)) = (&default_path, sub_args.as_object_mut()) {
+                if !m.contains_key("path") && !m.contains_key("paths") && !m.contains_key("cwd") {
+                    m.insert("path".into(), json!(dp));
                 }
-                Value::Object(m)
-            };
-            (mapped.to_string(), sub)
-        } else {
-            results.push(json!({ "index": i, "ok": false, "error": "Invalid query item" }));
-            continue;
-        };
-
-        if tool_name == "batch" {
-            results.push(json!({ "index": i, "tool": "batch", "ok": false, "error": "Nested batch is disallowed" }));
-            continue;
-        }
-        if let (Some(dp), Some(m)) = (&default_path, sub_args.as_object_mut()) {
-            if !m.contains_key("path") && !m.contains_key("paths") && !m.contains_key("cwd") {
-                m.insert("path".into(), json!(dp));
             }
-        }
 
-        match dispatch_code_tool(state, &tool_name, sub_args) {
-            Ok(res) => results.push(json!({ "index": i, "tool": tool_name, "ok": true, "result": res })),
-            Err(e) => results.push(json!({ "index": i, "tool": tool_name, "ok": false, "error": e.to_string() })),
-        }
-    }
+            match dispatch_code_tool(state, &tool_name, sub_args) {
+                Ok(res) => json!({ "index": i, "tool": tool_name, "ok": true, "result": res }),
+                Err(e) => json!({ "index": i, "tool": tool_name, "ok": false, "error": e.to_string() }),
+            }
+        })
+        .collect();
 
     Ok(apply_budget_spill(
         "batch",
@@ -2482,11 +2500,426 @@ fn tool_diff_callers(idx: &RepoCodeIndex, args: &Value) -> EngineResult<Value> {
     ))
 }
 
+// ---------- Tool 15 (10x): `context_pack` ----------
+
+fn trim_context_pack_to_budget(mut pack: serde_json::Map<String, Value>, max_bytes: usize) -> Value {
+    let fits = |m: &serde_json::Map<String, Value>| -> bool {
+        serde_json::to_string(m).map(|s| s.len() <= max_bytes).unwrap_or(false)
+    };
+    if fits(&pack) {
+        return Value::Object(pack);
+    }
+
+    pack.insert("truncated".into(), json!(true));
+
+    // Step 1: shrink slice bodies progressively
+    for body_cap in [1024usize, 512, 256, 128] {
+        if fits(&pack) {
+            return Value::Object(pack);
+        }
+        if let Some(Value::Array(slices)) = pack.get_mut("slices") {
+            for sl in slices.iter_mut() {
+                if let Some(Value::String(b)) = sl.get_mut("body") {
+                    if b.len() > body_cap {
+                        let cut = floor_char_boundary(b, body_cap);
+                        b.truncate(cut);
+                        b.push_str("\n…");
+                    }
+                }
+            }
+        }
+    }
+
+    // Step 2: drop trailing slices, memory hits, callers, outlines, vaccines progressively
+    let array_order = ["slices", "memory", "callers", "outlines", "vaccines"];
+    for _ in 0..24 {
+        if fits(&pack) {
+            return Value::Object(pack);
+        }
+        let mut shrank = false;
+        for key in array_order {
+            if fits(&pack) {
+                return Value::Object(pack);
+            }
+            if let Some(Value::Array(arr)) = pack.get_mut(key) {
+                if !arr.is_empty() {
+                    let next_len = arr.len() / 2;
+                    arr.truncate(next_len);
+                    shrank = true;
+                }
+            }
+        }
+        if !shrank {
+            break;
+        }
+    }
+
+    // Final safety guarantee: trim query echo if budget is tiny
+    if !fits(&pack) {
+        if let Some(Value::String(q)) = pack.get_mut("query") {
+            let cut = floor_char_boundary(q, 64);
+            q.truncate(cut);
+        }
+    }
+
+    Value::Object(pack)
+}
+
+/// Strips `repo_norm` prefix from `norm_path` safely (ASCII case-insensitive on Windows
+/// so `c:/repo/src/a.rs` matches `C:/Repo`, without invalid UTF-8 byte slicing).
+fn strip_repo_prefix<'a>(norm_path: &'a str, repo_norm: &str) -> &'a str {
+    let root = repo_norm.trim_end_matches('/');
+    if root.is_empty() {
+        return norm_path;
+    }
+    if cfg!(windows) {
+        let mut p_chars = norm_path.char_indices();
+        let mut r_chars = root.chars();
+        let mut end_idx = 0usize;
+        loop {
+            match (p_chars.next(), r_chars.next()) {
+                (Some((idx, pc)), Some(rc)) if pc.eq_ignore_ascii_case(&rc) => {
+                    end_idx = idx + pc.len_utf8();
+                }
+                (_, None) => {
+                    let rest = &norm_path[end_idx..];
+                    if rest.is_empty() || rest.starts_with('/') {
+                        return rest.trim_start_matches('/');
+                    }
+                    return norm_path;
+                }
+                _ => return norm_path,
+            }
+        }
+    } else {
+        match norm_path.strip_prefix(root) {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => rest.trim_start_matches('/'),
+            _ => norm_path,
+        }
+    }
+}
+
+pub fn run_context_pack_op(state: &EngineState, args: Value) -> EngineResult<Value> {
+    let t0 = std::time::Instant::now();
+    let root = resolve_primary_root(&args)?;
+    let query = str_param(&args, &["query", "task"]).unwrap_or("").to_string();
+    let max_bytes = usize_param(&args, &["maxBytes", "max_bytes"], 8192, 65_536).max(512);
+    let mem_dir = str_param(&args, &["memoryDir", "memory_dir"]).map(String::from);
+    let sync_memory = bool_param(&args, &["syncMemory", "sync_memory", "sync"], false);
+
+    let targets: Vec<String> = args
+        .get("targets")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .take(16)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let repo_name = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+    let repo_str = root.to_string_lossy().to_string();
+
+    let fused_mem_query = {
+        let mut parts = Vec::new();
+        if !query.is_empty() {
+            parts.push(query.clone());
+        }
+        for t in targets.iter().take(4) {
+            parts.push(t.clone());
+        }
+        parts.join(" ")
+    };
+
+    // Execute Code Intelligence + Memory/Vaccine retrieval in parallel via rayon::join!
+    let (code_res, mem_res) = rayon::join(
+        || -> EngineResult<(Vec<Value>, Vec<Value>, Vec<Value>)> {
+            let idx = state.code_cache.get_or_update(&state.dir_cache, &root)?;
+
+            let mut target_file_idxs: Vec<usize> = Vec::new();
+            let mut seen_files: HashSet<usize> = HashSet::new();
+            let mut target_syms: Vec<(usize, usize)> = Vec::new();
+            let mut seen_syms: HashSet<(usize, usize)> = HashSet::new();
+
+            // 1. Resolve explicit file / symbol targets
+            let repo_norm = repo_str.replace('\\', "/");
+            for tgt in &targets {
+                let norm = tgt.replace('\\', "/");
+                let rel_candidate = strip_repo_prefix(&norm, &repo_norm);
+                if let Some(fi) = idx.lookup_file_idx(rel_candidate).or_else(|| idx.lookup_file_idx(&norm)) {
+                    if seen_files.insert(fi) {
+                        target_file_idxs.push(fi);
+                    }
+                    // Also pick first exported symbol from targeted file for caller context
+                    for (si, sym) in idx.files[fi].symbols.iter().enumerate() {
+                        if sym.exported && !sym.is_test && seen_syms.insert((fi, si)) {
+                            target_syms.push((fi, si));
+                            if target_syms.len() >= 6 {
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    let syms = resolve_symbol_matches(&idx, tgt, None, false);
+                    for (fi, si) in syms.into_iter().take(3) {
+                        if seen_syms.insert((fi, si)) {
+                            target_syms.push((fi, si));
+                        }
+                        if seen_files.insert(fi) {
+                            target_file_idxs.push(fi);
+                        }
+                    }
+                }
+            }
+
+            // 2. Rank additional relevant files/symbols by query tokens when provided
+            if !query.is_empty() && (target_file_idxs.len() < 6 || target_syms.len() < 4) {
+                if let Ok(for_val) = tool_for(&idx, &json!({ "task": query, "limit": 8 })) {
+                    if let Some(arr) = for_val.get("files").and_then(Value::as_array) {
+                        for fobj in arr {
+                            if let Some(rel) = fobj.get("file").and_then(Value::as_str) {
+                                if let Some(fi) = idx.lookup_file_idx(rel) {
+                                    if seen_files.insert(fi) {
+                                        target_file_idxs.push(fi);
+                                    }
+                                }
+                            }
+                            if target_file_idxs.len() >= 8 {
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(arr) = for_val.get("symbols").and_then(Value::as_array) {
+                        for sobj in arr {
+                            if let (Some(rel), Some(name)) = (
+                                sobj.get("file").and_then(Value::as_str),
+                                sobj.get("name").and_then(Value::as_str),
+                            ) {
+                                if let Some(fi) = idx.lookup_file_idx(rel) {
+                                    if let Some(si) = idx.files[fi].symbols.iter().position(|s| s.name == name) {
+                                        if seen_syms.insert((fi, si)) {
+                                            target_syms.push((fi, si));
+                                        }
+                                    }
+                                }
+                            }
+                            if target_syms.len() >= 6 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Build compact outlines (up to 8 files, up to 16 symbols/file)
+            let outlines: Vec<Value> = target_file_idxs
+                .iter()
+                .take(8)
+                .map(|&fi| {
+                    let f = &idx.files[fi];
+                    let syms: Vec<Value> = f
+                        .symbols
+                        .iter()
+                        .take(16)
+                        .map(|s| {
+                            json!({
+                                "name": s.name,
+                                "kind": s.kind.as_str(),
+                                "startLine": s.start_line,
+                                "endLine": s.end_line,
+                                "exported": s.exported,
+                                "signature": s.signature,
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "file": f.rel_slash,
+                        "lang": f.lang.as_str(),
+                        "lines": f.line_count,
+                        "symbols": syms,
+                    })
+                })
+                .collect();
+
+            // 4. Build callers map (up to 6 symbols, up to 8 direct callers each)
+            let callers: Vec<Value> = target_syms
+                .iter()
+                .take(6)
+                .map(|&(fi, si)| {
+                    let f = &idx.files[fi];
+                    let s = &f.symbols[si];
+                    let raw = direct_callers_of(&idx, &s.name, Some(fi), Some(s.start_line));
+                    let rows: Vec<Value> = raw
+                        .iter()
+                        .take(8)
+                        .map(|&(cfi, enc, line, rk)| {
+                            let cf = &idx.files[cfi];
+                            json!({
+                                "file": cf.rel_slash,
+                                "line": line,
+                                "enclosing": enc.map(|e| cf.symbols[e].qualified.as_str()).unwrap_or("<file>"),
+                                "refKind": rk.as_str(),
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "symbol": s.qualified,
+                        "file": f.rel_slash,
+                        "line": s.start_line,
+                        "callerCount": raw.len(),
+                        "directCallers": rows,
+                    })
+                })
+                .collect();
+
+            // 5. Build targeted slices (up to 4 compact body slices)
+            let mut slices: Vec<Value> = Vec::new();
+            let mut sliced_keys: HashSet<(String, u32)> = HashSet::new();
+            for &(fi, si) in target_syms.iter().take(4) {
+                let f = &idx.files[fi];
+                let s = &f.symbols[si];
+                if !sliced_keys.insert((f.rel_slash.clone(), s.start_line)) {
+                    continue;
+                }
+                let end_clamped = s.end_line.min(s.start_line.saturating_add(45));
+                if let Ok(fb) = build_fetch_body_response(&idx, &f.rel_slash, s.start_line, end_clamped, Some((fi, si))) {
+                    slices.push(json!({
+                        "file": f.rel_slash,
+                        "symbol": s.qualified,
+                        "startLine": fb["startLine"],
+                        "endLine": fb["endLine"],
+                        "body": fb["body"],
+                    }));
+                }
+            }
+            if slices.is_empty() {
+                for &fi in target_file_idxs.iter().take(2) {
+                    let f = &idx.files[fi];
+                    if let Ok(fb) = build_fetch_body_response(&idx, &f.rel_slash, 1, 35, None) {
+                        slices.push(json!({
+                            "file": f.rel_slash,
+                            "symbol": Value::Null,
+                            "startLine": fb["startLine"],
+                            "endLine": fb["endLine"],
+                            "body": fb["body"],
+                        }));
+                    }
+                }
+            }
+
+            Ok((outlines, callers, slices))
+        },
+        || -> (Vec<Value>, Vec<Value>) {
+            let mut mem_hits: Vec<Value> = Vec::new();
+            let mut vaccines: Vec<Value> = Vec::new();
+
+            let _ = state.memory_cache.with_procedural_store(mem_dir.as_deref(), |store| {
+                if !fused_mem_query.is_empty() {
+                    vaccines = crate::memory::lookup_vaccines(
+                        store,
+                        &fused_mem_query,
+                        if repo_name.is_empty() { None } else { Some(repo_name.as_str()) },
+                        4,
+                    );
+                } else if !repo_name.is_empty() {
+                    let repo_low = repo_name.to_ascii_lowercase();
+                    vaccines = store
+                        .procedural
+                        .vaccines
+                        .iter()
+                        .filter(|v| v.repo.to_ascii_lowercase() == repo_low)
+                        .take(4)
+                        .map(|v| json!({
+                            "id": v.id,
+                            "signature": v.signature,
+                            "cause": v.cause,
+                            "fix": v.fix,
+                            "repo": v.repo,
+                        }))
+                        .collect();
+                }
+
+                // Avoid blocking context_pack on a huge unmigrated legacy monolithic episodic.agymem (>48 MB)
+                let hot_exists = store.dir.join("episodic-hot.agymem").exists();
+                let legacy_small = fs::metadata(store.dir.join("episodic.agymem"))
+                    .map(|m| m.len() <= 48 * 1024 * 1024)
+                    .unwrap_or(false);
+                let can_search_episodic =
+                    store.episodic_loaded || hot_exists || legacy_small || sync_memory;
+
+                if !fused_mem_query.is_empty() && can_search_episodic {
+                    store.ensure_episodic_loaded();
+                    store.refresh_if_externally_modified();
+                    if let Ok(res) = crate::memory::search_memory(
+                        store,
+                        &crate::memory::SearchOptions {
+                            query: fused_mem_query.clone(),
+                            lane: "default".into(),
+                            repo: if repo_name.is_empty() { None } else { Some(repo_name.clone()) },
+                            limit: 4,
+                            max_bytes: (max_bytes / 4).clamp(512, 2048),
+                            since_top: false,
+                            include_subagents: false,
+                            sync: sync_memory,
+                            sync_mode: Some(if sync_memory {
+                                crate::memory::SyncMode::Force
+                            } else {
+                                crate::memory::SyncMode::Off
+                            }),
+                            include_cold: Some(false),
+                            sources: None,
+                        },
+                    ) {
+                        if let Some(arr) = res.get("hits").and_then(Value::as_array) {
+                            mem_hits = arr.clone();
+                        }
+                    }
+                } else {
+                    let cp = crate::memory::checkpoint_facts(store, &repo_str, None, None);
+                    if let Some(line) = cp.get("line").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        mem_hits.push(json!({ "kind": "checkpoint", "line": line }));
+                    }
+                }
+                Ok(())
+            });
+
+            (mem_hits, vaccines)
+        },
+    );
+
+    let (outlines, callers, slices) = code_res?;
+    let (memory, vaccines) = mem_res;
+
+    let mut pack = serde_json::Map::new();
+    pack.insert("ok".into(), json!(true));
+    pack.insert("repo".into(), json!(repo_str));
+    pack.insert("query".into(), json!(query));
+    pack.insert("elapsedMs".into(), json!(t0.elapsed().as_millis() as u64));
+    pack.insert("outlines".into(), Value::Array(outlines));
+    pack.insert("callers".into(), Value::Array(callers));
+    pack.insert("slices".into(), Value::Array(slices));
+    pack.insert("memory".into(), Value::Array(memory));
+    pack.insert("vaccines".into(), Value::Array(vaccines));
+    pack.insert("truncated".into(), json!(false));
+
+    Ok(trim_context_pack_to_budget(pack, max_bytes))
+}
+
 // ---------- Unified Dispatcher (MCP + Internal IPC `dispatch_op("code_intel")`) ----------
 
 pub fn dispatch_code_tool(state: &EngineState, tool: &str, args: Value) -> EngineResult<Value> {
     if tool == "batch" {
         return tool_batch(state, &args);
+    }
+    if tool == "context_pack" {
+        return run_context_pack_op(state, args);
     }
 
     let root = resolve_primary_root(&args)?;
@@ -2743,6 +3176,23 @@ fn tool_schema_entry(name: &str) -> Option<Value> {
             },
             "annotations": ro
         }),
+        "context_pack" => json!({
+            "name": "context_pack",
+            "description": "1-shot pre-flight context packer combining outlines, direct callers, targeted code slices, warm memory hits, and repo vaccines strictly bounded to `maxBytes` (default 8192).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo": { "type": "string" },
+                    "path": { "type": "string" },
+                    "query": { "type": "string" },
+                    "targets": { "type": "array", "items": { "type": "string" } },
+                    "maxBytes": { "type": "integer" },
+                    "memoryDir": { "type": "string" },
+                    "syncMemory": { "type": "boolean" }
+                }
+            },
+            "annotations": ro
+        }),
         _ => return None,
     };
     Some(entry)
@@ -2980,6 +3430,7 @@ mod tests {
             memory_cache: crate::memory::MemoryStoreCache::new(),
             guard_state: GuardState::new(),
             metrics: Mutex::new(Default::default()),
+            ..EngineState::new()
         }
     }
 
@@ -3066,7 +3517,7 @@ vram = 0x80012400
 
         let state = test_state(cdir.path().to_path_buf());
         let allowed = parse_allowed_tools(None);
-        assert_eq!(allowed.len(), 14);
+        assert_eq!(allowed.len(), 15);
 
         // 1. JSON-RPC initialize + tools/list
         let init = handle_mcp_request(
@@ -3083,7 +3534,7 @@ vram = 0x80012400
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 14);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 15);
 
         let root_str = dir.path().to_string_lossy().to_string();
 
@@ -3305,5 +3756,148 @@ vram = 0x80012400
         assert_eq!(big_body["truncated"], true);
         let ser_len = serde_json::to_string(&big_body).unwrap().len();
         assert!(ser_len <= DEFAULT_INLINE_BUDGET + 256, "spilled fetch_body too large: {ser_len}");
+    }
+
+    #[test]
+    fn parallel_batch_preserves_order_and_context_pack_respects_budget() {
+        let dir = tempdir().unwrap();
+        let cdir = tempdir().unwrap();
+        let mem_dir = tempdir().unwrap();
+        let repo = dir.path().join("PackRepo");
+        fs::create_dir_all(repo.join("src")).unwrap();
+
+        fs::write(
+            repo.join("src/engine.rs"),
+            concat!(
+                "pub fn compute_vram_stride(w: u32) -> u32 { (w + 15) & !15 }\n",
+                "pub fn upload_texture(w: u32) -> u32 { compute_vram_stride(w) * 4 }\n",
+                "pub fn render_frame() -> u32 { upload_texture(256) }\n",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            repo.join("src/caller.rs"),
+            "pub fn run_scene() -> u32 { crate::engine::upload_texture(512) }\n",
+        )
+        .unwrap();
+
+        let state = test_state(cdir.path().to_path_buf());
+        // Seed isolated vaccine + memory entry inside temp mem_dir (never touches user LOCALAPPDATA)
+        state
+            .memory_cache
+            .with_procedural_store(Some(&mem_dir.path().to_string_lossy()), |st| {
+                crate::memory::record_vaccine(
+                    st,
+                    "VRAM stride unaligned in upload_texture",
+                    "Missing 16-byte mask",
+                    "Use compute_vram_stride before upload",
+                    "PackRepo",
+                    vec!["vram".into()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let repo_str = repo.to_string_lossy().to_string();
+
+        // 1. Parallel batch across 10 mixed queries preserves exact 0..10 index order
+        let queries: Vec<Value> = vec![
+            json!({ "tool": "find_symbol", "symbol": "compute_vram_stride" }),
+            json!({ "tool": "find_symbol", "symbol": "upload_texture" }),
+            json!({ "tool": "find_referencing_symbols", "symbol": "upload_texture" }),
+            json!({ "tool": "fetch_body", "symbol": "render_frame" }),
+            json!({ "tool": "batch", "queries": [] }), // disallowed nested batch -> index 4 ok=false
+            json!("callers:compute_vram_stride"),
+            json!({ "tool": "for", "task": "vram upload_texture" }),
+            json!({ "tool": "impact", "symbol": "compute_vram_stride", "depth": 2 }),
+            json!({ "tool": "slice", "symbol": "upload_texture" }),
+            json!({ "tool": "find_symbol", "symbol": "run_scene" }),
+        ];
+        let batch = dispatch_code_tool(
+            &state,
+            "batch",
+            json!({ "path": repo_str, "queries": queries }),
+        )
+        .unwrap();
+        let results = batch["results"].as_array().unwrap();
+        assert_eq!(results.len(), 10);
+        for (expected_idx, row) in results.iter().enumerate() {
+            assert_eq!(row["index"].as_u64(), Some(expected_idx as u64));
+        }
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(results[4]["ok"], false);
+        assert_eq!(results[5]["ok"], true);
+        assert_eq!(results[9]["ok"], true);
+
+        // 2. 1-shot context_pack returns outlines + callers + slices + vaccines bounded to maxBytes
+        let pack = run_context_pack_op(
+            &state,
+            json!({
+                "repo": repo_str,
+                "query": "upload_texture VRAM stride",
+                "targets": ["src/engine.rs", "upload_texture"],
+                "maxBytes": 8192,
+                "memoryDir": mem_dir.path().to_string_lossy(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(pack["ok"], true);
+        assert!(!pack["outlines"].as_array().unwrap().is_empty());
+        assert!(!pack["callers"].as_array().unwrap().is_empty());
+        assert!(!pack["slices"].as_array().unwrap().is_empty());
+        assert!(!pack["vaccines"].as_array().unwrap().is_empty());
+        assert!(serde_json::to_string(&pack).unwrap().len() <= 8192);
+
+        // 3. Strict small maxBytes budget enforces truncation cleanly
+        let tight = run_context_pack_op(
+            &state,
+            json!({
+                "repo": repo_str,
+                "query": "upload_texture VRAM stride",
+                "targets": ["src/engine.rs", "upload_texture"],
+                "maxBytes": 900,
+                "memoryDir": mem_dir.path().to_string_lossy(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(tight["ok"], true);
+        assert_eq!(tight["truncated"], true);
+        assert!(serde_json::to_string(&tight).unwrap().len() <= 900);
+
+        // 4. Case-insensitive Windows absolute target path resolves cleanly
+        let alt_case_target = if cfg!(windows) {
+            let full = repo.join("src").join("engine.rs").to_string_lossy().to_string();
+            let mut chars = full.chars();
+            match chars.next() {
+                Some(first) if first.is_ascii_lowercase() => {
+                    format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+                }
+                Some(first) if first.is_ascii_uppercase() => {
+                    format!("{}{}", first.to_ascii_lowercase(), chars.as_str())
+                }
+                _ => full,
+            }
+        } else {
+            repo.join("src").join("engine.rs").to_string_lossy().to_string()
+        };
+        let pack_abs = run_context_pack_op(
+            &state,
+            json!({
+                "repo": repo_str,
+                "targets": [alt_case_target],
+                "maxBytes": 8192,
+                "memoryDir": mem_dir.path().to_string_lossy(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(pack_abs["ok"], true);
+        assert!(
+            pack_abs["outlines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["file"] == "src/engine.rs"),
+            "case-variant absolute target path must resolve outline"
+        );
     }
 }

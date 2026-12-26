@@ -119,6 +119,12 @@ Ela testa uma cópia com roteiro de até 10 passos. Publicar só a pedido.
 
 Leitura, mapa de textos, extração e conferência de fotos vão a subagentes, com pedido completo e resposta curta. Recompilador, runtime e threads ficam com quem coordena. Um só escreve em cada arquivo. Duas sessões no mesmo framework: cada uma no seu worktree, e a junção roda a dourada de todos os jogos que o usam.
 
+### Enxame Paralelo de QA Multi-Porta (Recomp)
+Para validar matrizes de cenas rapidamente sem perda de fidelidade nem invasão do PC da usuária:
+1. **Captura paralela em portas isoladas (`4377..4380`):** dispare `game_smoke` em paralelo em portas dedicadas (`4377`, `4378`, `4379`, `4380` — nunca `4370`), cada instância em sua própria pasta `build-test/<cena>` (saves e config isolados), **sempre em janela escondida e no mudo** (nunca `--som`/`som: true`), respeitando o portão automático da fila (`CPU/GPU/RAM <= 90%`).
+2. **Auditoria em lote com delta skip por hash de pixel (`av_run_batch`):** passe todos os manifestos capturados ao `av_run_batch` (`agy-vision`). Cenas cujos pixels renderizados (`final_buffer_blake3`) e configuração forem **bit-a-bit idênticos** ao último `PASS` do ledger retornam `cached_pixel_match: true` (0 tokens, pulando inspeção multimodal redundante); qualquer diferença de **1 bit** invalida o cache e dispara auditoria completa (`--no-cache`/`--force` obrigatório no fechamento final de release).
+3. **Inspeção multimodal em prancha única 16-up:** junte apenas as capturas novas/alteradas (ou `diag_summary.png` em caso de falha) em **uma única `img_contact_sheet` de até 16 quadros** (`<= 1280px`) para conferência em uma única chamada de subagente `flash` (`Helium Medium`, `Visual QA Inspector`).
+
 ## Quando travar
 
 - Duas tentativas iguais sem mudar o resultado: parar e medir outra coisa.

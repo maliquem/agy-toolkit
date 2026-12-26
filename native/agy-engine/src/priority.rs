@@ -285,6 +285,7 @@ mod win32 {
             lp_kernel_time: *mut FileTime,
             lp_user_time: *mut FileTime,
         ) -> i32;
+        fn GetCurrentProcess() -> Handle;
         fn GetPriorityClass(h_process: Handle) -> u32;
         fn SetPriorityClass(h_process: Handle, dw_priority_class: u32) -> i32;
         fn CloseHandle(h_object: Handle) -> i32;
@@ -554,6 +555,17 @@ mod win32 {
         changed
     }
 
+    pub fn set_current_below_normal() {
+        // SAFETY: `GetCurrentProcess` returns a pseudo-handle that never needs closing; setting priority is thread-safe.
+        unsafe {
+            let h = GetCurrentProcess();
+            let cur = GetPriorityClass(h);
+            if cur != IDLE_PRIORITY_CLASS && cur != BELOW_NORMAL_PRIORITY_CLASS {
+                let _ = SetPriorityClass(h, BELOW_NORMAL_PRIORITY_CLASS);
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn get_pid_priority(pid: u32) -> u32 {
         // SAFETY: read-only process handle closed before returning.
@@ -572,6 +584,11 @@ mod win32 {
     pub fn get_pid_cmdline(pid: u32) -> String {
         query_proc_details(pid, true).2
     }
+}
+
+pub fn set_current_process_below_normal() {
+    #[cfg(windows)]
+    win32::set_current_below_normal();
 }
 
 pub fn execute_set_priority(params: SetPriorityParams) -> SetPriorityOutput {

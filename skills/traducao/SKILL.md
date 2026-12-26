@@ -108,6 +108,12 @@ Ao terminar todas as cenas (**nenhuma das etapas abaixo pode ser pulada**):
 - **Alternativo — Direto no Antigravity:**
   - Para textos menores ou revisão integrada ao repositório, use subagentes nativos (`invoke_subagent`) ou `run_workflow` seguindo exatamente a mesma sequência travada (**Passo 1 → Passo 2 → Passo 3**, com **Passo 4** apenas sob conflito, e **Passada global** no fim).
 
+### 6.1. Pipeline em Ondas Paralelas (`Wave-Pipelined Batch Translation`)
+Para acelerar traduções de jogos inteiros sem jamais quebrar a trava anti-atalho por cena:
+- **Sequência interna imutável por cena:** dentro de cada cena e idioma, a cadeia **Passo 1 (Fidelidade) → Passo 2 (Localizador) → Passo 3 (Auditor)** continua estritamente sequencial (nunca fundida nem pulada).
+- **Fan-out em ondas (`20–50` cenas × idiomas):** agrupe **20 a 50 cenas por onda** via `run_workflow` (ou lotes assíncronos na Gemini API), rodando o Passo 1 uma única vez por cena e disparando em paralelo o Passo 2 para todos os idiomas de destino simultaneamente.
+- **Portão Rust 0-token pré-Passo 3 (obrigatório antes do Auditor LLM):** logo após cada saída do Passo 2, rode a validação determinística de 0 tokens (`text_lint` + `CALQUE_HONORIFIC` + largura VWF/estouro de caixa + integridade de tags `%s`/`{0}`/cores/pausas). Defeitos mecânicos disparam **retentativa automática no Passo 2** antes de gastar tokens com o Passo 3 (Auditor LLM) — reservando o Auditor para fidelidade, voz, glossário e naturalidade literária.
+
 ## 7. Pipeline de Texturas, Upscale HD e Outpainting (Jogos)
 
 Sempre que o projeto for um jogo com texturas/assets gráficos (quando aplicável ou solicitado; **OCR e tradução gráfica de texturas com texto ficam na skill `/ocr`**):

@@ -11,8 +11,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
   callEngineSync,
+  computeBinaryShortHash,
+  getDefaultEnginePipeName,
   isAgyEngineAvailable,
   resolveAgyEngineBin,
+  resolveDaemonIdleSecs,
   shutdownEngineClient,
   tryCallEngineSync,
 } from '../agy-engine-client.mjs';
@@ -370,13 +373,13 @@ test('6. ripwire-launcher routes to native agy-code (14 MCP tools), serves full 
   assert.match(ver.stdout, /agy-code/i);
   assert.match(ver.stdout, /ripwire/i);
 
-  // Health reports ripwire satisfied by agy-code (14 tools)
+  // Health reports ripwire satisfied by agy-code (15 tools)
   const mcpConfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'mcp_config.json'), 'utf8'));
   const claudeMcp = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'claude', 'mcp.json'), 'utf8'));
   const toolsArg = mcpConfig.mcpServers.code.args.find((a) => a.startsWith('--mcp-tools='));
   const claudeToolsArg = claudeMcp.mcpServers.code.args.find((a) => a.startsWith('--mcp-tools='));
   assert.equal(toolsArg, claudeToolsArg);
-  assert.equal(toolsArg.replace('--mcp-tools=', '').split(',').length, 14);
+  assert.equal(toolsArg.replace('--mcp-tools=', '').split(',').length, 15);
 
   // Full MCP stdio session against real agy-toolkit repo + recomp fixture
   const tmpRecomp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-code-recomp-'));
@@ -456,7 +459,7 @@ test('6. ripwire-launcher routes to native agy-code (14 MCP tools), serves full 
 
     assert.equal(byId.get(1)?.result?.serverInfo?.name, 'agy-code');
     const listedTools = byId.get(2)?.result?.tools || [];
-    assert.equal(listedTools.length, 14);
+    assert.equal(listedTools.length, 15);
 
     const findSym = byId.get(3)?.result?.structuredContent;
     assert.ok(findSym.total >= 1, 'find_symbol must locate Rust dispatch_op');
@@ -490,10 +493,10 @@ test('6. ripwire-launcher routes to native agy-code (14 MCP tools), serves full 
     });
     assert.equal(ipc.total, 1);
 
-    // Legacy ripwire fallback & agy-code-only tool stripping
+    // Legacy ripwire fallback & agy-code-only tool stripping (including context_pack)
     const filtered = filterArgsForLegacyRipwire([
       '--mcp',
-      '--mcp-tools=for,find_symbol,ffi_bridge,recomp_symbol_map,diff_callers',
+      '--mcp-tools=for,find_symbol,ffi_bridge,recomp_symbol_map,diff_callers,context_pack',
     ]);
     assert.deepEqual(filtered, ['--mcp', '--mcp-tools=for,find_symbol']);
 
@@ -1012,6 +1015,213 @@ test('9. native set_priority RPC/CLI and fast checkpoint_facts sidecar work clea
     });
     assert.match(cp.line || '', /RPC sidecar check/);
     assert.match(cp.line || '', /branch=main\*1/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('10. Named Pipe daemon auto-spawns versioned pipe, shares PID across processes, enforces timeoutMs, never spawns on shutdown, and falls back to worker cleanly', async () => {
+  if (process.platform !== 'win32') return;
+  const bin = resolveAgyEngineBin({ bypassCache: true });
+  assert.ok(bin && fs.existsSync(bin));
+
+  // Idle secs sanitization rejects Infinity / floats / negative values
+  assert.equal(resolveDaemonIdleSecs('Infinity'), 900);
+  assert.equal(resolveDaemonIdleSecs('12.5'), 900);
+  assert.equal(resolveDaemonIdleSecs('45.9'), 45);
+  assert.equal(resolveDaemonIdleSecs('999999'), 86400);
+
+  const jsHash = computeBinaryShortHash(bin);
+  assert.match(jsHash, /^[0-9a-f]{12}$/);
+  assert.ok(getDefaultEnginePipeName(bin).includes(jsHash));
+
+  // Use an isolated test pipe so we never interfere with any production daemon
+  const testPipe = `\\\\.\\pipe\\agy-engine-client-test-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
+  const prevPipe = process.env.AGY_ENGINE_PIPE;
+  const prevNoDaemon = process.env.AGY_ENGINE_NO_DAEMON;
+  const prevIdle = process.env.AGY_ENGINE_DAEMON_IDLE_SECS;
+
+  process.env.AGY_ENGINE_PIPE = testPipe;
+  process.env.AGY_ENGINE_DAEMON_IDLE_SECS = '30';
+  delete process.env.AGY_ENGINE_NO_DAEMON;
+  shutdownEngineClient();
+
+  try {
+    // 0. `shutdown` on an absent pipe must NOT auto-spawn a daemon
+    const already = callEngineSync('shutdown', {});
+    assert.equal(already.ok, true);
+    assert.equal(already.alreadyStopped, true);
+
+    // 1. Auto-spawn detached daemon & verify binaryHash exact parity with Rust
+    const p1 = callEngineSync('ping', {});
+    assert.equal(p1.pong, true);
+    assert.equal(p1.daemon, true);
+    assert.equal(p1.binaryHash, jsHash, 'JS and Rust binary short hashes must match byte-for-byte');
+    assert.equal(p1.pipeName, testPipe);
+
+    // 2. Measure 20 warm Named Pipe round-trips (<10ms avg)
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+      const pi = callEngineSync('ping', {});
+      assert.equal(pi.pid, p1.pid);
+    }
+    const avgMs = (performance.now() - t0) / 20;
+    assert.ok(avgMs < 10, `expected sub-ms/fast warm pipe RPC, got ${avgMs.toFixed(2)}ms avg`);
+
+    // 3. Separate Node child process connects to the EXACT same shared daemon PID
+    const childOut = execFileSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        '--input-type=module',
+        '-e',
+        `import { callEngineSync } from './modules/shared/agy-engine-client.mjs'; console.log(JSON.stringify(callEngineSync('ping', {})));`,
+      ],
+      {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        timeout: 8000,
+        windowsHide: true,
+        env: { ...process.env, AGY_ENGINE_PIPE: testPipe },
+      },
+    );
+    const childPing = JSON.parse(childOut.trim());
+    assert.equal(childPing.daemon, true);
+    assert.equal(childPing.pid, p1.pid, 'second Node process must reuse the shared daemon PID');
+
+    // 4. Graceful shutdown RPC terminates test daemon cleanly
+    const sd = callEngineSync('shutdown', {});
+    assert.equal(sd.ok, true);
+    assert.equal(sd.shuttingDown, true);
+
+    // 5. Hard timeoutMs enforcement on a stalled Named Pipe server (never hangs main thread!)
+    const hungPipe = `\\\\.\\pipe\\agy-engine-hung-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
+    const hungSrv = net.createServer((s) => {
+      s.on('error', () => {});
+      // Intentionally never replies to simulate a stalled daemon
+    });
+    await new Promise((resolve) => hungSrv.listen(hungPipe, resolve));
+    try {
+      process.env.AGY_ENGINE_PIPE = hungPipe;
+      shutdownEngineClient();
+      const ht0 = performance.now();
+      assert.throws(
+        () => callEngineSync('ping', {}, 250),
+        (err) => Boolean(err?.isEngineTimeout && /timeout/i.test(err.message)),
+        'stalled Named Pipe must fail fast at timeoutMs',
+      );
+      const hungElapsed = performance.now() - ht0;
+      assert.ok(hungElapsed < 2000, `pipe timeout took too long: ${hungElapsed.toFixed(0)}ms`);
+    } finally {
+      hungSrv.close();
+      process.env.AGY_ENGINE_PIPE = testPipe;
+    }
+
+    // 6. AGY_ENGINE_NO_DAEMON=1 falls back cleanly to Worker thread transport
+    process.env.AGY_ENGINE_NO_DAEMON = '1';
+    const wp = callEngineSync('ping', {});
+    assert.equal(wp.pong, true);
+    assert.equal(wp.daemon, false);
+    assert.notEqual(wp.pid, p1.pid);
+  } finally {
+    shutdownEngineClient();
+    if (prevPipe === undefined) delete process.env.AGY_ENGINE_PIPE;
+    else process.env.AGY_ENGINE_PIPE = prevPipe;
+    if (prevNoDaemon === undefined) delete process.env.AGY_ENGINE_NO_DAEMON;
+    else process.env.AGY_ENGINE_NO_DAEMON = prevNoDaemon;
+    if (prevIdle === undefined) delete process.env.AGY_ENGINE_DAEMON_IDLE_SECS;
+    else process.env.AGY_ENGINE_DAEMON_IDLE_SECS = prevIdle;
+  }
+});
+
+test('11. Parallel agy-code/batch preserves order and 1-shot context_pack works via RPC + CLI --input within maxBytes', () => {
+  const bin = resolveAgyEngineBin({ bypassCache: true });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ctx-pack-'));
+  try {
+    const repo = path.join(tmp, 'DemoPack');
+    const memDir = path.join(tmp, 'mem');
+    fs.mkdirSync(path.join(repo, 'src'), { recursive: true });
+    fs.mkdirSync(memDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(repo, 'src', 'core.mjs'),
+      'export function alignStride(w) { return (w + 15) & ~15; }\nexport function uploadTile(w) { return alignStride(w) * 4; }\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(repo, 'src', 'app.mjs'),
+      'import { uploadTile } from "./core.mjs";\nexport function draw() { return uploadTile(256); }\n',
+      'utf8',
+    );
+
+    // Seed isolated temp vaccine via RPC
+    const vac = callEngineSync('memory_op', {
+      tool: 'memory_vaccine',
+      arguments: {
+        action: 'record',
+        signature: 'Unaligned stride in uploadTile',
+        cause: 'Forgot 16-byte alignment',
+        fix: 'Call alignStride before uploadTile',
+        repo: 'DemoPack',
+        memoryDir: memDir,
+      },
+    });
+    assert.equal(vac.ok, true);
+
+    // 1. Parallel batch via code_intel RPC preserves exact order
+    const batch = callEngineSync('code_intel', {
+      tool: 'batch',
+      arguments: {
+        path: repo,
+        queries: [
+          { tool: 'find_symbol', symbol: 'alignStride' },
+          { tool: 'find_referencing_symbols', symbol: 'uploadTile' },
+          { tool: 'fetch_body', symbol: 'draw' },
+          { tool: 'impact', symbol: 'alignStride', depth: 2 },
+        ],
+      },
+    });
+    assert.equal(batch.count, 4);
+    assert.deepEqual(
+      batch.results.map((r) => r.index),
+      [0, 1, 2, 3],
+    );
+    assert.ok(batch.results.every((r) => r.ok === true));
+
+    // 2. 1-shot context_pack via RPC
+    const packRpc = callEngineSync('context_pack', {
+      repo,
+      query: 'uploadTile alignStride',
+      targets: ['src/core.mjs', 'uploadTile'],
+      maxBytes: 8192,
+      memoryDir: memDir,
+    });
+    assert.equal(packRpc.ok, true);
+    assert.ok(Array.isArray(packRpc.outlines) && packRpc.outlines.length >= 1);
+    assert.ok(Array.isArray(packRpc.callers) && packRpc.callers.length >= 1);
+    assert.ok(Array.isArray(packRpc.slices) && packRpc.slices.length >= 1);
+    assert.ok(Array.isArray(packRpc.vaccines) && packRpc.vaccines.length >= 1);
+    assert.ok(Buffer.byteLength(JSON.stringify(packRpc), 'utf8') <= 8192);
+
+    // 3. 1-shot context_pack via `agy-engine exec --op context_pack --input '{...}'`
+    const cliInput = JSON.stringify({
+      repo,
+      query: 'uploadTile alignStride',
+      targets: ['src/core.mjs', 'uploadTile'],
+      maxBytes: 4096,
+      memoryDir: memDir,
+    });
+    const cliRun = spawnSync(bin, ['exec', '--op', 'context_pack', '--input', cliInput], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 10_000,
+    });
+    assert.equal(cliRun.status, 0, cliRun.stderr);
+    const packCli = JSON.parse(cliRun.stdout.trim());
+    assert.equal(packCli.ok, true);
+    assert.ok(packCli.outlines.length >= 1);
+    assert.ok(packCli.vaccines.length >= 1);
+    assert.ok(Buffer.byteLength(cliRun.stdout.trim(), 'utf8') <= 4096);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

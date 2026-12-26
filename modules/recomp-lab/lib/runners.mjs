@@ -383,6 +383,277 @@ export function parseDirectBuildOutput(rawText, opts = {}) {
   return { totalLines: lines.length, errors, warnings, tail: lines.slice(-25).map((l) => l.slice(0, 260)) };
 }
 
+function mergeUniqueMessages(primary = [], secondary = [], limit = 20) {
+  const out = [];
+  const seen = new Set();
+  for (const item of [...primary, ...secondary]) {
+    const s = String(item || '').trimEnd();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function getDirtyRepoFiles(cwd) {
+  try {
+    const raw = execFileSync('git', ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-uall'], {
+      cwd,
+      timeout: 2500,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    const out = [];
+    const seen = new Set();
+    for (const line of String(raw || '').split(/\r?\n/)) {
+      if (!line || line.length < 4) continue;
+      let rel = line.slice(3).trim();
+      const arrowIdx = rel.indexOf(' -> ');
+      if (arrowIdx !== -1) rel = rel.slice(arrowIdx + 4).trim();
+      if (rel.startsWith('"') && rel.endsWith('"') && rel.length >= 2) {
+        rel = rel.slice(1, -1);
+      }
+      rel = rel.replace(/\\/g, '/').replace(/^\.\//, '');
+      if (rel && !seen.has(rel)) {
+        seen.add(rel);
+        out.push(rel);
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+const NODE_VALUE_FLAGS = new Set([
+  '-r', '--require', '--import', '--loader', '--experimental-loader', '--env-file',
+  '--test-name-pattern', '--test-reporter', '--test-reporter-destination', '--test-shard',
+  '-C', '--conditions', '--input-type',
+]);
+const NODE_UNSAFE_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-c', '--check']);
+const NODE_TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]s$/i;
+const CARGO_EXPLICIT_TARGET_FLAGS = new Set([
+  '--test', '--bin', '--example', '--bench', '--doc',
+  '--workspace', '-p', '--package', '--lib', '--bins', '--tests', '--all-targets',
+]);
+
+function readCargoPackageName(cargoTomlPath) {
+  try {
+    const raw = fs.readFileSync(cargoTomlPath, 'utf8');
+    let inPkg = false;
+    for (const line of raw.split(/\r?\n/)) {
+      const stripped = line.replace(/#.*$/, '').trim();
+      if (!stripped) continue;
+      if (stripped.startsWith('[')) {
+        inPkg = /^\[package\]$/i.test(stripped);
+        continue;
+      }
+      if (inPkg) {
+        const m = stripped.match(/^name\s*=\s*["']([^"']+)["']/);
+        if (m) return m[1].trim();
+      }
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function parseNodeTestArgs(cmdArgs) {
+  const flagTokens = [];
+  const positionalTargets = [];
+  let seenDoubleDash = false;
+  let hasTestFlag = false;
+  for (let i = 0; i < cmdArgs.length; i++) {
+    const a = String(cmdArgs[i] || '');
+    if (!seenDoubleDash && a === '--') {
+      seenDoubleDash = true;
+      continue;
+    }
+    if (!seenDoubleDash && a.startsWith('-')) {
+      const flagKey = a.split('=', 1)[0];
+      if (NODE_UNSAFE_FLAGS.has(flagKey)) return { narrowable: false };
+      if (flagKey === '--test') hasTestFlag = true;
+      flagTokens.push(a);
+      if (!a.includes('=') && NODE_VALUE_FLAGS.has(flagKey) && i + 1 < cmdArgs.length) {
+        flagTokens.push(String(cmdArgs[++i]));
+      }
+      continue;
+    }
+    positionalTargets.push(a);
+  }
+  return { narrowable: hasTestFlag, flagTokens, positionalTargets };
+}
+
+export function resolveIncrementalCommand({
+  cwd,
+  command,
+  args = [],
+  incremental = false,
+  engineCaller = tryCallEngineSync,
+  changedFiles = null,
+} = {}) {
+  const cmd = String(command || '').trim();
+  const cmdArgs = Array.isArray(args) ? args.map(String) : [];
+  if (!incremental) {
+    return { narrowed: false, reason: 'not_requested', command: cmd, args: cmdArgs, dirtyFiles: [], recommendedTests: [], matchedTests: [] };
+  }
+
+  const cwdResolved = path.resolve(String(cwd || '.'));
+  const base = path.basename(cmd).replace(/\.(?:exe|cmd|ps1)$/i, '').toLowerCase();
+  let kind = '';
+  let nodeParsed = null;
+
+  if (base === 'node') {
+    nodeParsed = parseNodeTestArgs(cmdArgs);
+    if (nodeParsed.narrowable) kind = 'node';
+  } else if (base === 'cargo' && cmdArgs[0] === 'test') {
+    const sepIdx = cmdArgs.indexOf('--');
+    const cargoOpts = sepIdx === -1 ? cmdArgs : cmdArgs.slice(0, sepIdx);
+    const hasExplicit = cargoOpts.some((a) => CARGO_EXPLICIT_TARGET_FLAGS.has(a.split('=', 1)[0]));
+    if (!hasExplicit) kind = 'cargo';
+  }
+
+  if (!kind) {
+    return { narrowed: false, reason: 'command_not_narrowable', command: cmd, args: cmdArgs, dirtyFiles: [], recommendedTests: [], matchedTests: [] };
+  }
+
+  const dirtyFiles = Array.isArray(changedFiles)
+    ? changedFiles.map((f) => String(f).replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean)
+    : getDirtyRepoFiles(cwdResolved);
+
+  if (dirtyFiles.length === 0) {
+    return { narrowed: false, reason: 'no_dirty_files', command: cmd, args: cmdArgs, dirtyFiles: [], recommendedTests: [], matchedTests: [] };
+  }
+
+  const eng = engineCaller('code_intel', {
+    tool: 'affected',
+    arguments: { path: cwdResolved, files: dirtyFiles },
+  }, 3000);
+
+  if (!eng?.used || !eng?.ok || !eng?.result) {
+    return { narrowed: false, reason: 'engine_unavailable', command: cmd, args: cmdArgs, dirtyFiles, recommendedTests: [], matchedTests: [] };
+  }
+
+  const recommendedTests = Array.isArray(eng.result.recommendedTests)
+    ? eng.result.recommendedTests.map((t) => String(t).replace(/\\/g, '/').replace(/^\.\//, '')).filter(Boolean)
+    : [];
+
+  if (recommendedTests.length === 0) {
+    return { narrowed: false, reason: 'no_recommended_tests', command: cmd, args: cmdArgs, dirtyFiles, recommendedTests: [], matchedTests: [] };
+  }
+
+  const cwdPrefixLower = (cwdResolved + path.sep).toLowerCase();
+  const isInsideCwdAndExists = (relSlash) => {
+    if (!relSlash || path.isAbsolute(relSlash)) return false;
+    const abs = path.resolve(cwdResolved, relSlash);
+    if (!abs.toLowerCase().startsWith(cwdPrefixLower)) return false;
+    try {
+      return fs.statSync(abs).isFile();
+    } catch {
+      return false;
+    }
+  };
+
+  if (kind === 'node') {
+    const scopePrefixes = nodeParsed.positionalTargets.map((tgt) => {
+      const rel = path.relative(cwdResolved, path.resolve(cwdResolved, tgt)).replace(/\\/g, '/');
+      return rel === '' ? '.' : rel;
+    });
+    const matchedTests = [];
+    const seen = new Set();
+    for (const rel of recommendedTests) {
+      if (!NODE_TEST_FILE_RE.test(rel) || !isInsideCwdAndExists(rel)) continue;
+      if (scopePrefixes.length > 0) {
+        const inScope = scopePrefixes.some((p) => p === '.' || rel === p || rel.startsWith(`${p}/`));
+        if (!inScope) continue;
+      }
+      if (!seen.has(rel)) {
+        seen.add(rel);
+        matchedTests.push(rel);
+      }
+    }
+    if (matchedTests.length === 0) {
+      return { narrowed: false, reason: 'no_matching_tests', command: cmd, args: cmdArgs, dirtyFiles, recommendedTests, matchedTests: [] };
+    }
+    return {
+      narrowed: true,
+      reason: 'matched_recommended_tests',
+      command: cmd,
+      args: [...nodeParsed.flagTokens, ...matchedTests],
+      dirtyFiles,
+      recommendedTests,
+      matchedTests,
+    };
+  }
+
+  // kind === 'cargo'
+  const scopes = new Set();
+  const testFlags = [];
+  const seenTestFlags = new Set();
+  let cratePkg = '';
+  let unsafeUnitOnly = false;
+  for (const rel of recommendedTests) {
+    if (!isInsideCwdAndExists(rel)) continue;
+    const mInteg = rel.match(/^(?:crates\/([^/]+)\/)?tests\/([^/]+)\.rs$/i);
+    if (mInteg) {
+      const crateDir = mInteg[1] || '';
+      const stem = mInteg[2];
+      if (crateDir) {
+        const pkgName = readCargoPackageName(path.join(cwdResolved, 'crates', crateDir, 'Cargo.toml'));
+        if (!pkgName) {
+          unsafeUnitOnly = true;
+          continue;
+        }
+        scopes.add(`pkg:${pkgName}`);
+        cratePkg = pkgName;
+      } else {
+        scopes.add('root');
+      }
+      if (!seenTestFlags.has(stem)) {
+        seenTestFlags.add(stem);
+        testFlags.push('--test', stem);
+      }
+      continue;
+    }
+    const mCrateSrc = rel.match(/^crates\/([^/]+)\/src\/.+\.rs$/i);
+    if (mCrateSrc) {
+      const pkgName = readCargoPackageName(path.join(cwdResolved, 'crates', mCrateSrc[1], 'Cargo.toml'));
+      if (!pkgName) {
+        unsafeUnitOnly = true;
+        continue;
+      }
+      scopes.add(`pkg:${pkgName}`);
+      cratePkg = pkgName;
+      continue;
+    }
+    unsafeUnitOnly = true;
+  }
+
+  if (unsafeUnitOnly || scopes.size !== 1 || (scopes.has('root') && testFlags.length === 0)) {
+    return { narrowed: false, reason: 'no_safe_cargo_targets', command: cmd, args: cmdArgs, dirtyFiles, recommendedTests, matchedTests: [] };
+  }
+
+  const finalCargoTargets = scopes.has('root')
+    ? testFlags
+    : ['-p', cratePkg, ...testFlags];
+
+  const sepIdx = cmdArgs.indexOf('--');
+  const beforeSep = sepIdx === -1 ? cmdArgs : cmdArgs.slice(0, sepIdx);
+  const afterSep = sepIdx === -1 ? [] : cmdArgs.slice(sepIdx);
+  return {
+    narrowed: true,
+    reason: 'matched_recommended_tests',
+    command: cmd,
+    args: [...beforeSep, ...finalCargoTargets, ...afterSep],
+    dirtyFiles,
+    recommendedTests,
+    matchedTests: finalCargoTargets,
+  };
+}
+
 async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {}, runtimeOpts = {}) {
   const fullCmd = [cmd, ...cmdArgs].join(' ');
   const slot = await acquireQueueSlot({
@@ -425,9 +696,10 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
   }
 
   const combined = [run.stdout, run.stderr].filter(Boolean).join('\n');
-  const logDir = path.join(os.tmpdir(), 'recomp-lab-logs');
-  fs.mkdirSync(logDir, { recursive: true });
-  const logPath = path.join(logDir, `build-${crypto.randomUUID().slice(0, 8)}.log`);
+  const logPath = runtimeOpts.logPath
+    ? path.resolve(String(runtimeOpts.logPath))
+    : path.join(os.tmpdir(), 'recomp-lab-logs', `build-${crypto.randomUUID().slice(0, 8)}.log`);
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
   fs.writeFileSync(logPath, combined, 'utf8');
   const parsed = parseDirectBuildOutput(combined, { command: fullCmd, exitCode: run.exitCode });
   const errors = [...parsed.errors];
@@ -453,18 +725,44 @@ async function runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, queueOpts = {
     tail: parsed.tail.slice(-20),
   };
   if (parsed.slimSummary) out.slimSummary = parsed.slimSummary;
+  if (parsed.savedBytes > 0) out.savedBytes = parsed.savedBytes;
+  if (parsed.compressionRatio > 0 && parsed.compressionRatio !== 1) out.compressionRatio = parsed.compressionRatio;
   return out;
 }
 
 export async function buildAndTest(args = {}, runtimeOpts = {}) {
   const cwd = assertAbsDir(args.cwd, 'cwd');
-  const cmd = String(args.command || '').trim();
-  if (!cmd) throw new Error('O campo `command` (executável ou comando principal) é obrigatório.');
-  const cmdArgs = Array.isArray(args.args) ? args.args.map(String) : [];
+  const rawCmd = String(args.command || '').trim();
+  if (!rawCmd) throw new Error('O campo `command` (executável ou comando principal) é obrigatório.');
+  const rawCmdArgs = Array.isArray(args.args) ? args.args.map(String) : [];
   const timeoutMs = parseFiniteNum(args.timeoutSec, 600, 'timeoutSec', 5, 3600) * 1000;
 
+  let cmd = rawCmd;
+  let cmdArgs = rawCmdArgs;
+  let incrementalMeta = null;
+  if (args.incremental) {
+    const inc = resolveIncrementalCommand({
+      cwd,
+      command: rawCmd,
+      args: rawCmdArgs,
+      incremental: true,
+      engineCaller: runtimeOpts.engineCaller || tryCallEngineSync,
+      changedFiles: runtimeOpts.changedFiles ?? null,
+    });
+    cmd = inc.command;
+    cmdArgs = inc.args;
+    incrementalMeta = {
+      requested: true,
+      narrowed: inc.narrowed,
+      reason: inc.reason,
+      dirtyFiles: inc.dirtyFiles,
+      recommendedTests: inc.recommendedTests,
+      matchedTests: inc.matchedTests,
+    };
+  }
+
   if (!fs.existsSync(getFilaScript())) {
-    return runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, {
+    const built = await runBuildQueuedBuiltin(cmd, cmdArgs, cwd, timeoutMs, {
       name: args.name || path.basename(cwd),
       ambiente: args.ambiente ?? 'auto',
       peso: args.peso,
@@ -472,6 +770,8 @@ export async function buildAndTest(args = {}, runtimeOpts = {}) {
       gpu: args.gpu,
       sozinho: Boolean(args.sozinho),
     }, runtimeOpts);
+    if (incrementalMeta) built.incremental = incrementalMeta;
+    return built;
   }
 
   const inferred = inferJobWeightAndType([cmd, ...cmdArgs].join(' '), {
@@ -493,31 +793,77 @@ export async function buildAndTest(args = {}, runtimeOpts = {}) {
 
   const psBin = resolvePowerShellBin();
   if (!psBin) throw new Error('PowerShell executable not found (pwsh/powershell.exe).');
-  const perf = isPerfMeasurementJob({ sozinho: args.sozinho, tipo: args.tipo, cmd: [cmd, ...cmdArgs].join(' ') });
+  const fullCmd = [cmd, ...cmdArgs].join(' ');
+  const perf = isPerfMeasurementJob({ sozinho: args.sozinho, tipo: args.tipo, cmd: fullCmd });
   const run = await runSpawnAsync(psBin, pwshArgs, { cwd, timeout: timeoutMs, signal: runtimeOpts.signal, perf });
   const combined = [run.stdout, run.stderr].filter(Boolean).join('\n');
   const parsed = parseFilaResumo(combined);
+  const finalExit = run.timedOut ? 124 : parsed.reportedExit !== null ? parsed.reportedExit : run.exitCode;
   const ok = run.ok && (parsed.reportedExit === null || parsed.reportedExit === 0);
-  const errors = [...parsed.errors];
+
+  let rawForSlim = combined;
+  if (parsed.logPath && fs.existsSync(parsed.logPath)) {
+    try {
+      const stat = fs.statSync(parsed.logPath);
+      if (stat.size <= 512 * 1024) {
+        rawForSlim = fs.readFileSync(parsed.logPath, 'utf8');
+      } else {
+        const fd = fs.openSync(parsed.logPath, 'r');
+        try {
+          const headBuf = Buffer.alloc(128 * 1024);
+          const tailBuf = Buffer.alloc(256 * 1024);
+          fs.readSync(fd, headBuf, 0, headBuf.length, 0);
+          fs.readSync(fd, tailBuf, 0, tailBuf.length, Math.max(0, stat.size - tailBuf.length));
+          rawForSlim = `${headBuf.toString('utf8')}\n...\n${tailBuf.toString('utf8')}`;
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+    } catch {
+      rawForSlim = combined;
+    }
+  }
+  const slimParsed = parseDirectBuildOutput(rawForSlim, { command: fullCmd, exitCode: finalExit });
+
+  let logPath = parsed.logPath || null;
+  if (runtimeOpts.logPath) {
+    const preLogPath = path.resolve(String(runtimeOpts.logPath));
+    try {
+      fs.mkdirSync(path.dirname(preLogPath), { recursive: true });
+      fs.writeFileSync(preLogPath, rawForSlim || combined, 'utf8');
+      if (!logPath) logPath = preLogPath;
+    } catch {
+      // best effort
+    }
+  }
+
+  const errors = mergeUniqueMessages(parsed.errors, slimParsed.errors, 20);
   if (!ok && errors.length === 0) {
     if (run.errorMessage) errors.push(run.errorMessage);
     else if (parsed.tail.length) errors.push(...parsed.tail.slice(-5));
+    else if (slimParsed.tail.length) errors.push(...slimParsed.tail.slice(-5));
   }
+  const warnings = mergeUniqueMessages(parsed.warnings, slimParsed.warnings, 10);
 
-  return {
+  const out = {
     ok,
-    exitCode: run.timedOut ? 124 : parsed.reportedExit !== null ? parsed.reportedExit : run.exitCode,
+    exitCode: finalExit,
     timedOut: run.timedOut,
     elapsedSec: run.elapsedSec,
     cwd,
     viaFila: true,
     queueMode: 'fila-build.ps1',
-    totalLines: parsed.totalLines,
-    logPath: parsed.logPath || null,
+    totalLines: parsed.totalLines || slimParsed.totalLines,
+    logPath,
     errors,
-    warnings: parsed.warnings,
-    tail: parsed.tail.slice(-20),
+    warnings,
+    tail: (parsed.tail.length > 0 ? parsed.tail : slimParsed.tail).slice(-20),
   };
+  if (slimParsed.slimSummary) out.slimSummary = slimParsed.slimSummary;
+  if (slimParsed.savedBytes > 0) out.savedBytes = slimParsed.savedBytes;
+  if (slimParsed.compressionRatio > 0 && slimParsed.compressionRatio !== 1) out.compressionRatio = slimParsed.compressionRatio;
+  if (incrementalMeta) out.incremental = incrementalMeta;
+  return out;
 }
 
 export function extractFotoPathFromSteps(steps, cwd) {
