@@ -550,7 +550,7 @@ function Get-DependencyStatus {
             [pscustomobject]@{ Id = 'pillow';     Label = 'Python + Pillow';               Ok = $pillowOk }
             [pscustomobject]@{ Id = 'ripwire';    Label = 'ripwire';                       Ok = $ripwireOk }
             [pscustomobject]@{ Id = 'agy-vision'; Label = 'agy-vision (QA MCP)';           Ok = $agyVisionOk }
-            [pscustomobject]@{ Id = 'agy-probe';  Label = 'agy-probe & desktop (5 tools)'; Ok = $agyProbeOk }
+            [pscustomobject]@{ Id = 'agy-probe';  Label = 'agy-probe & desktop (7 tools)'; Ok = $agyProbeOk }
             [pscustomobject]@{ Id = 'ai-memory';  Label = 'ai-memory';                     Ok = $aiMemOk }
             [pscustomobject]@{ Id = 'rtk';        Label = 'rtk';                           Ok = $rtkOk }
             [pscustomobject]@{ Id = 'ponytail';   Label = 'Ponytail';                      Ok = $ponytailOk }
@@ -563,9 +563,9 @@ function Get-DependencyStatus {
         [pscustomobject]@{ Id = 'fd';         Label = 'agy-find (file index)';         Ok = $fdOk }
         [pscustomobject]@{ Id = 'ffmpeg';     Label = 'agy-media (img/WAV)';           Ok = $ffmpegOk }
         [pscustomobject]@{ Id = 'pillow';     Label = 'agy-lab (measure/smoke/img)';   Ok = $pillowOk }
-        [pscustomobject]@{ Id = 'ripwire';    Label = 'agy-code (14 MCP tools)';       Ok = $ripwireOk }
-        [pscustomobject]@{ Id = 'agy-vision'; Label = 'agy-vision (10 QA tools)';      Ok = $agyVisionOk }
-        [pscustomobject]@{ Id = 'agy-probe';  Label = 'agy-probe & desktop (5 tools)'; Ok = $agyProbeOk }
+        [pscustomobject]@{ Id = 'ripwire';    Label = 'agy-code (15 MCP tools)';       Ok = $ripwireOk }
+        [pscustomobject]@{ Id = 'agy-vision'; Label = 'agy-vision (13 QA tools)';      Ok = $agyVisionOk }
+        [pscustomobject]@{ Id = 'agy-probe';  Label = 'agy-probe & desktop (7 tools)'; Ok = $agyProbeOk }
         [pscustomobject]@{ Id = 'ai-memory';  Label = 'agy-memory & inbox (9 tools)';  Ok = $aiMemOk }
         [pscustomobject]@{ Id = 'rtk';        Label = 'agy-slim & agy-guard';          Ok = $rtkOk }
         [pscustomobject]@{ Id = 'ponytail';   Label = 'agy-review-gate & checklists';  Ok = $ponytailOk }
@@ -757,7 +757,7 @@ function Install-MissingDependencies($Deps) {
         }
         $installedAp = $false
         if ($cargoCmd) {
-            Write-Host "[install] $(T 'InstallingDep' @('agy-probe & desktop (5 tools)'))" -ForegroundColor Cyan
+            Write-Host "[install] $(T 'InstallingDep' @('agy-probe & desktop (7 tools)'))" -ForegroundColor Cyan
             try {
                 if (Test-Path -LiteralPath $siblingProbeToml) {
                     & $cargoCmd install --path $siblingProbeDir -j 2 --locked
@@ -768,17 +768,17 @@ function Install-MissingDependencies($Deps) {
                     & $cargoCmd install --git https://github.com/maliquem/agy-probe.git -j 2 --locked
                 }
                 if ($LASTEXITCODE -eq 0) {
-                    Write-Host "[install] $(T 'DepInstalled' @('agy-probe & desktop (5 tools)'))" -ForegroundColor Green
+                    Write-Host "[install] $(T 'DepInstalled' @('agy-probe & desktop (7 tools)'))" -ForegroundColor Green
                     $installedAp = $true
                 } else {
-                    Write-Warning "[install] $(T 'DepFailed' @('agy-probe & desktop (5 tools)', "cargo exit $LASTEXITCODE"))"
+                    Write-Warning "[install] $(T 'DepFailed' @('agy-probe & desktop (7 tools)', "cargo exit $LASTEXITCODE"))"
                 }
             } catch {
-                Write-Warning "[install] $(T 'DepFailed' @('agy-probe & desktop (5 tools)', $_.Exception.Message))"
+                Write-Warning "[install] $(T 'DepFailed' @('agy-probe & desktop (7 tools)', $_.Exception.Message))"
             }
         }
         if (-not $installedAp) {
-            $null = Install-GitHubZipBinary 'maliquem/agy-probe' 'windows.*(x86_64|amd64|x64).*\.zip$' 'agy-probe.exe' (Join-Path $env:LOCALAPPDATA 'Programs\agy-probe') 'agy-probe & desktop (5 tools)'
+            $null = Install-GitHubZipBinary 'maliquem/agy-probe' 'windows.*(x86_64|amd64|x64).*\.zip$' 'agy-probe.exe' (Join-Path $env:LOCALAPPDATA 'Programs\agy-probe') 'agy-probe & desktop (7 tools)'
         }
     }
 

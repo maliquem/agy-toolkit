@@ -30,6 +30,9 @@ import {
 } from '../lib/monitor.mjs';
 import { loadToolkitSettings, resolveLanguage, saveToolkitSettings, withJsonFileLock } from '../../shared/settings.mjs';
 import { resolveRipwireBin } from '../../shared/ripwire-launcher.mjs';
+import { resolveAgyEngineBin } from '../../shared/agy-engine-client.mjs';
+import { resolveAgyVisionBin } from '../../shared/agy-vision-launcher.mjs';
+import { resolveAgyProbeBin } from '../../shared/agy-probe-launcher.mjs';
 import { resolvePythonBin } from '../../shared/python.mjs';
 import { VALID_MODEL_IDS } from '../../model-router/lib/catalog.mjs';
 import {
@@ -640,6 +643,22 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     assert.ok(health.some((h) => h.id === 'agy-probe'), 'health must check agy-probe');
     assert.ok(health.every((h) => typeof h.detailCode === 'string' && h.detailCode.length > 0));
 
+    if (resolveAgyEngineBin({ bypassCache: true })) {
+      const codeHealth = health.find((h) => h.id === 'ripwire');
+      assert.equal(codeHealth?.ok, true);
+      assert.match(codeHealth?.detail || '', /^agy-code \(15 tools\)/);
+    }
+    if (resolveAgyVisionBin({ bypassCache: true })) {
+      const visionHealth = health.find((h) => h.id === 'agy-vision');
+      assert.equal(visionHealth?.ok, true);
+      assert.equal(visionHealth?.detail, 'agy-vision (13 tools)');
+    }
+    if (resolveAgyProbeBin({ bypassCache: true })) {
+      const probeHealth = health.find((h) => h.id === 'agy-probe');
+      assert.equal(probeHealth?.ok, true);
+      assert.equal(probeHealth?.detail, 'agy-probe + agy-desktop (7 tools)');
+    }
+
     // Diagnostics report redacts secrets and uses native labels
     logActivity({
       module: 'tools',
@@ -656,6 +675,14 @@ test('8. i18n settings, quick settings, Python+Pillow health, onboarding dismiss
     assert.ok(!diagRes.text.includes('SUPER_SECRET_XYZ'));
     assert.ok(!diagRes.text.includes('tok_secret_987654321'));
     const monitorHtml = fs.readFileSync(path.resolve(__dirname, '..', 'ui', 'monitor.html'), 'utf8');
+    const monitorJs = fs.readFileSync(path.resolve(__dirname, '..', 'lib', 'monitor.mjs'), 'utf8');
+    for (const expected of ['agy-code (15 tools)', 'agy-vision (13 tools)', 'agy-probe (7 tools)']) {
+      assert.equal(monitorHtml.includes(expected), true, `monitor.html must contain tool count label: ${expected}`);
+    }
+    for (const legacyCount of ['(14 tools)', '(10 tools)', '(5 tools)']) {
+      assert.equal(monitorHtml.includes(legacyCount), false, `monitor.html must not contain legacy tool count: ${legacyCount}`);
+      assert.equal(monitorJs.includes(legacyCount), false, `monitor.mjs must not contain legacy tool count: ${legacyCount}`);
+    }
     for (const legacy of ['ripgrep (rg)', 'fd-find (fd)', 'Python + Pillow', 'rtk config', 'ai-memory Inbox', 'Inbox ai-memory']) {
       assert.equal(monitorHtml.includes(legacy), false, `monitor.html must not contain legacy label: ${legacy}`);
       assert.equal(diagRes.text.includes(legacy), false, `diagRes.text must not contain legacy label: ${legacy}`);

@@ -1010,8 +1010,8 @@ export async function getSystemHealth(force = false, { allowBackground = true } 
       detailCode: agyEngine ? 'agy_code_ready' : ripwire ? 'ripwire_ready' : 'missing',
       detail: agyEngine
         ? ripwire
-          ? 'agy-code (14 tools) + ripwire'
-          : 'agy-code (14 tools)'
+          ? 'agy-code (15 tools) + ripwire'
+          : 'agy-code (15 tools)'
         : ripwire
           ? 'ripwire fallback (11 tools)'
           : 'Ausente',
@@ -1021,14 +1021,14 @@ export async function getSystemHealth(force = false, { allowBackground = true } 
       label: 'agy-vision',
       ok: Boolean(agyVision),
       detailCode: agyVision ? 'agy_vision_ready' : 'missing',
-      detail: agyVision ? 'agy-vision (10 tools)' : 'Ausente',
+      detail: agyVision ? 'agy-vision (13 tools)' : 'Ausente',
     },
     {
       id: 'agy-probe',
       label: 'agy-probe & desktop',
       ok: Boolean(agyProbe),
       detailCode: agyProbe ? 'agy_probe_ready' : 'missing',
-      detail: agyProbe ? 'agy-probe + agy-desktop (5 tools)' : 'Ausente',
+      detail: agyProbe ? 'agy-probe + agy-desktop (7 tools)' : 'Ausente',
     },
     {
       id: 'ffmpeg',

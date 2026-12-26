@@ -357,7 +357,7 @@ test('5. Monitor Health recognizes agy-engine and short Node scripts exit cleanl
   assert.equal(pAfter.pong, true);
 });
 
-test('6. ripwire-launcher routes to native agy-code (14 MCP tools), serves full MCP stdio session, and maps FFI + Recomp', () => {
+test('6. ripwire-launcher routes to native agy-code (15 MCP tools), serves full MCP stdio session, and maps FFI + Recomp', async () => {
   const launcher = path.join(REPO_ROOT, 'modules', 'shared', 'ripwire-launcher.mjs');
   const backend = resolveCodeIntelBackend({ bypassCache: true });
   assert.equal(backend.mode, 'agy-engine');
@@ -380,6 +380,11 @@ test('6. ripwire-launcher routes to native agy-code (14 MCP tools), serves full 
   const claudeToolsArg = claudeMcp.mcpServers.code.args.find((a) => a.startsWith('--mcp-tools='));
   assert.equal(toolsArg, claudeToolsArg);
   assert.equal(toolsArg.replace('--mcp-tools=', '').split(',').length, 15);
+
+  const health = await getSystemHealth(true);
+  const ripwireHealth = health.find((h) => h.id === 'ripwire');
+  assert.ok(ripwireHealth?.ok, 'expected ripwire health item ok via agy-code');
+  assert.match(ripwireHealth.detail, /agy-code \(15 tools\)/);
 
   // Full MCP stdio session against real agy-toolkit repo + recomp fixture
   const tmpRecomp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-code-recomp-'));
