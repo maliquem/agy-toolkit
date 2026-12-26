@@ -2,7 +2,7 @@
 
 ## 1. Uma instância só sua
 - Pasta própria (`build-test/<tema>`), com saves, configuração, porta e título próprios. Conferir que a configuração copiada não aponta para os saves da pessoa.
-- Janela escondida e som mudo: `--hidden-window` ou `PS2X_HIDDEN_WINDOW=1`. O jogo desenha e apresenta normalmente. Se o programa não tem isso, acrescentar é a **primeira** tarefa da fase 4.
+- Janela escondida e som mudo (**OBRIGATÓRIO**): `--hidden-window` ou `PS2X_HIDDEN_WINDOW=1`, sempre sem `--som`. O jogo desenha e apresenta normalmente. Se o programa não tem isso, acrescentar é a **primeira** tarefa da fase 4. **Proibido** abrir jogo, recomp ou emulador para teste ou verificação visual com áudio saindo (nunca passar `som: true`/`--som`; áudio só em teste explícito de som com OK prévio da usuária).
 - Janela visível só para testar a própria janela (tela cheia, troca de tamanho, segundo monitor), com aviso e OK antes.
 - Conta de conquistas, controle em segundo plano e mouse: desligados.
 - Fechar pelo PID que abriu. Nunca pelo nome: o jogo dela tem o mesmo.
