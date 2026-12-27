@@ -33,9 +33,15 @@ Com a skill `modernizacao` instalada, os guias dela sobre filtros, HDR, moviment
 
 ## 5. Texturas e arte HD
 1. Despejar com a chave do **motor** (soma dos texels e da paleta), jogando todas as áreas. Paleta animada gera mil cópias da mesma figura: agrupar.
-2. Separar por tipo: arte pintada (retrato, ilustração, título), cenário, interface, letra, sprite. Sprite fica fora.
-3. Amostra por tipo **dentro do jogo**, lado a lado. Aprovação com data antes da massa.
-4. Arte pintada em 4x com modelo próprio; cenário em 2x basta quase sempre. Letra nunca é ampliada junto da arte: refazer com fonte.
-5. Conferir transparência, borda entre peças, repetição lado a lado, cor média e tamanho.
-6. Carregar em segundo plano, com teto de memória. Contagem: pedidas, achadas, não achadas por área.
-7. O pacote de textura deriva da arte do jogo. **Não vai no pacote público**; fica com a pessoa ou se gera no PC de quem joga.
+2. **Provar a leitura antes de ampliar** (três jogos de uma série foram ampliados com o mapa lido errado, e tudo se refez):
+   - a conta do tamanho fecha em 100% dos arquivos, e a rotina do jogo confirma começo dos blocos, bloco ou bloco + 1, transparência e paleta;
+   - mapa montado inteiro, com todas as camadas (copas e telhados também), ao lado de foto do jogo;
+   - remontar do PNG dá 0 pontos de diferença; todo bloco mostrado tem imagem, contado por programa;
+   - com a skill `modernizacao` instalada: `python scripts/arte.py leitura PASTA LxA` e os erros conhecidos em `references/extracao.md`.
+   - Consertou a leitura: refazer tudo que saiu da antiga, inclusive o que já está na fila do gerador.
+3. Separar por tipo: arte pintada (retrato, ilustração, título), cenário, interface, letra, sprite. Sprite fica fora.
+4. Amostra por tipo **dentro do jogo**, lado a lado. Aprovação com data antes da massa.
+5. Arte pintada em 4x e cenário em 2x, pelo modelo de ilustração (JaNai), lisos. Cenário sempre no mapa montado, nunca bloco solto. Letra nunca é ampliada junto da arte: refazer com fonte.
+6. Conferir transparência, borda entre peças, repetição lado a lado, cor média e tamanho, na arte final e contra o original de hoje.
+7. Carregar em segundo plano, com teto de memória. Contagem: pedidas, achadas, não achadas por área; falta nunca passa calada.
+8. O pacote de textura deriva da arte do jogo. **Não vai no pacote público**; fica com a pessoa ou se gera no PC de quem joga.

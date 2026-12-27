@@ -91,7 +91,7 @@ Um por vez: fazer, provar, marcar, commitar. Ordem e armadilhas em `references/r
 **Portão:** com tudo desligado, a referência dourada da fase 5 ainda bate.
 
 ### 8. Arte e texturas HD
-Extrair com a chave do próprio motor, amostra no jogo, **aprovação da pessoa**, massa, memória. Sprite nunca é ampliado nem filtrado. `references/recursos.md`, seção 5.
+Extrair com a chave do próprio motor, **provar a leitura**, amostra no jogo, **aprovação da pessoa**, massa, memória. Sprite nunca é ampliado nem filtrado. `references/recursos.md`, seção 5.
 
 ### 9. Tradução, se pedida
 `references/traducao.md`. Fonte decidida em foto antes de traduzir em massa.

@@ -1,6 +1,6 @@
 ---
 name: traducao
-description: Tradução e localização completa com alto valor de prosa e narrativa para jogos (incluindo varredura exaustiva de textos, checkpoint obrigatório de >= 3 caminhos de estilo via `style_pitch`, naturalização de originais CJK duros/telegráficos sem calques literais de honoríficos e pipeline de texturas com ETE, notebook Colab único offline SDXL + FLUX NF4, QA visual automático com retentativa via Gemini API, conferência HTML manual de outpainting e pacotes .zip prontos) ou qualquer outro texto. Suporta múltiplos idiomas simultâneos, Bíblia de Localização + Glossário, divisão de modelos (Carbon/Neon/Helium), estimativa de créditos, pesquisa web e perguntas à usuária. Usar quando a usuária pedir tradução, localização, revisão de tradução ou pipeline completo de jogo (/traducao).
+description: Tradução e localização completa com alto valor de prosa e narrativa para jogos (incluindo varredura exaustiva de textos, checkpoint obrigatório de >= 3 caminhos de estilo via `style_pitch`, naturalização de originais CJK duros/telegráficos sem calques literais de honoríficos e pipeline de texturas com ETE, notebook Colab único JaNai + FLUX NF4, QA visual automático com retentativa via Gemini API, conferência HTML manual de outpainting e pacotes .zip prontos) ou qualquer outro texto. Suporta múltiplos idiomas simultâneos, Bíblia de Localização + Glossário, divisão de modelos (Carbon/Neon/Helium), estimativa de créditos, pesquisa web e perguntas à usuária. Usar quando a usuária pedir tradução, localização, revisão de tradução ou pipeline completo de jogo (/traducao).
 ---
 
 # Tradução e Localização Profissional
@@ -118,32 +118,39 @@ Para acelerar traduções de jogos inteiros sem jamais quebrar a trava anti-atal
 
 Sempre que o projeto for um jogo com texturas/assets gráficos (quando aplicável ou solicitado; **OCR e tradução gráfica de texturas com texto ficam na skill `/ocr`**):
 
+**Portão antes de ampliar (decisões da usuária de 2026-12-22 a 25 e erros de 2026-12-27):** jogo de PC segue `references/extracao.md` e `references/arte.md` da skill `modernizacao`, que mandam nesta seção; console segue também a seção 5 de `references/recursos.md` da skill `recomp`. Sem essas skills instaladas, valem ao menos estas regras:
+- **Provar a leitura antes de gastar placa ou cota:** a conta do tamanho fecha em 100% dos arquivos; mapa montado inteiro ao lado de foto do jogo; divisa entre blocos tão suave quanto dentro deles; todas as camadas (copas e telhados também); paleta do próprio arquivo; remontar dá 0 pontos de diferença.
+- **Sprite de personagem, monstro, objeto e efeito em jogo 2D nunca é ampliado nem filtrado.** Letra não é ampliada: é refeita com fonte.
+- **Extrair da versão já traduzida.** Mudou a leitura ou a tradução: refazer tudo que saiu da antiga (pacote, fila, arte pronta, entrega).
+- **Amostra no jogo aprovada pela usuária antes da massa**, e conferir a arte final com o acabamento, não só a saída do modelo.
+
 ### 7.1 Extração e classificação com ETE (Subagentes `gemini-helium`)
 - Delegue a **subagentes `gemini-helium`** a extração completa das texturas do jogo usando o **ETE** (`ete-cli`).
 - Classifique **100% das texturas extraídas** no `inventario.md` preservando a estrutura de pastas e manifestos do ETE:
-  1. **Todas as texturas do jogo entram no Upscale HD 4×.**
-  2. **Marcação de Outpainting pós-upscale (`manifest_outpaint_169.json`):** identificar e listar explicitamente quais texturas (cenas/ilustrações 2D 4:3 → 16:9) devem passar pelo outpainting **depois** de concluído o upscale 4×.
+  1. **Um destino por textura:** `fica` (sprites, pixel art, fontes, máscaras, lisas, menores que 16 px), `janai2x` (cenário e interface), `janai` (desenhos: 4× até 480 px de lado, 3× acima) ou `nb3` (retratos principais, títulos, pinturas de história e telas que precisam de laterais). As que ficam também têm linha, com o motivo.
+  2. **Marcação de Outpainting (`manifest_outpaint_169.json`):** listar explicitamente quais cenas/ilustrações 2D 4:3 → 16:9 ganham laterais. Preferência: Gemini (Nano Banana 3); o FLUX da Etapa B é a alternativa quando não houver cota ou a usuária pedir.
   3. **Texturas com texto:** apenas sinalizar a pasta/lista para a skill `/ocr`.
 
-### 7.2 Notebook Único no Google Colab (100% Offline, Encadeado e Recursivo)
-Gere **um único notebook `.ipynb`** pronto para rodar com **Executar tudo** (`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `local_files_only=True`, **zero `HF_TOKEN`** e zero download de modelos da internet):
+### 7.2 Notebook Único no Google Colab (Encadeado e Recursivo)
+Só ampliar: usar `assets/colab/ampliar.ipynb` da skill `modernizacao`, já pronto. Com laterais pelo FLUX, gere **um único notebook `.ipynb`** pronto para rodar com **Executar tudo** (`HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `local_files_only=True`, **zero `HF_TOKEN`**):
 
 - **Origem fixa dos modelos offline no Google Drive:**
-  - Os modelos NÃO vão dentro do `.zip` das texturas de cada jogo — eles ficam centralizados no Drive em **`/content/drive/MyDrive/ETE/_modelos_offline/`** (dentro de `.zip` contendo todos os modelos necessários: `4x_UniversalUpscalerV2-Neutral_115000_swaG.onnx`, `RealVisXL_V4.0`, `controlnet-union-sdxl-1.0`, `sdxl-vae-fp16-fix`, `flux_fill_nf4`, `flux_schnell`).
+  - Os modelos NÃO vão dentro do `.zip` das texturas de cada jogo — eles ficam centralizados no Drive em **`/content/drive/MyDrive/ETE/_modelos_offline/`** (dentro de `.zip` contendo todos os modelos necessários: `4x_IllustrationJaNai_V3denoise_DAT2_27k_bf16.safetensors`, `flux_fill_nf4`, `flux_schnell`).
   - Na célula inicial, o notebook extrai o `.zip` de modelos de `ETE/_modelos_offline/` e o `.zip` de texturas do jogo para o NVMe local (`/content`).
 
-- **Etapa A — Upscale 4× de TODAS as texturas (SDXL + Tile `0.30`):**
-  - 1º estágio GPU CUDA: **`4x_UniversalUpscalerV2-Neutral_115000_swaG.onnx`** (`onnxruntime-gpu`).
-  - 2º estágio SDXL local: **`RealVisXL_V4.0`** + **`ControlNet Union ProMax`** (`controlnet-union-sdxl-1.0` / `config_promax.json` + `diffusion_pytorch_model_promax.safetensors`) + **`sdxl-vae-fp16-fix`** (`DPMSolverMultistepScheduler` com Karras sigmas).
-  - Proteções obrigatórias: `bleed_alpha_rgb` antes do upscale + canal alfa 4× separado em `LANCZOS`, `make_grid` múltiplo de 64 + `tile_weight` cosseno, `pipe.vae.enable_tiling()` e TF32.
+- **Etapa A — Ampliação fiel (JaNai puro, sem granulado e sem redesenho):**
+  - Modelo: **IllustrationJaNai V3 denoise** (DAT2 4×, `spandrel`, `bf16`; precisão inteira na T4). Uso não comercial, com crédito.
+  - Cenário e interface em 2× (rede 4× reduzida, cor geral devolvida à do original); desenhos em 4× ou 3×. Mapa sempre montado, nunca bloco solto.
+  - Proteções obrigatórias: cor visível vazada para baixo do transparente antes de ampliar; alfa à parte; margem de 32 px entre pedaços, com o lado oposto em textura que repete; vazio do mapa com alfa 0, nunca preto cheio.
+  - Grama, areia ou pontilhado que endurecer: só ali, versão suave (Real-ESRGAN, mistura 0,65) com máscara de borda macia.
   - **Ciclo recursivo de verificação + correção do Upscale:**
-    1. **Transparência/alfa (obrigatória, 0 tokens):** valida modo `RGBA`, ausência de fundo sólido/halo e escala de alfa (incluindo alfa PS2); se falhar, reaplica `alpha_4x` (`LANCZOS` do original).
-    2. **QA Visual com agente Gemini API** (`ATIVAR_QA_GEMINI = True`, `MAX_RETENTATIVAS = 2`, usando `GEMINI_API_KEY` dos *Secrets* do Colab e **`gemini-helium`**): compara lado a lado (`original` vs. `gerada`); se reprovar (artefato, rosto/olho deformado, texto borrado, emenda), **refaz automaticamente** (reduz `strength`, ex.: `0.30 → 0.18`, e na 2ª falha faz fallback para **ONNX 4× puro**) e **reverifica** até aprovar ou atingir `MAX_RETENTATIVAS` (casos residuais vão para `revisao_manual.md`).
+    1. **Transparência/alfa (obrigatória, 0 tokens):** valida modo `RGBA`, ausência de fundo sólido/halo e escala de alfa (incluindo alfa PS2); se falhar, refaz o alfa a partir do original.
+    2. **QA Visual com agente Gemini API** (`ATIVAR_QA_GEMINI = True`, `MAX_RETENTATIVAS = 2`, usando `GEMINI_API_KEY` dos *Secrets* do Colab e **`gemini-helium`**): compara lado a lado (`original` vs. `gerada`); se reprovar (artefato, rosto/olho deformado, texto borrado, emenda), **refaz pela versão suave**, **reverifica** e, se ainda reprovar, mantém a original 1× e registra em `revisao_manual.md`.
 
 - **Etapa B — Outpainting 16:9 no MESMO notebook (DEPOIS do upscale):**
-  - Libera VRAM do SDXL (`del pipe; gc.collect(); torch.cuda.empty_cache()`).
+  - Libera VRAM do JaNai (`del rede; gc.collect(); torch.cuda.empty_cache()`).
   - Carrega **`FLUX.1-Fill-dev NF4`** (`flux_fill_nf4` + `flux_schnell`) da mesma pasta extraída de `ETE/_modelos_offline/`.
-  - Seleciona automaticamente as texturas já upscaladas indicadas em `manifest_outpaint_169.json` e executa o outpainting 4:3 → 16:9 preservando **100% do centro 4× original bit-a-bit** (`np.array_equal`), corrigindo anamorfose 1:1 → 4:3 em pixels quadrados (`1360×768`), com `bleed_transparent` (`cv2.distanceTransformWithLabels`) e nitidez em luminância (`+0.20`).
+  - Seleciona automaticamente as texturas já upscaladas indicadas em `manifest_outpaint_169.json` e executa o outpainting 4:3 → 16:9 preservando **100% do centro já ampliado bit-a-bit** (`np.array_equal`), corrigindo anamorfose 1:1 → 4:3 em pixels quadrados (`1360×768`), com `bleed_transparent` (`cv2.distanceTransformWithLabels`) e nitidez em luminância (`+0.20`).
   - **Ciclo recursivo de verificação + correção do Outpainting:** o mesmo agente Gemini API inspeciona cada saída e, se detectar borda desconexa, objeto inventado ou emenda visível, **refaz com nova `seed`/prompt e reverifica** até aprovar (até `MAX_RETENTATIVAS`).
 
 - **Etapa C — Pacote final único no Drive + Padrões anti-erro obrigatórios:**
