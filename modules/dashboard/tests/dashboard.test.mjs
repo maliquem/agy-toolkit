@@ -2096,11 +2096,29 @@ test('20. github_updater.mjs: mocked git fetch/pull, dirty worktree block, activ
     assert.equal(byId['agy-vision'].updated, false);
     assert.equal(byId['agy-vision'].skippedReason, 'active_cycle');
 
-    // Sync plugin works and refuses self-sync or nested sync
-    const syncRes = syncToolkitToInstalledPlugin({ sourceDir: repoClean, destDir: destPlugin });
+    // Sync plugin works, skips *.pyc/__pycache__, syncs standalone modernizacao copies, and refuses self-sync or nested sync
+    fs.mkdirSync(path.join(repoClean, 'skills', 'modernizacao', '__pycache__'), { recursive: true });
+    fs.writeFileSync(path.join(repoClean, 'skills', 'modernizacao', 'SKILL.md'), '# mod\n', 'utf8');
+    fs.writeFileSync(path.join(repoClean, 'skills', 'modernizacao', 'loose.pyc'), 'pyc', 'utf8');
+    fs.writeFileSync(path.join(repoClean, 'skills', 'modernizacao', '__pycache__', 'x.pyc'), 'pyc', 'utf8');
+    const standaloneMod = path.join(tmp, 'standalone-modernizacao');
+    fs.mkdirSync(path.join(standaloneMod, '__pycache__'), { recursive: true });
+    fs.writeFileSync(path.join(standaloneMod, '__pycache__', 'stale.pyc'), 'old', 'utf8');
+    fs.writeFileSync(path.join(standaloneMod, 'stale.pyc'), 'old', 'utf8');
+    const syncRes = syncToolkitToInstalledPlugin({
+      sourceDir: repoClean,
+      destDir: destPlugin,
+      standaloneSkillDirs: [standaloneMod, path.join(tmp, 'nonexistent-standalone')],
+    });
     assert.equal(syncRes.ok, true);
     assert.equal(fs.existsSync(path.join(destPlugin, 'modules', 'shared', 'x.mjs')), true);
     assert.equal(fs.existsSync(path.join(destPlugin, 'modules', 'old', 'stale.mjs')), false);
+    assert.equal(fs.existsSync(path.join(destPlugin, 'skills', 'modernizacao', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(destPlugin, 'skills', 'modernizacao', 'loose.pyc')), false);
+    assert.equal(fs.existsSync(path.join(standaloneMod, 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(standaloneMod, '__pycache__')), false);
+    assert.equal(fs.existsSync(path.join(standaloneMod, 'stale.pyc')), false);
+    assert.equal(fs.existsSync(path.join(tmp, 'nonexistent-standalone')), false);
     assert.throws(() => syncToolkitToInstalledPlugin({ sourceDir: repoClean, destDir: repoClean }), /self-sync/i);
     assert.throws(() => syncToolkitToInstalledPlugin({ sourceDir: repoClean, destDir: path.join(repoClean, 'nested') }), /self-sync|overlap/i);
 

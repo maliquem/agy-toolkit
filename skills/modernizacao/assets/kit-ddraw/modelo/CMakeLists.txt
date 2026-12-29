@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(mod LANGUAGES CXX)
+set(OUTPUT ddraw)
+set(DEF ddraw.def)
+set(SOURCES src/game.cpp ../common/ddraw_proxy.cpp)
+include(../common/dll.cmake)

@@ -521,7 +521,7 @@ function syncSubdirRecursive(srcDir, dstDir, stats) {
   const wantedNames = new Set();
 
   for (const ent of srcEntries) {
-    if (IGNORED_SYNC_NAMES.has(ent.name) || ent.isSymbolicLink()) continue;
+    if (IGNORED_SYNC_NAMES.has(ent.name) || ent.isSymbolicLink() || (ent.isFile() && ent.name.toLowerCase().endsWith('.pyc'))) continue;
     wantedNames.add(ent.name);
     const srcPath = path.join(srcDir, ent.name);
     const dstPath = path.join(dstDir, ent.name);
@@ -574,7 +574,7 @@ function syncSubdirRecursive(srcDir, dstDir, stats) {
   }
 }
 
-export function syncToolkitToInstalledPlugin({ sourceDir, destDir } = {}) {
+export function syncToolkitToInstalledPlugin({ sourceDir, destDir, standaloneSkillDirs = null } = {}) {
   const src = path.resolve(sourceDir || resolveToolkitSourceDir());
   const dst = path.resolve(destDir || path.join(getConfigDir(), 'plugins', 'agy-toolkit'));
 
@@ -600,6 +600,26 @@ export function syncToolkitToInstalledPlugin({ sourceDir, destDir } = {}) {
     const dstSub = path.join(dst, sub);
     if (fs.existsSync(srcSub) && fs.statSync(srcSub).isDirectory()) {
       syncSubdirRecursive(srcSub, dstSub, stats);
+    }
+  }
+
+  const modSkillSrc = path.join(src, 'skills', 'modernizacao');
+  const resolvedStandaloneDirs = Array.isArray(standaloneSkillDirs)
+    ? standaloneSkillDirs
+    : (destDir
+        ? []
+        : [
+            path.join(getConfigDir(), 'skills', 'modernizacao'),
+            path.join(os.homedir(), '.claude', 'skills', 'modernizacao'),
+          ]);
+  if (fs.existsSync(modSkillSrc) && fs.statSync(modSkillSrc).isDirectory()) {
+    for (const rawStandaloneDir of resolvedStandaloneDirs) {
+      if (!rawStandaloneDir) continue;
+      const standaloneDir = path.resolve(rawStandaloneDir);
+      if (fs.existsSync(standaloneDir)) {
+        validateSyncPaths(modSkillSrc, standaloneDir);
+        syncSubdirRecursive(modSkillSrc, standaloneDir, stats);
+      }
     }
   }
 

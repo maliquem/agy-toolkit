@@ -1,0 +1,23 @@
+{
+  "saida": "dist/MeuJogo-Setup.exe",
+  "titulo": ["My Game - Modernization", "Meu Jogo - Modernização"],
+  "idioma2": ["pt", "Português"],
+  "textos": {"installed": ["Mod installed", "Mod instalado"]},
+  "icone": "",
+  "jogos": [
+    {
+      "id": "jogo",
+      "nome": "My Game (1999)",
+      "exe": "game.exe",
+      "steam": "",
+      "original": "work/original",
+      "pronto": "work/pronto",
+      "novos": ["ddraw.dll", "mod_fonts/*"],
+      "copias": {},
+      "saves": ["save/*"],
+      "ignora": ["*.log"],
+      "limpa": [],
+      "gerados": ["mod_config.ini", "mod_options.ini", "mod_runtime.log", "mod_runtime.log.old", "mod_crash.log"]
+    }
+  ]
+}

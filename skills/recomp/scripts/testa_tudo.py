@@ -18,6 +18,9 @@ def ligacoes():
         for x in re.findall(r"SKILL/(\.\./[\w./-]+\.\w+)", t):
             if not (R / x).resolve().is_file():
                 ruim.append(f"{f.name} cita {x}, que não existe")
+        for x in re.findall(r"(?<!SKILL/)(\.\./modernizacao/[\w./-]+\.\w+)", t):
+            if not (R / x).resolve().is_file():
+                ruim.append(f"{f.name} cita {x}, que não existe")
         if re.search(r"\b[A-Z]:\\(?!Jogos|src\\?(jogo)?\W|\.\.\.)", t):
             ruim.append(f"{f.name}: caminho de uma máquina só")
     ruim += [f"references/{f.name} não está na tabela da SKILL.md" for f in (R / "references").glob("*.md") if f"references/{f.name}" not in (R / "SKILL.md").read_text("utf-8")]

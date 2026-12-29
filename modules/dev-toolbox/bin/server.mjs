@@ -438,7 +438,7 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'dev-toolbox', version: '2.1.0' },
+        serverInfo: { name: 'dev-toolbox', version: '2.2.0' },
       });
     } else if (method === 'notifications/initialized') {
       // no-op

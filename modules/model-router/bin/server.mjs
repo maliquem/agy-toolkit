@@ -506,7 +506,7 @@ rl.on('line', async (line) => {
       writeResponse(id, {
         protocolVersion: params?.protocolVersion || '2025-03-26',
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'model-router', version: '2.1.0' },
+        serverInfo: { name: 'model-router', version: '2.2.0' },
       });
     } else if (method === 'notifications/initialized') {
       // Do not eagerly prewarm dashboard snapshot on session startup; warm lazily on abrir_monitor / monitor_* calls.

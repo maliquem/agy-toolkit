@@ -22,8 +22,8 @@ P7	11	todos	Licença e crédito de cada peça; código-fonte publicado quando a 
 A1	7	todos	Resoluções 1280x720, 1920x1080, 2560x1440 e 3840x2160, em 16:9, 16:10, 21:9, 32:9 e 4:3: nada esticado, cortado ou fora da tela	foto de cada tamanho em 3 telas do jogo
 A2	7	todos	Janela, tela cheia sem borda e Alt+Enter, com escala do Windows de 100% a 200% e segundo monitor	foto com escala 100% e 200%; troca feita com o jogo visível
 A3	7	todos	Mudar resolução e modo de janela com o jogo aberto	foto antes e depois na mesma sessão
-A4	7	todos	Mais cenário nas laterais onde o motor permite, sem buraco nem objeto que aparece de repente	foto das bordas em 16:9 e 21:9, andando
-A5	7	todos	Telas 4:3 com laterais lisas; imagem desfocada como opção	foto das duas opções
+A4	7	todos	16:9 nativo onde o motor permite: abrir câmeras 3D e qualquer mapa 2D com rolagem mais largo que 4:3 para 16:9 (e mais largos até o limite do mapa), travando as bordas sem vazio, ampliando descarte de entidades/sprites na margem antiga 4:3 e mantendo clique do mouse exato no mundo	foto das bordas em 16:9 e 21:9, andando, e teste de clique nas pontas
+A5	7	todos	Cenas estritamente 4:3 (salas fixas 4:3, títulos/menus/CGs, fundos de batalha, vídeos ou margens restantes quando mapa < 16:9): molduras artísticas do jogo (A19) por padrão em Recomendado e Máximo até o outpainting 16:9 (A21) assumir; preto liso no perfil Original (D10); preto liso, desfoque escuro, molduras artísticas e alternância de arte 16:9 selecionáveis no menu	foto dos perfis Original/Recomendado/Máximo e das opções no menu
 A6	7	todos	Imagem melhor que a original, com opção de desligar	fotos lado a lado
 A7	7	todos	Texto nítido, dentro da caixa, com fonte que combina com o jogo e foi aprovada em foto	folha de fontes, foto no jogo e a escolha com data
 A8	7	todos	Interface com a mesma fração da tela em 1080p, 1440p e 4K	medida em % da altura nas 3 resoluções
@@ -36,9 +36,9 @@ A15	7	3D	Distância de visão maior, sem objeto surgindo	filmagem ou fotos em se
 A16	8	3D	Texturas em 2x, só depois da amostra aprovada	aprovação com data, memória medida, foto no jogo
 A17	7	3D	Oclusão de ambiente antes da interface, com níveis e desligar	foto ligada e desligada; interface com 0 pontos mudados; custo em ms
 A18	7	3D	Luz indireta antes da interface, sem halo, tremor ou vazamento	foto ligada e desligada, câmera parada e andando; custo em ms
-A19	7	2D	Molduras artísticas nas laterais, só como opção	foto
+A19	7	2D	Molduras artísticas derivadas do jogo nas laterais de cenas estritamente 4:3: padrão em Recomendado e Máximo até o outpainting 16:9 (A21) substituir, selecionável no menu ao lado de preto liso e desfoque escuro (Original usa preto liso)	foto das molduras em Recommended/Maximum e da troca no menu
 A20	7	2D	Zoom do mapa em passos inteiros	foto por passo
-A21	8	2D	Retratos e ilustrações em HD, nunca sprites, só depois da amostra aprovada	aprovação com data e foto no jogo
+A21	8	2D	Retratos, ilustrações e outpainting 16:9 em HD (nunca sprites), só depois da amostra aprovada; arte 16:9 entregue substitui molduras artísticas (A19) com alinhamento central 0,0 px e alternância no menu	aprovação com data, arte final olhada, alinhamento central 0,0 px e foto no jogo
 A22	7	2D	Predefinições do CRT: TV, monitor e fliperama	foto de cada uma
 B1	5	todos	Velocidade do jogo igual em monitor de 60, 120, 144 e 240 Hz	turnos por segundo medidos em cada taxa
 B2	7	todos	Movimento e rolagem sem tremor	posição por imagem em 100 imagens seguidas
@@ -65,6 +65,7 @@ D9	7	todos	Saves automáticos em rodízio, com foto, data e lugar	foto da lista;
 D10	7	todos	Perfis Original, Recomendado e Máximo	foto dos três
 D11	7	todos	Volumes separados e silêncio fora da janela	pico de som medido
 D12	7	todos	Modo foto sem interface	arquivo gerado
+D13	7	todos	Menu das opções responsivo e completo no mouse: ponteiro visível, hover, clique, arraste, roda e áreas certas em qualquer resolução, proporção e escala 100%–200%, sem vazar cliques para o jogo	roteiro automático de mouse em 1080p/4K e escala 100%/200%, com foto de hover, arraste e rolagem
 E1	10	todos	Alt+Tab, minimizar, perder a placa de vídeo, suspender, trocar saída de som	foto depois de cada caso; o que precisar de máquina real fica dito
 E2	10	todos	Windows 10 e 11, Intel, AMD e NVIDIA	lista do que foi e do que não foi testado
 E3	10	todos	Pasta com espaço, acento, outro alfabeto ou só leitura; sem administrador	roteiro em cada pasta

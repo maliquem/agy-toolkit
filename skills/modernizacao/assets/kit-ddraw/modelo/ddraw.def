@@ -1,0 +1,6 @@
+LIBRARY ddraw
+EXPORTS
+    DirectDrawCreate=Proxy_DirectDrawCreate
+    DirectDrawCreateEx=Proxy_DirectDrawCreateEx
+    DirectDrawEnumerateA=Proxy_DirectDrawEnumerateA
+    DirectDrawEnumerateW=Proxy_DirectDrawEnumerateW

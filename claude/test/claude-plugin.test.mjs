@@ -219,3 +219,34 @@ test('frontend-design skill files exist and audit_ui_slop.py enforces anti-slop 
     assert.match(sloppyRun.stdout, new RegExp(`\\b${rule}\\b`), `expected ${rule} in:\n${sloppyRun.stdout}`);
   }
 });
+
+test('modernizacao skill and canonical specs are centralized and linked cleanly', () => {
+  const modDir = path.join(ROOT, 'skills/modernizacao');
+  for (const rel of [
+    'SKILL.md',
+    'references/EXIGENCIAS.md',
+    'references/ENTREGA_DOS_JOGOS.md',
+    'assets/exigencias.tsv',
+    'scripts/arte.py',
+    'references/extracao.md',
+    'scripts/outpaint_multicamera.py',
+    'references/outpaint-multicamera.md',
+  ]) {
+    assert.ok(fs.existsSync(path.join(modDir, rel)), `missing modernizacao/${rel}`);
+  }
+  const modSkillMd = fs.readFileSync(path.join(modDir, 'SKILL.md'), 'utf8');
+  assert.match(modSkillMd, /references\/outpaint-multicamera\.md/);
+  assert.match(modSkillMd, /scripts\/outpaint_multicamera\.py/);
+  const exMd = fs.readFileSync(path.join(modDir, 'references/EXIGENCIAS.md'), 'utf8');
+  for (const id of ['A4', 'A5', 'A19', 'A21', 'B5', 'D13', 'T1', 'T3']) {
+    assert.match(exMd, new RegExp(`\\*\\*${id}\\b`), `missing ${id} in canonical EXIGENCIAS.md`);
+  }
+  assert.match(exMd, /Split-Rate/i);
+  assert.match(json('plugin.json').description, /\b13 workflow skills\b/);
+  const market = json('.claude-plugin/marketplace.json').plugins[0];
+  assert.ok(market.skills.includes('./skills/modernizacao'), 'marketplace.json should include ./skills/modernizacao');
+  assert.match(market.description, /\b11 skills\b/);
+  const recompRecursos = fs.readFileSync(path.join(ROOT, 'skills/recomp/references/recursos.md'), 'utf8');
+  assert.match(recompRecursos, /\.\.\/modernizacao\/scripts\/arte\.py/);
+  assert.match(recompRecursos, /\.\.\/modernizacao\/references\/extracao\.md/);
+});

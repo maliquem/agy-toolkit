@@ -6,11 +6,11 @@
 
 <p align="center">
   <strong>Mega-Plugin Unificado do Antigravity para Windows (PT-BR / EN)</strong><br/>
-  Monitor ao vivo (MCP App) · Atalhos do Windows no chat · Roteador dinâmico de modelos · Compressão de mídia · Guarda de KV cache e inbox <code>agy-memory</code> · <code>agy-engine</code> nativo (<code>agy-search</code>, <code>agy-find</code>, <code>agy-media</code>, <code>agy-slim</code>, <code>agy-guard</code>, <code>agy-review-gate</code>, <code>agy-code</code>, <code>agy-memory</code>, <code>agy-lab</code>) · <code>agy-probe</code> &amp; <code>agy-vision</code> portáteis · 12 skills de workflow
+  Monitor ao vivo (MCP App) · Atalhos do Windows no chat · Roteador dinâmico de modelos · Compressão de mídia · Guarda de KV cache e inbox <code>agy-memory</code> · <code>agy-engine</code> nativo (<code>agy-search</code>, <code>agy-find</code>, <code>agy-media</code>, <code>agy-slim</code>, <code>agy-guard</code>, <code>agy-review-gate</code>, <code>agy-code</code>, <code>agy-memory</code>, <code>agy-lab</code>) · <code>agy-probe</code> &amp; <code>agy-vision</code> portáteis · 13 skills de workflow
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/vers%C3%A3o-2.1.0-3b82f6?style=flat-square" alt="Versão 2.1.0" />
+  <img src="https://img.shields.io/badge/vers%C3%A3o-2.2.0-3b82f6?style=flat-square" alt="Versão 2.2.0" />
   <img src="https://img.shields.io/badge/plataforma-Windows-0ea5e9?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/idiomas-PT--BR%20%7C%20EN-22c55e?style=flat-square" alt="Idiomas PT-BR | EN" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
@@ -67,7 +67,7 @@ Feed em tempo real de hooks e servidores MCP, KPIs de economia de mídia, fila d
 
 ## Todos os Recursos do Plugin
 
-O AGY Toolkit reúne **8 servidores MCP**, **6 hooks de ciclo de vida** (incluindo snapshot de workspace no `SessionStart`), **2 MCP Apps interativos**, **12 skills de workflow** e um **instalador automatizado para Windows** em um único pacote.
+O AGY Toolkit reúne **8 servidores MCP**, **6 hooks de ciclo de vida** (incluindo snapshot de workspace no `SessionStart`), **2 MCP Apps interativos**, **13 skills de workflow** e um **instalador automatizado para Windows** em um único pacote.
 
 ### 1. Monitor ao Vivo (`modules/dashboard/` → `agy-toolkit_router/abrir_monitor`)
 - **Bilíngue (`PT-BR` / `EN`):** botão **PT | EN** no cabeçalho + modo `Automático` salvo em `~/.gemini/config/agy-toolkit.json` e compartilhado com o card `abrir-windows`.
@@ -135,7 +135,7 @@ O AGY Toolkit reúne **8 servidores MCP**, **6 hooks de ciclo de vida** (incluin
 ### 9b. `agy-probe v1.0.0` + `agy-desktop` sem foco (`modules/shared/agy-probe-launcher.mjs` → `agy-toolkit_probe`)
 - Servidor MCP nativo em Rust com 7 tools (`probe_binary`, `probe_dir_audit`, `probe_run`, `probe_window`, além de `probe_ui_tree`, `probe_ui_act` e `probe_ui_batch`): lê e opera apps nativos do Windows sem roubar foco e sem gravar snapshots em disco (ring buffer `@s<snap>:e<id>` em memória, fallback offscreen `PrintWindow` + `agy-vision` para janelas GPU e proteção `POLICY_DENIED` embutida).
 
-### 10. 12 Skills de Workflow (`skills/`)
+### 10. 13 Skills de Workflow (`skills/`)
 | Skill | Descrição |
 | :--- | :--- |
 | `agent-desktop` | Lê e opera apps nativos do Windows pela árvore de acessibilidade sem fotos e sem roubar o foco. |
@@ -146,8 +146,9 @@ O AGY Toolkit reúne **8 servidores MCP**, **6 hooks de ciclo de vida** (incluin
 | `documento` | Padrão sucinto de documentação técnica otimizado para leitura por modelos de IA. |
 | `frontend-design` | Design de interface de alto rigor para web, desktop nativo (Rust GPUI, Iced wgpu, Slint, Direct2D) e shaders WGSL, com física de contraste OKLCH + APCA/WCAG e auditoria determinística `audit_ui_slop.py`. |
 | `inserir-iso` | Reinserção validada de traduções em ISO/BIN+CUE (largura real em pixels VWF, LBA/ECC, texturas 1x/4x, smoke test visual, `.xdelta`/`.ppf`). |
+| `modernizacao` | Modernização completa de jogos antigos de PC (reconhecimento do motor, HD/4K sem borda/DPI, 16:9 nativo e molduras artísticas, movimento suave *Split-Rate*, menu do mod responsivo com mouse e controle, kit C++ DirectDraw, arte ampliada, instalador reversível e especificações canônicas `EXIGENCIAS.md` / `ENTREGA_DOS_JOGOS.md`). |
 | `ocr` | Pipeline de OCR, tradução gráfica RGBA e formulário HTML interativo lado a lado para revisão manual. |
-| `recomp` | Leva um jogo de console do disco ao programa nativo de PC: raio-X da imagem (`disco.py`), escolha da ferramenta, 13 fases com portão, 78 exigências com prova (`painel.py`), 11 guias (PS1, PS2, outros consoles, fidelidade, armadilhas, testes, recursos, tradução, lançamento) e conferência do pacote contra o disco (`confere_pacote.py`). |
+| `recomp` | Leva um jogo de console do disco ao programa nativo de PC: raio-X da imagem (`disco.py`), escolha da ferramenta, 13 fases com portão, 79 exigências com prova (`painel.py`), 11 guias (PS1, PS2, outros consoles, fidelidade, armadilhas, testes, recursos, tradução, lançamento) e conferência do pacote contra o disco (`confere_pacote.py`). |
 | `traducao` | Pipeline completo de localização narrativa (Bíblia + Glossário, divisão de modelos, QA de texturas e pacotes prontos). |
 | `watcher` | Supervisor objetivo só-leitura pós-tarefa que confere diff real, saídas de teste e critérios de aceite. |
 
@@ -235,7 +236,7 @@ claude plugin install agy-toolkit@agy-toolkit
 
 - **Hook da fila de build:** builds e testes pesados que o Claude roda (Bash ou PowerShell) usam a mesma fila do Antigravity. Fora da fila, o hook barra o comando e devolve ao Claude o prefixo `node …/fila-exec.mjs … --` para pôr antes da parte pesada; nada é reescrito, e o novo comando passa pelas permissões normais. Para pular a fila, pôr `[sem-fila]` num comentário do comando.
 - **Servidores MCP:** `windows`, `tools` (`data_query`, `img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`agy-code`), `perfhelper` (precisa do `perfhelper` no `PATH`), `vision` (`agy-vision`), `probe` (`agy-probe`) e `memory` (`agy-memory`).
-- **10 skills:** todas menos `analise` e `auditoria`, que têm plugins próprios no Claude (`frontend-design` e `recomp` vêm direto de `skills/`, enquanto as outras 8 são geradas em `claude/skills/` por `node scripts/build-claude-skills.mjs`; rodar depois de editar uma skill original gerada).
+- **11 skills:** todas menos `analise` e `auditoria`, que têm plugins próprios no Claude (`frontend-design`, `modernizacao` e `recomp` vêm direto de `skills/`, enquanto as outras 8 são geradas em `claude/skills/` por `node scripts/build-claude-skills.mjs`; rodar depois de editar uma skill original gerada).
 - **Scripts:** `jogo.py`, `medir.py`, `imagem.py` e `preparo-medicao.ps1` vêm com o plugin; `game_smoke` e `perf_run` não precisam de mais nada em `~/.claude/scripts/`.
 - **Atualizações:** o Claude lê a versão do `plugin.json` da raiz. Subir esse número a cada entrega, senão quem instalou pelo GitHub fica na cópia antiga.
 - **Só no Antigravity:** monitor ao vivo, model router, media slim e guardas de KV cache e inbox.

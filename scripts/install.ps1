@@ -975,7 +975,9 @@ function Sync-DirectoryContents([string]$SourceDir, [string]$DestDir) {
     }
     New-Item -ItemType Directory -Force $destFull | Out-Null
 
-    $srcChildren = @(Get-ChildItem -LiteralPath $srcFull -Force)
+    $srcChildren = @(Get-ChildItem -LiteralPath $srcFull -Force | Where-Object {
+        -not ($_.Name -in @('__pycache__', '.pytest_cache') -or (-not $_.PSIsContainer -and $_.Name -like '*.pyc'))
+    })
     $srcMap = @{}
     foreach ($c in $srcChildren) { $srcMap[$c.Name] = $c }
 
@@ -1012,6 +1014,19 @@ if (-not $InstallDepsOnly) {
             Sync-DirectoryContents -SourceDir $src -DestDir $dest
         } else {
             Copy-Item -LiteralPath $src -Destination $dest -Force
+        }
+    }
+
+    # Keep standalone ~/.gemini/config/skills/modernizacao (and ~/.claude/skills/modernizacao if present) synced from agy-toolkit
+    $modSkillSrc = Join-Path $RepoRoot 'skills\modernizacao'
+    if (Test-Path -LiteralPath $modSkillSrc) {
+        foreach ($standaloneSkillDir in @(
+            (Join-Path $ConfigDir 'skills\modernizacao'),
+            (Join-Path $HOME '.claude\skills\modernizacao')
+        )) {
+            if (Test-Path -LiteralPath $standaloneSkillDir) {
+                Sync-DirectoryContents -SourceDir $modSkillSrc -DestDir $standaloneSkillDir
+            }
         }
     }
 

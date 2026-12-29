@@ -407,7 +407,7 @@ rl.on('line', (line) => {
         writeResponse(id, {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'recomp-lab', version: '2.1.0' },
+          serverInfo: { name: 'recomp-lab', version: '2.2.0' },
         });
       } else if (method === 'notifications/initialized') {
         // no-op
