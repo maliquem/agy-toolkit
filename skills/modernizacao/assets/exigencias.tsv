@@ -1,6 +1,6 @@
 id	fase	vale	item	prova
 A1	5	todos	Resoluções 1280x720, 1920x1080, 2560x1440 e 3840x2160, em 16:9, 16:10, 21:9, 32:9 e 4:3: nada esticado, cortado ou fora da tela	foto de cada tamanho em 3 telas do jogo
-A2	5	todos	Janela, tela cheia sem borda e Alt+Enter, com escala do Windows de 100% a 200% e segundo monitor	foto com MOD_DPI 96 e 192; troca feita com o jogo visível
+A2	5	todos	Janela, tela cheia sem borda e Alt+Enter / F11, com escala do Windows de 100% a 200% e segundo monitor	foto com MOD_DPI 96 e 192; troca feita com o jogo visível
 A3	5	todos	Mudar resolução e modo de janela com o jogo aberto	foto antes e depois na mesma sessão
 A4	6	todos	16:9 nativo onde o motor permite: abrir câmeras 3D e qualquer mapa 2D com rolagem mais largo que 4:3 para 16:9 (e mais largos até o limite do mapa), travando as bordas da câmera sem vazio, ampliando o descarte de entidades/sprites para nada surgir ou sumir na margem antiga 4:3 e mantendo clique do mouse exato no mundo	foto das bordas em 16:9 e 21:9, andando, e teste de clique nas pontas
 A5	5	todos	Cenas estritamente 4:3 (salas fixas 4:3, títulos/menus/CGs, fundos de batalha, vídeos ou margens restantes quando mapa < 16:9): molduras artísticas do jogo (A19) por padrão em Recomendado e Máximo até o outpainting 16:9 (A21) assumir; preto liso no perfil Original (D10); preto liso, desfoque escuro, molduras artísticas e alternância de arte 16:9 selecionáveis no menu	foto dos perfis Original/Recomendado/Máximo e das opções no menu
@@ -8,7 +8,7 @@ A6	6	todos	Imagem melhor que a original, com opção de desligar	fotos lado a la
 A7	6	todos	Texto nítido, dentro da caixa, com fonte que combina com o jogo e foi aprovada em foto	folha de fontes, foto no jogo e a escolha com data
 A8	6	todos	Interface com a mesma fração da tela em 1080p, 1440p e 4K	medida em % da altura nas 3 resoluções
 A10	6	todos	Correção de cor: brilho, contraste, saturação, gama, temperatura; neutro não muda nada	compara.py neutro x desligado = 0 pontos
-A11	6	2D	CRT com linhas, máscara, brilho, nitidez e curvatura que acompanham a resolução	fotos em 1080p, 1440p e 4K; passo da máscara medido
+A11	6	2D	CRT com linhas, máscara, brilho, nitidez e curvatura que acompanham a resolução, restrito à janela interna de pixel art (preservando arte HD, molduras pintadas, laterais widescreen e texto HD nítidos)	fotos em 1080p, 1440p e 4K mostrando CRT só na área de pixel art; passo da máscara medido
 A12	6	todos	Filtros separados para cenário e interface; sprite nunca recebe filtro	pontos de sprite mudados = 0 em cada filtro
 A13	6	todos	Saída HDR, desligada de fábrica; sem HDR a imagem não muda	compara.py = 0 com HDR desligado; aspecto só em monitor HDR
 A14	6	3D	Sombras em resolução maior e mais suaves	fotos lado a lado
@@ -24,7 +24,7 @@ B1	5	todos	Velocidade do jogo igual em monitor de 60, 120, 144 e 240 Hz	turnos p
 B2	6	todos	Movimento e rolagem sem tremor	posição por imagem em 100 imagens seguidas
 B3	9	todos	Média, 1% pior e maior engasgo medidos em mapa, batalha e troca de área	ritmo.py, 3 pares A e B
 B4	9	todos	Memória estável em 30 minutos ou mais	tabela de memória e identificadores no início e no fim
-B5	6	todos	Movimento suave: imagens no meio, sem fantasma, com opção de desligar	fotos em 1/4, 1/2 e 3/4 do turno em câmera, batalha, corte, teleporte e fala
+B5	6	todos	Movimento suave com ritmo 60/90/120/Auto FPS: imagens intermediárias reais sem fantasma, mantendo velocidade lógica intacta e opção de desligar	fotos em 1/4, 1/2 e 3/4 do turno em câmera, batalha, corte, teleporte e fala; teste em 60/90/120/Auto FPS
 B6	9	todos	Cada recurso medido em ms em 1440p e 4K; desligado não custa nada	tabela com fonte da medida (GPU ou CPU)
 C1	9	todos	Xbox, DualShock 4 e DualSense, cabo e Bluetooth, ligar e desligar no meio, dois controles	uso com aparelho de verdade; simulado fica parcial
 C2	6	todos	O jogo inteiro só com o controle	roteiro do título ao sair, com MOD_PAD
@@ -36,16 +36,16 @@ C7	6	3D	Câmera livre no analógico direito e campo de visão ajustável	fotos
 D1	6	todos	Menu do mod dentro do jogo, usável por controle, teclado e mouse	foto e roteiro por cada entrada
 D2	6	todos	Escolhas guardadas; arquivo estragado ou absurdo não impede abrir	teste com arquivo vazio, cortado e com valores absurdos
 D3	6	todos	Salvar e carregar rápido em arquivos separados dos saves do jogo	morte do processo no meio, repetida; saves do jogo com a mesma soma
-D4	6	todos	Acelerar batalhas e falas segurando um botão	turnos por segundo ligado e solto
-D5	6	todos	Menu do mod com a cara do jogo, com peças lidas dos arquivos da pessoa	foto ao lado de um menu original
+D4	6	todos	Turbo até 6x no jogo inteiro (batalhas, mapa, menus, falas e cutscenes; pausado em título, menu do mod, modo foto e vídeos) com velocidades separadas de Batalha e Campo/Resto (1x–6x), modo segurar/alternar, atalhos remapeáveis Turbo + (=) / Turbo - (-), aviso ao vivo e selo » Nx	turnos por segundo medidos em batalha e mapa (1x a 6x), pausa em título/menu/vídeo, foto do selo » Nx e ajuste ao vivo com Turbo +/-
+D5	6	todos	Menu do mod com a cara do jogo (peças lidas dos arquivos locais), cache de chrome/GPU sem lag, opções nativas integradas (e título 5 itens / modal Load HD quando legado) e efeitos sonoros unificados de UI (Move, Confirm, Cancel, Error) com fallback procedural, respeitando volume/SE/foco e mudo em testes	foto ao lado de um menu original, teste dos 4 sons de UI com volume/SE/foco/mudo headless e conferência de fluidez sem lag
 D6	6	todos	Home abre o menu; F1 também onde o jogo não usa	lista das teclas que o jogo lê
 D7	6	todos	Histórico de falas com quem falou	foto; nome só quando o jogo diz
 D8	6	todos	Tamanho da letra e velocidade do texto; quebra refeita, nada cortado	contagem de falas que passam da caixa = 0
 D9	6	todos	Saves automáticos em rodízio, com foto, data e lugar	foto da lista; saves do jogo intactos
 D10	6	todos	Perfis Original, Recomendado e Máximo	foto dos três
-D11	6	todos	Volumes separados e silêncio fora da janela	pico de som medido
-D12	6	todos	Modo foto sem interface	arquivo gerado
-D13	6	todos	Menu do mod responsivo e completo no mouse: ponteiro visível, hover, clique, arraste, roda e áreas certas em qualquer resolução, proporção e escala 100%–200%, sem vazar cliques para o jogo	roteiro automático de mouse em 1080p/4K e escala 100%/200%, com foto de hover, arraste e rolagem
+D11	6	todos	Volumes separados de música, efeitos e vozes, silêncio fora da janela e, em jogos com BGM MIDI, síntese SoundFont opcional embutida (FluidSynth .sf2/.sf3/.dls via pasta Soundfont\ e aba Som, dormente sem threads quando inativa)	pico de som medido, silêncio fora da janela e (em jogos MIDI) teste de SoundFont + estado dormente sem threads
+D12	6	todos	Modo foto / captura de tela limpa sem interface (e atalhos F12 completa / F8 limpa quando aplicável)	arquivo gerado sem travar o quadro
+D13	6	todos	Menu do mod responsivo e completo no mouse (hover, clique, arraste, roda, fechar fora/botão direito, zero click-through, DPI 100%–200%) e ponteiro HD temático em pixels nativos em todo o jogo (título, menu, mapa, batalha e diálogos) sem sequestro nem pulos automáticos do cursor (SetCursor/SetCursorPos)	roteiro automático de mouse em 1080p/4K e escala 100%/200%, foto de hover/arraste/rolagem e foto do ponteiro HD sem warp em mapa, batalha e menu
 E1	9	todos	Alt+Tab, minimizar, perder a placa de vídeo, suspender, trocar saída de som	foto depois de cada caso; o que precisar de máquina real fica dito
 E2	9	todos	Windows 10 e 11, Intel, AMD e NVIDIA	lista do que foi e do que não foi testado
 E3	9	todos	Pasta com espaço, acento, outro alfabeto ou só leitura; sem administrador	roteiro em cada pasta
@@ -53,6 +53,7 @@ E4	9	todos	Saves antigos abrem; sair no meio de um salvamento não estraga	morte
 E5	9	todos	Fechar pela janela, pelo menu e por Alt+F4 sem processo preso	código de saída e lista de processos
 E6	5	todos	Falha do mod deixa registro e mensagem clara	falha provocada
 E7	9	todos	Abre pela loja de onde veio, sem perder o que o original tinha	uso pela loja
+E8	9	todos	Sem necessidade de montar CD/DVD/ISO: quando o jogo original exige disco montado, o mod redireciona verificações e leituras para arquivos locais instalados sem alterar arquivos originais	jogo aberto e jogado do título ao mapa/batalha/vídeo com zero ISO ou CD/DVD montado no Windows
 F1	9	todos	Do título ao primeiro mapa, fala, menu, loja, batalha, salvar, carregar e vídeo	roteiro automático inteiro
 F2	9	todos	Batalhas e áreas de começo, meio e fim	lista percorrida, sem queda
 F3	9	todos	Todos os vídeos e finais, com legenda se houver tradução	foto de cada um
