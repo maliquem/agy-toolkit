@@ -772,7 +772,7 @@ test('18. Pareto TIERS (6 entries: Helium Mid, Hydrogen High, Helium XHigh, Neon
   }
 });
 
-test('19. Literary translation master & key tasks route to Carbon High (Bible/Glossary), Neon High (key scenes/puns/Step 4/cross-scene), and Claude Opus on opt-in', () => {
+test('19. Literary translation master & key tasks route to Carbon High (Bible/Glossary/poetry/jokes/puns), Neon High (key scenes/Step 4/cross-scene), and Claude Opus on opt-in', () => {
   assert.equal(DEFAULT_USER_CONFIG.allowClaudeForTranslation, true);
   assert.equal(DEFAULT_USER_CONFIG.preferClaudeForTranslation, false);
   assert.equal(DEFAULT_USER_CONFIG.claudeQuotaExhausted, false);
@@ -789,14 +789,67 @@ test('19. Literary translation master & key tasks route to Carbon High (Bible/Gl
   assert.equal(glossaryLock.subagentModel, 'Gemini Carbon (High)');
   assert.equal(glossaryLock.isTranslation, true);
 
-  const keyScenes = classifyTask({
+  const poetryAndPuns = classifyTask({
     prompt: 'Traduzir as cenas-chave do clímax, poemas e trocadilhos da abertura literária.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(poetryAndPuns.modelId, 'gemini-4-carbon-high');
+  assert.equal(poetryAndPuns.subagentModel, 'Gemini Carbon (High)');
+  assert.equal(poetryAndPuns.isTranslation, true);
+
+  const jokesAndPuns = classifyTask({
+    prompt: 'Passo 2: traduzir a piada e o trocadilho da cena sc_14 (JP -> PT-BR).',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(jokesAndPuns.modelId, 'gemini-4-carbon-high');
+  assert.equal(jokesAndPuns.subagentModel, 'Gemini Carbon (High)');
+  assert.equal(jokesAndPuns.isTranslation, true);
+
+  const keyScenes = classifyTask({
+    prompt: 'Traduzir as cenas-chave do clímax da abertura literária.',
     kind: 'session',
     config: cfgNoLog,
   });
   assert.equal(keyScenes.modelId, 'gemini-4-neon-high');
   assert.equal(keyScenes.subagentModel, 'Gemini Neon (High)');
   assert.equal(keyScenes.isTranslation, true);
+
+  const harmlessWords = classifyTask({
+    prompt: 'Traduzir o diálogo sobre punishment, punctuation, universe e primary magic na cena sc_15 (EN -> PT-BR).',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(harmlessWords.modelId, 'gemini-helium-high');
+  assert.equal(harmlessWords.isTranslation, true);
+
+  // Step 1-only rubric mentioning poems/puns must stay on Helium High
+  const step1Rubric = classifyTask({
+    prompt: 'Passo 1: análise de fidelidade da cena sc_16 garantindo que poemas e trocadilhos não se percam (JP -> PT-BR).',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(step1Rubric.modelId, 'gemini-helium-high');
+  assert.equal(step1Rubric.isTranslation, true);
+
+  // Bible/Glossary authoring mentioning poetry/puns still respects allowCarbonForBible=false
+  const bibleWithPoemsNoCarbon = classifyTask({
+    prompt: 'Atualizar a Bíblia de Localização com regras para poemas e trocadilhos.',
+    kind: 'session',
+    config: { ...cfgNoLog, allowCarbonForBible: false },
+  });
+  assert.equal(bibleWithPoemsNoCarbon.modelId, 'gemini-4-neon-high');
+  assert.equal(bibleWithPoemsNoCarbon.isTranslation, true);
+
+  // ES/FR/CJK joke/pun/poetry terms route to Carbon High
+  const esFrPun = classifyTask({
+    prompt: 'Traducir un chiste con juego de palabras y blague con calembour en la escena sc_17.',
+    kind: 'session',
+    config: cfgNoLog,
+  });
+  assert.equal(esFrPun.modelId, 'gemini-4-carbon-high');
+  assert.equal(esFrPun.isTranslation, true);
 
   const step4TieBreaker = classifyTask({
     prompt: 'Passo 4: desempate cego entre as versões literárias da cena sc_099.',
@@ -1047,7 +1100,7 @@ test('23. Claude quota fallback via config or prompt tags falls back cleanly to 
     kind: 'session',
     config: cfgNoLog,
   });
-  assert.equal(fbTag.modelId, 'gemini-4-neon-high');
+  assert.equal(fbTag.modelId, 'gemini-4-carbon-high');
   assert.equal(fbTag.isTranslation, true);
 
   // Inside a Claude parent, quota fallback on a general translation subagent switches Model='inherit' -> 'Gemini Helium (High)'

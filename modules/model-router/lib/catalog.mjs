@@ -100,9 +100,9 @@ export const TRANSLATION_KEY_SCENE = {
   subagentModel: 'Gemini Neon (High)',
   label: 'Neon High (Key Translation)',
   purpose:
-    'Cenas-chave, abertura/clímax, poemas, trocadilhos homófonos, revisão global cross-scene de vozes e desempate cego Passo 4',
+    'Cenas-chave, abertura/clímax, revisão global cross-scene de vozes e desempate cego Passo 4',
   purposeEn:
-    'Key scenes, opening/climax, poetry, homophonic wordplay/puns, global cross-scene voice review, and Step 4 blind tie-breaker',
+    'Key scenes, opening/climax, global cross-scene voice review, and Step 4 blind tie-breaker',
 };
 
 export const TRANSLATION_BIBLE = {
@@ -111,8 +111,10 @@ export const TRANSLATION_BIBLE = {
   effort: 'high',
   subagentModel: 'Gemini Carbon (High)',
   label: 'Carbon High (Translation Master)',
-  purpose: 'Bíblia de Localização e Glossário Vivo da série/jogo (execução pontual 1x de alto impacto)',
-  purposeEn: 'Localization Bible and Living Series/Game Glossary (high-impact one-shot bootstrap)',
+  purpose:
+    'Modelo mais avançado disponível (no Gemini: Carbon): Bíblia de Localização, Glossário Vivo, poesia, piadas e trocadilhos (1x voto mestre Passo 4)',
+  purposeEn:
+    'Most advanced available model (on Gemini: Carbon): Localization Bible, Living Glossary, poetry, jokes, and puns/wordplay (1x Step 4 master vote)',
 };
 
 export const TRANSLATION_SONNET = {

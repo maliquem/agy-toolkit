@@ -28,8 +28,8 @@ export const SKILLS = {
   'inserir-iso': [
     SUB_HAIKU,
     [
-      'para `gemini-helium-high` (`gemini-4-neon-high` em poemas/cenas-chave) reescrever',
-      'para um subagente `sonnet` reescrever',
+      'para `gemini-helium-high` (`gemini-4-neon-high` em cenas-chave; **modelo mais avançado**, ex.: `gemini-4-carbon-high` no Gemini, em poesia/piadas/trocadilhos) reescrever',
+      'para um subagente `sonnet` (`opus` em poesia/piadas/trocadilhos) reescrever',
     ],
     ['via `agy-toolkit_lab/build_and_test` se envolver compilação', 'via `build_and_test` do MCP `lab` se envolver compilação'],
     ATALHOS,

@@ -137,7 +137,7 @@ export function shouldSkipRouting({ prompt, typeName, lastUserInput, lang = reso
 /**
  * Classifies task complexity and selects the optimal model+effort tier:
  * - Engineering Pareto 5: Helium Medium -> Hydrogen High -> Helium XHigh -> Neon High -> Neon XHigh (+ gated Carbon High)
- * - Literary Translation 3: Helium High (general ~88%) -> Neon High (key scenes/poetry/puns/cross-scene/Step 4) -> Carbon High (Bible/Glossary)
+ * - Literary Translation 3: Helium High (general ~88%) -> Neon High (key scenes/cross-scene/Step 4) -> Carbon High (most advanced: Bible/Glossary/poetry/jokes/puns)
  * - Deterministic agy-vision QA -> Helium Medium (flash)
  * - Asymmetric cross-model /analise: Tier 0/micro-edits/docs/pure CSS -> Hydrogen High; Hydrogen High/Helium XHigh/Neon High/Carbon parent -> Neon High; Neon XHigh parent or critical domains -> Neon XHigh (active Claude may inherit for literary translation)
  * - 2-gear /auditoria: general repos -> Neon High; critical systems/recomp/GPU/Vulkan/concurrency/real-time audio DSP/security/max pre-release -> Neon XHigh
@@ -765,7 +765,7 @@ export function classifyTask(input = {}) {
     hasGlossaryTerm ||
     hasCrossSceneVoiceReview ||
     hasAny(combined, [
-      /\b(?:traduz\w*|translat\w*|localiz\w*|literari[ao]s?|literary|editorial|prosa|prose|versoes\s+literarias|scene_submit_step|scene_next)\b/,
+      /\b(?:traduz\w*|traduc\w*|tradui\w*|translat\w*|localiz\w*|literari[ao]s?|literary|editorial|prosa|prose|versoes\s+literarias|scene_submit_step|scene_next)\b/,
     ]);
   const step123InPrompt = /\b(?:passo|step)\s*[123]\b/.test(combined);
   const isStep123 =
@@ -777,19 +777,29 @@ export function classifyTask(input = {}) {
   const hasStep4OrTieBreaker =
     hasAny(combined, [/\bdesempate\s+cego\b/]) ||
     (hasAny(combined, [/\b(?:passo|step)\s*4\b/, /\btie-?breaker\b/]) && hasLiteraryDomainContext);
+  const isStep1Only =
+    /\b(?:passo|step)\s*1\b/.test(combined) && !/\b(?:passo|step)\s*[234]\b/.test(combined);
+  const hasPoetryJokeOrPun =
+    !isStep1Only &&
+    hasAny(combined, [
+      /\b(?:poemas?|poemes?|poesia|poesie|poetry|poetic[ao]?s?|poetically|poeticamente|poetique|versos?|verses?|rimas?|rhymes?|rhyming|piadas?|jokes?|joking|chistes?|blagues?|trocadilhos?|puns?|punny|punning|word-?\s?play|double-?\s?entendres?|jogos?\s+de\s+palavras|juegos?\s+de\s+palabras|jeux?\s+de\s+mots?|jeu\s+de\s+mots?|duplos?\s+sentidos?|calembours?|shuangguan|kakekotoba|dajare|duilian|tanka|haiku|waka|kanshi|pansori|sijo|gikun|sonetos?|sonnets?|couplets?|limericks?|baladas?|ballads?|trovas?|homofon\w*|homophon\w*)\b/,
+      /(?:駄洒落|だじゃれ|ダジャレ|掛詞|掛け詞|双関|双关|雙關|対聯|对联|對聯|俳句|短歌|和歌|川柳|落語)/,
+    ]) &&
+    hasLiteraryDomainContext;
   const hasKeySceneOrTieBreaker =
     hasStep4OrTieBreaker ||
     (hasCrossSceneVoiceReview && hasLiteraryDomainContext) ||
     hasAny(combined, [/\babertura\s+literaria\b/]) ||
     (hasAny(combined, [
-      /\b(?:cenas?-chave|cena-chave|key\s+scenes?|poemas?|poesia|poetry|trocadilhos?|puns?|wordplay|shuangguan|kakekotoba|duilian|climax|opening\s+cutscene)\b/,
+      /\b(?:cenas?-chave|cena-chave|key\s+scenes?|climax|opening\s+cutscene)\b/,
     ]) &&
       hasLiteraryDomainContext);
   const hasExplicitTranslationAction =
     hasBatchTranslationSignal ||
     isStep123 ||
+    hasPoetryJokeOrPun ||
     hasKeySceneOrTieBreaker ||
-    hasAny(combined, [/\b(?:traduzir|translate|glossary_upsert|glossary_promote_to_series|bible_sync|scene_submit_step|vwf_shorten_overflows)\b/]);
+    hasAny(combined, [/\b(?:traduzir|traducir|traduire|translate|glossary_upsert|glossary_promote_to_series|bible_sync|scene_submit_step|vwf_shorten_overflows)\b/]);
   const hardTranslationExclusion =
     extremeSystems ||
     transactionalStorage ||
@@ -820,6 +830,7 @@ export function classifyTask(input = {}) {
     (hasBatchTranslationSignal ||
       hasExplicitGlossaryAuthoring ||
       hasGlossaryTerm ||
+      hasPoetryJokeOrPun ||
       hasKeySceneOrTieBreaker ||
       isStep123);
 
@@ -837,7 +848,7 @@ export function classifyTask(input = {}) {
       ]);
     const isBibleOrGlossary =
       /\b(?:glossary_upsert|glossary_promote_to_series|bible_sync)\b/.test(combined) ||
-      (!step123InPrompt && !hasKeySceneOrTieBreaker && (hasExplicitGlossaryAuthoring || (hasGlossaryTerm && !isGlossaryReferenceOnly)));
+      (!step123InPrompt && !hasKeySceneOrTieBreaker && (hasExplicitGlossaryAuthoring || (!hasPoetryJokeOrPun && hasGlossaryTerm && !isGlossaryReferenceOnly)));
 
     // 1. Explicit Carbon override
     if (cfg.allowCarbonOnExplicitRequest && CARBON_OVERRIDE_RE.test(normPrompt)) {
@@ -862,7 +873,7 @@ export function classifyTask(input = {}) {
 
     // 2. Explicit Claude opt-in (when Claude is allowed & has quota)
     if (hasExplicitClaudeOptIn && !claudeBlocked) {
-      const isMasterClaude = (isBibleOrGlossary || hasKeySceneOrTieBreaker || hasExplicitOpusRequest) && !hasExplicitSonnetRequest;
+      const isMasterClaude = (isBibleOrGlossary || hasPoetryJokeOrPun || hasKeySceneOrTieBreaker || hasExplicitOpusRequest) && !hasExplicitSonnetRequest;
       const chosen = isMasterClaude ? TRANSLATION_OPUS : TRANSLATION_SONNET;
       return {
         skipped: false,
@@ -895,7 +906,8 @@ export function classifyTask(input = {}) {
 
     // 3. Default Benchmarked Gemini Translation Ladder (CJK-BENCH-12 Pareto):
     //    - Bible & Glossary (1x bootstrap) -> Carbon High (or Neon High if Carbon Bible disabled)
-    //    - Key Scenes, Poetry, Puns, Cross-Scene Voice Review, Step 4 Tie-Breaker (~10%) -> Neon High
+    //    - Poetry, Jokes, Puns -> Carbon High (most advanced model; Neon High if Carbon disabled)
+    //    - Key Scenes, Cross-Scene Voice Review, Step 4 Tie-Breaker (~10%) -> Neon High
     //    - General Translation (Steps 1-3, gametrans batch, NPCs, UI, VWF shorten, ~88%) -> Helium High
     if (isBibleOrGlossary) {
       const useCarbonBible = cfg.allowCarbonForBible !== false && cfg.allowCarbonOnExplicitRequest !== false;
@@ -929,6 +941,38 @@ export function classifyTask(input = {}) {
       };
     }
 
+    if (hasPoetryJokeOrPun) {
+      const useCarbonMaster = cfg.allowCarbonOnExplicitRequest !== false;
+      const chosen = useCarbonMaster ? TRANSLATION_BIBLE : TRANSLATION_KEY_SCENE;
+      return {
+        skipped: false,
+        isTranslation: true,
+        tierIndex: useCarbonMaster ? 5 : null,
+        modelId: chosen.modelId,
+        family: chosen.family,
+        effort: chosen.effort,
+        subagentModel: chosen.subagentModel,
+        label: chosen.label,
+        score: useCarbonMaster ? 10 : 9,
+        floorTier: useCarbonMaster ? 5 : null,
+        ceilingTier: useCarbonMaster ? 5 : null,
+        effectiveRequestedSubagent,
+        reasons: [
+          useCarbonMaster
+            ? msg(
+                lang,
+                'poesia / piada / trocadilho → modelo mais avançado (Carbon High)',
+                'poetry / joke / pun → most advanced model (Carbon High)',
+              )
+            : msg(
+                lang,
+                'poesia / piada / trocadilho (Carbon desabilitado) → Neon High',
+                'poetry / joke / pun (Carbon disabled) → Neon High',
+              ),
+        ],
+      };
+    }
+
     if (hasKeySceneOrTieBreaker) {
       return {
         skipped: false,
@@ -946,8 +990,8 @@ export function classifyTask(input = {}) {
         reasons: [
           msg(
             lang,
-            'cenas-chave / poemas / trocadilhos / revisão cross-scene / Passo 4 → Neon High',
-            'key scenes / poetry / wordplay / cross-scene review / Step 4 → Neon High',
+            'cenas-chave / revisão cross-scene / Passo 4 → Neon High',
+            'key scenes / cross-scene review / Step 4 → Neon High',
           ),
         ],
       };
