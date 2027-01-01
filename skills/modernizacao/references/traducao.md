@@ -45,6 +45,9 @@ Achar o nome do arquivo no programa, ou trocar uma letra de uma fala na cópia e
 | imagens | `tex_*` ou skill `/ocr` | |
 | vídeos | `fmv_*` | |
 
+**Jogo já traduzido (revisão de legado):** rode `editorial(action="align_legacy")` → `editorial(action="triage_legacy")` antes da Bíblia e execute via `batch_run(mode="polish_existing")`.
+As Trilhas R1 (cirúrgica), R2 (juiz cego A/B monotônico) e R3 (retradução limpa ocultando sintaxe quebrada com diff `Legado vs. Novo`) ficam na skill `/traducao`.
+
 Formatos que funcionaram (conferidos em 2026-12-23):
 
 ```json
