@@ -2446,4 +2446,91 @@ test('31. /revisar-traducao routing: general shards -> Helium High, Stage 3A/3B 
   });
   assert.equal(criticalAuditOnTranslation.isTranslation, false);
   assert.equal(criticalAuditOnTranslation.modelId, 'gemini-4-neon-xhigh');
+
+  // 9. /analise regression guards: imperative read-only glossary/bible references, EN mood humor, PT VoiceProfile quantifiers,
+  //    natural PT translation/voice audits, Phase 0 0-token read-only diagnostics, and 1st-gear code/module audits mentioning revisar-traducao.
+  for (const [label, prompt] of [
+    [
+      'imperative PT respeitar glossario.md',
+      '/revisar-traducao Fase 3: polir falas de NPCs em l10n_shards/shard_01.json e respeitar o glossario.md travado.',
+    ],
+    [
+      'imperative PT seguir biblia.md e glossario.md',
+      '/revisar-traducao Fase 3: revisar falas de NPCs em l10n_shards/shard_01.json; seguir a biblia.md e o glossario.md.',
+    ],
+    [
+      'imperative PT conferir glossario.md',
+      '/revisar-traducao Fase 2: corrigir falas de NPCs em shard_01.json e conferir o glossario.md.',
+    ],
+    [
+      'imperative EN follow locked glossary',
+      '/revisar-traducao: polish R2 NPC dialogues in l10n_shards/shard_01.json and follow the locked glossary.',
+    ],
+    [
+      'imperative EN respect localization bible',
+      '/revisar-traducao: polish R2 NPC dialogues in l10n_shards/shard_01.json and respect the localization bible.',
+    ],
+    [
+      'EN bad humor mood idiom stays Helium High',
+      '/revisar-traducao: polish R2 merchant dialogues where he is in a bad humor in l10n_shards/shard_02.json.',
+    ],
+    [
+      'PT compound title Revisao, auditoria e elevacao de traducoes',
+      'Revisão, auditoria e elevação de traduções existentes das cenas de NPCs.',
+    ],
+    [
+      'PT auditoria e polimento da traducao',
+      'Fazer auditoria e polimento da tradução existente do jogo.',
+    ],
+  ]) {
+    const r = classifyTask({ typeName: 'self', prompt, kind: 'subagent', config: cfgNoLog });
+    assert.equal(r.isTranslation, true, `${label} should be isTranslation=true`);
+    assert.equal(r.modelId, 'gemini-helium-high', `${label} modelId`);
+  }
+
+  for (const [label, prompt] of [
+    ['PT singular auditoria de voz', 'Fazer auditoria de voz dos personagens principais.'],
+    ['PT auditoria cega de vozes', 'Fazer auditoria cega de vozes dos personagens principais.'],
+  ]) {
+    const r = classifyTask({ typeName: 'research', prompt, kind: 'subagent', config: cfgNoLog });
+    assert.equal(r.isTranslation, true, `${label} should be isTranslation=true`);
+    assert.equal(r.modelId, 'gemini-4-neon-high', `${label} modelId`);
+  }
+
+  const ptPluralVoiceProfile = classifyTask({
+    typeName: 'self',
+    prompt: '/revisar-traducao Fase 0: preencher todos os VoiceProfiles recorrentes sem células vazias.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(ptPluralVoiceProfile.isTranslation, true);
+  assert.equal(ptPluralVoiceProfile.modelId, 'gemini-4-carbon-high');
+
+  const phase0Diagnostic = classifyTask({
+    typeName: 'research',
+    prompt: 'Diagnóstico Fase 0 somente leitura (triagem rápida 0-token): gerar DIAGNOSTICO_V2_COMPLETO.md + diagnostico_v2.json com triagem R1/R2/R3, voice_similarity_alerts e estimativa de escopo.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(phase0Diagnostic.isTranslation, false);
+  assert.equal(phase0Diagnostic.modelId, 'gemini-helium-medium');
+
+  for (const [label, prompt] of [
+    [
+      '1st-gear code audit touching revisar-traducao + .mjs',
+      'Auditoria no código do módulo revisar-traducao em scripts/build-claude-skills.mjs',
+    ],
+    [
+      '1st-gear module audit touching revisar-traducao',
+      'Auditoria do módulo revisar-traducao no repositório',
+    ],
+    [
+      'security & bug audit touching revisar-traducao module',
+      'Auditoria de segurança e bugs no módulo revisar-traducao',
+    ],
+  ]) {
+    const r = classifyTask({ typeName: 'research', prompt, kind: 'subagent', config: cfgNoLog });
+    assert.equal(r.isTranslation, false, `${label} should be isTranslation=false`);
+    assert.equal(r.modelId, 'gemini-4-neon-high', `${label} modelId`);
+  }
 });
