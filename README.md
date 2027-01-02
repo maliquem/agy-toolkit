@@ -6,11 +6,11 @@
 
 <p align="center">
   <strong>Unified Antigravity Mega-Plugin Suite for Windows (EN / PT-BR)</strong><br/>
-  Live MCP App monitor · Windows file shortcuts · Dynamic model router · Media compression · KV cache &amp; <code>agy-memory</code> inbox guards · Native <code>agy-engine</code> (<code>agy-search</code>, <code>agy-find</code>, <code>agy-media</code>, <code>agy-slim</code>, <code>agy-guard</code>, <code>agy-review-gate</code>, <code>agy-code</code>, <code>agy-memory</code>, <code>agy-lab</code>) · Portable <code>agy-probe</code> &amp; <code>agy-vision</code> MCPs · 13 workflow skills
+  Live MCP App monitor · Windows file shortcuts · Dynamic model router · Media compression · KV cache &amp; <code>agy-memory</code> inbox guards · Native <code>agy-engine</code> (<code>agy-search</code>, <code>agy-find</code>, <code>agy-media</code>, <code>agy-slim</code>, <code>agy-guard</code>, <code>agy-review-gate</code>, <code>agy-code</code>, <code>agy-memory</code>, <code>agy-lab</code>) · Portable <code>agy-probe</code> &amp; <code>agy-vision</code> MCPs · 14 workflow skills
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.2.0-3b82f6?style=flat-square" alt="Version 2.2.0" />
+  <img src="https://img.shields.io/badge/version-2.3.0-3b82f6?style=flat-square" alt="Version 2.3.0" />
   <img src="https://img.shields.io/badge/platform-Windows-0ea5e9?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/languages-EN%20%7C%20PT--BR-22c55e?style=flat-square" alt="Languages EN | PT-BR" />
   <img src="https://img.shields.io/badge/node-%3E%3D22.5-8b5cf6?style=flat-square" alt="Node >=22.5" />
@@ -67,7 +67,7 @@ Switch seamlessly between **PT** and **EN** from the header toggle. When any dep
 
 ## Complete Feature Set
 
-AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **13 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
+AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `SessionStart` workspace snapshots), **2 interactive MCP Apps**, **14 workflow skills**, and an **automated Windows installer** into one zero-config plugin.
 
 ### 1. Live Monitor MCP App (`modules/dashboard/` → `agy-toolkit_router/abrir_monitor`)
 - **Bilingual (`EN` / `PT-BR`)**: Header **PT | EN** switch + `Auto` mode persisted in `~/.gemini/config/agy-toolkit.json` and shared with `abrir-windows`.
@@ -135,7 +135,7 @@ AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `Session
 ### 9b. Native Focusless `agy-probe v1.0.0` + `agy-desktop` (`modules/shared/agy-probe-launcher.mjs` → `agy-toolkit_probe`)
 - 7-tool native Rust Win32 inspection & focusless UI Automation MCP server (`probe_binary`, `probe_dir_audit`, `probe_run`, `probe_window`, plus `probe_ui_tree`, `probe_ui_act`, and `probe_ui_batch`): inspects and operates native Windows apps without stealing focus or writing plaintext snapshots to disk (in-memory `@s<snap>:e<id>` ring buffer, automatic `PrintWindow` + `agy-vision` GPU fallback, built-in `POLICY_DENIED` guard).
 
-### 10. 13 Built-In Workflow Skills (`skills/`)
+### 10. 14 Built-In Workflow Skills (`skills/`)
 | Skill | Workflow |
 | :--- | :--- |
 | `agent-desktop` | Inspect and control native Windows apps via UI Accessibility tree without screenshots or focus stealing. |
@@ -149,6 +149,7 @@ AGY Toolkit unifies **8 MCP servers**, **6 lifecycle hooks** (including `Session
 | `modernizacao` | End-to-end old PC game modernization (engine discovery, HD/4K borderless/DPI, native 16:9 & artistic borders, Split-Rate smooth motion, responsive mouse/gamepad mod menu, DirectDraw C++ kit, upscaled 2D/3D art, reversible installer, and canonical `EXIGENCIAS.md` / `ENTREGA_DOS_JOGOS.md` specs). |
 | `ocr` | Game texture OCR, graphical translation, RGBA rendering, and interactive side-by-side HTML review form. |
 | `recomp` | Takes a console game from disc to a native PC program: image x-ray (`disco.py`), tool selection, 13 gated phases, 79 requirements with proof (`painel.py`), 11 guides (PS1, PS2, other consoles, fidelity, pitfalls, testing, features, translation, release) and a package check against the disc (`confere_pacote.py`). |
+| `revisar-traducao` | Dedicated 4-phase legacy translation audit, comedy/poetry/key-character pass, syntactic VWF reflow, and collision-free wave-parallel A/B polish (`Map -> Blind Judge -> Master Reduce`), supporting multi-game parallel diagnostics. |
 | `traducao` | Full narrative-grade game localization pipeline (Bible + Glossary, multi-model tiering, texture QA, export packs). |
 | `watcher` | Objective post-task read-only supervisor validating real diffs, test outputs, and acceptance criteria. |
 
@@ -236,7 +237,7 @@ claude plugin install agy-toolkit@agy-toolkit
 
 - **Build queue hook:** heavy builds and tests run by Claude (Bash or PowerShell) use the same queue as Antigravity. Outside the queue, the hook blocks the command and gives Claude the `node …/fila-exec.mjs … --` prefix to put before the heavy part; nothing is rewritten, and the new command goes through normal permissions. Put `[no-queue]` in a comment inside the command to skip it.
 - **MCP servers:** `windows`, `tools` (`data_query`, `img_inspect`, `img_contact_sheet`, `bin_inspect`), `lab`, `code` (`agy-code`), `perfhelper` (needs `perfhelper` in `PATH`), `vision` (`agy-vision`), `probe` (`agy-probe`), and `memory` (`agy-memory`).
-- **11 skills:** all except `analise` and `auditoria`, which have their own Claude plugins (`frontend-design`, `modernizacao`, and `recomp` ship directly from `skills/`, while the remaining 8 are generated into `claude/skills/` by `node scripts/build-claude-skills.mjs`; run it after editing a generated source skill).
+- **12 skills:** all except `analise` and `auditoria`, which have their own Claude plugins (`frontend-design`, `modernizacao`, and `recomp` ship directly from `skills/`, while the remaining 9 are generated into `claude/skills/` by `node scripts/build-claude-skills.mjs`; run it after editing a generated source skill).
 - **Scripts:** `jogo.py`, `medir.py`, `imagem.py` and `preparo-medicao.ps1` come with the plugin; `game_smoke` and `perf_run` need nothing else in `~/.claude/scripts/`.
 - **Updates:** Claude reads the version from the root `plugin.json`. Bump it on every release, or installs from GitHub stay on the old copy.
 - **Antigravity only:** live monitor, model router, media slim, KV cache and inbox guards.

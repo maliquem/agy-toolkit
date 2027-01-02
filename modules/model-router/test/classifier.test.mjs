@@ -2223,3 +2223,227 @@ test('30. Vision-aware routing: QA inspection -> flash; UI_*/FONT_* fixes -> Hyd
   assert.notEqual(engBrief.modelId, 'gemini-helium-medium');
   assert.notEqual(engBrief.subagentModel, 'flash');
 });
+
+test('31. /revisar-traducao routing: general shards -> Helium High, Stage 3A/3B & Blind A/B Judge & voice_blind_audit -> Neon High, Bible/VoiceProfile/comedy/puns/poetry -> Carbon High', () => {
+  // 1. General scene revision shards, triage_legacy, and Phase 2 glossary drift/VWF fixes -> Helium High
+  for (const [label, input] of [
+    [
+      'revisar-traducao general NPC shard',
+      {
+        typeName: 'self',
+        workspace: 'share',
+        role: 'Translation Shard Worker 01',
+        prompt: '/revisar-traducao: revise R2/R3 NPC dialogues in scenes sc_01..sc_12 and write exclusively to scratch/l10n_shards/shard_01.json.',
+      },
+    ],
+    [
+      'triage_legacy + align_legacy',
+      {
+        typeName: 'self',
+        role: 'Legacy Triage',
+        prompt: 'Run align_legacy and triage_legacy on the translated script for /revisar-traducao.',
+      },
+    ],
+    [
+      'Phase 2 glossary drift & VWF reflow',
+      {
+        typeName: 'self',
+        role: 'Structural Reflow Worker',
+        prompt: '/revisar-traducao Fase 2: corrigir desvios de glossário contra glossario.md travado e aplicar refluxo VWF sintático em l10n_shards/shard_03.json.',
+      },
+    ],
+    [
+      'auditoria de traducao (non-code)',
+      {
+        typeName: 'self',
+        role: 'Legacy Auditor',
+        prompt: '/revisar-traducao: auditoria de tradução das falas gerais em shard_04.json.',
+      },
+    ],
+  ]) {
+    const r = classifyTask({ ...input, kind: 'subagent', config: cfgNoLog });
+    assert.equal(r.isTranslation, true, `${label} should be isTranslation=true`);
+    assert.equal(r.modelId, 'gemini-helium-high', `${label} modelId`);
+    assert.equal(r.subagentModel, 'Gemini Helium (High)', `${label} subagentModel`);
+  }
+
+  // 2. Stage 3A/3B Blind Spoken Table-Read, Monotonic Blind A/B Judge, voice_blind_audit, and key-character contrast -> Neon High (even on typeName=research!)
+  for (const [label, input] of [
+    [
+      'Stage 3A Blind Spoken Table-Read (research)',
+      {
+        typeName: 'research',
+        role: 'Blind Table-Read & A/B Judge',
+        prompt: 'Execute Stage 3A Blind Spoken Table-Read (target script ONLY, zero CJK access -> oral_flow_verdict) and Stage 3B confrontation on l10n_shards/shard_01.json.',
+      },
+    ],
+    [
+      'Monotonic Blind A/B Judge (research)',
+      {
+        typeName: 'research',
+        role: 'Monotonic Blind A/B Judge',
+        prompt: 'Run Monotonic Blind A/B Judge (Legacy vs. Candidate) for shard_02.json and check if candidate strictly beats legacy.',
+      },
+    ],
+    [
+      'voice_blind_audit & anti-voice-bleed',
+      {
+        typeName: 'research',
+        role: 'Voice Contrast Auditor',
+        prompt: 'Run voice_blind_audit across scenes to resolve voice_similarity_alerts and anti-voice-bleed on key characters.',
+      },
+    ],
+    [
+      'Stage 3B checking Bible and Glossary (stays Neon High, not Bible authoring)',
+      {
+        typeName: 'research',
+        role: 'Stage 3B Judge',
+        prompt: 'Stage 3B: check candidate lines against the locked Bible and Glossary and emit A/B Judge verdict.',
+      },
+    ],
+  ]) {
+    const r = classifyTask({ ...input, kind: 'subagent', config: cfgNoLog });
+    assert.equal(r.isTranslation, true, `${label} should be isTranslation=true`);
+    assert.equal(r.modelId, 'gemini-4-neon-high', `${label} modelId`);
+    assert.equal(r.subagentModel, 'Gemini Neon (High)', `${label} subagentModel`);
+  }
+
+  // 3. Localization Bible / VoiceProfile bible_sync and comedy/jokes/wordplay/puns/poetry shards -> Carbon High
+  for (const [label, input] of [
+    [
+      'bible_sync VoiceProfile completion',
+      {
+        typeName: 'self',
+        role: 'Bible Sync Lead',
+        prompt: '/revisar-traducao Fase 0: complete 100% of recurring VoiceProfiles via bible_sync and lock glossario.md.',
+      },
+    ],
+    [
+      'Phase 1 comedy & puns shard',
+      {
+        typeName: 'self',
+        workspace: 'share',
+        role: 'Comedy Shard Worker',
+        prompt: '/revisar-traducao Fase 1: revisar piadas, trocadilhos e comédia com janela conversacional completa em scratch/l10n_shards/shard_05.json.',
+      },
+    ],
+    [
+      'Blind A/B Judge for puns & poetry',
+      {
+        typeName: 'research',
+        role: 'Blind Table-Read & A/B Judge',
+        prompt: 'Monotonic Blind A/B Judge (Legacy vs. Candidate) for poetry and wordplay puns in l10n_shards/shard_06.json.',
+      },
+    ],
+  ]) {
+    const r = classifyTask({ ...input, kind: 'subagent', config: cfgNoLog });
+    assert.equal(r.isTranslation, true, `${label} should be isTranslation=true`);
+    assert.equal(r.modelId, 'gemini-4-carbon-high', `${label} modelId`);
+    assert.equal(r.subagentModel, 'Gemini Carbon (High)', `${label} subagentModel`);
+  }
+
+  // 4. Claude opt-in still routes to Opus/Sonnet on /revisar-traducao
+  const claudeOptInJudge = classifyTask({
+    typeName: 'research',
+    role: 'Blind A/B Judge',
+    prompt: 'Monotonic Blind A/B Judge (Legacy vs. Candidate) for key scenes [use-claude].',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(claudeOptInJudge.isTranslation, true);
+  assert.equal(claudeOptInJudge.modelId, 'claude-opus-5-5-high');
+
+  // 5. Engineering implementation tasks mentioning /revisar-traducao or classifier.mjs stay on engineering tiers
+  const engCheck = classifyTask({
+    typeName: 'self',
+    role: 'Router Engineer',
+    prompt: 'Implement /revisar-traducao routing rules in modules/model-router/lib/classifier.mjs and add unit tests.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(engCheck.isTranslation, false);
+  assert.equal(engCheck.modelId, 'gemini-4-hydrogen-high');
+
+  // 6. Read-only references to biblia.md / localization bible / glossario.md in general shards & Phase 2 stay on Helium High
+  for (const [label, prompt] of [
+    [
+      'shard referencing biblia.md & glossario.md',
+      '/revisar-traducao Fase 3: polir cenas R2/R3 de NPCs em scratch/l10n_shards/shard_01.json respeitando a biblia.md e o glossario.md travado.',
+    ],
+    [
+      'EN shard following localization bible and locked glossary',
+      '/revisar-traducao: polish R2 NPC dialogues in scratch/l10n_shards/shard_01.json following the localization bible and locked glossary.',
+    ],
+    [
+      'Phase 2 real glossary drift vs glossario.md',
+      '/revisar-traducao Fase 2: corrigir estouros de caixa/linha, desvios reais contra o glossario.md travado e refluxo VWF sintatico.',
+    ],
+    [
+      'EN shard respecting locked glossario.md',
+      '/revisar-traducao: polish R2 NPC dialogues in scratch/l10n_shards/shard_02.json respecting locked glossario.md.',
+    ],
+    [
+      'mood humor (mau humor) does not escalate to Carbon High',
+      '/revisar-traducao: polir falas do mercador que esta de mau humor nesta cena em l10n_shards/shard_03.json.',
+    ],
+    [
+      'plural PT auditoria das traducoes',
+      'Fazer auditoria das traduções do capítulo 3.',
+    ],
+    [
+      'PT aderencia ao VoiceProfile e ao glossario.md travado (verbatim SKILL.md)',
+      '/revisar-traducao Fase 3: polir falas de NPCs em l10n_shards/shard_01.json com aderência ao VoiceProfile e ao glossario.md travado.',
+    ],
+    [
+      'PT verificando glossario.md travado',
+      '/revisar-traducao Fase 3: polir falas de NPCs em l10n_shards/shard_02.json verificando o glossario.md travado.',
+    ],
+  ]) {
+    const r = classifyTask({ typeName: 'self', prompt, kind: 'subagent', config: cfgNoLog });
+    assert.equal(r.isTranslation, true, `${label} should be isTranslation=true`);
+    assert.equal(r.modelId, 'gemini-helium-high', `${label} modelId`);
+  }
+
+  // 7. Plural PT auditoria das vozes & Blind A/B Judge checking edge cases stay on Neon High
+  const pluralVoices = classifyTask({
+    typeName: 'research',
+    prompt: 'Fazer auditoria das vozes dos personagens principais.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(pluralVoices.isTranslation, true);
+  assert.equal(pluralVoices.modelId, 'gemini-4-neon-high');
+
+  const judgeEdgeCases = classifyTask({
+    typeName: 'research',
+    role: 'Monotonic Blind A/B Judge',
+    prompt: 'Run Monotonic Blind A/B Judge (Legacy vs. Candidate) on l10n_shards/shard_01.json checking edge cases in dialogue tags.',
+    kind: 'subagent',
+    config: cfgNoLog,
+  });
+  assert.equal(judgeEdgeCases.isTranslation, true);
+  assert.equal(judgeEdgeCases.modelId, 'gemini-4-neon-high');
+
+  // 8. Negative guard: generic docs/scripts/installer/cluster prompts & 2nd-gear critical audits must NEVER be hijacked to isTranslation=true
+  for (const prompt of [
+    'Revise the lines in README.md and update the intro.',
+    'Audit the script for any missing error handling.',
+    'Audit the game scripts for missing null checks and uninitialized state.',
+    'Legacy review of the installer workflow and rollback behavior.',
+    'Revisão de legado no instalador Windows.',
+    'Auditoria de shard_01 e shard_02 do cluster distribuido.',
+    'Compare o fluxo legado vs novo no instalador.',
+  ]) {
+    const r = classifyTask({ prompt, kind: 'session', config: cfgNoLog });
+    assert.equal(r.isTranslation, false, `non-translation prompt hijacked: ${prompt} -> ${r.modelId}`);
+  }
+
+  const criticalAuditOnTranslation = classifyTask({
+    typeName: 'research',
+    kind: 'subagent',
+    prompt: '[audit-max] auditoria pré-release máxima no módulo revisar-traducao',
+    config: cfgNoLog,
+  });
+  assert.equal(criticalAuditOnTranslation.isTranslation, false);
+  assert.equal(criticalAuditOnTranslation.modelId, 'gemini-4-neon-xhigh');
+});

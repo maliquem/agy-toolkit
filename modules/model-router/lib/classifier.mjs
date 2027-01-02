@@ -318,7 +318,7 @@ export function classifyTask(input = {}) {
     const isLiteraryAnalise =
       analiseCodeFiles === 0 &&
       hasAny(combined, [
-        /\b(?:traducao|traducoes|localizacao\s+literaria|literari[ao]s?|literary\s+(?:translation|localization|prose)|translation\s+review|editorial\s+review|revisao\s+(?:de\s+traducao|editorial|literaria)|dialogos?|dialog(?:ue)?s?|prosa|prose|glossario|glossary|biblia\s+de\s+localizacao|localization\s+bible|gametrans|cenas?-chave|key\s+scenes?)\b/,
+        /\b(?:traducao|traducoes|localizacao\s+literaria|literari[ao]s?|literary\s+(?:translation|localization|prose)|translation\s+review|editorial\s+review|revisao\s+(?:de\s+traducao|editorial|literaria)|revisar-traducao|dialogos?|dialog(?:ue)?s?|prosa|prose|glossario|glossary|biblia\s+de\s+localizacao|localization\s+bible|gametrans|cenas?-chave|key\s+scenes?|voice_blind_audit|triage_legacy|align_legacy|blind\s+(?:spoken\s+)?table-?read|monotonic\s+blind\s+a\/b\s+judge|l10n_shards)\b/,
       ]);
 
     // 1. Critical domain (extremeSystems || securityCrypto) OR Tier 4 (Neon XHigh) parent -> Neon XHigh
@@ -467,7 +467,22 @@ export function classifyTask(input = {}) {
   let hardCeilingTier = 5;
   const reasons = [];
 
-  const isAuditoria = !isAnaliseReview && hasAny(combined, AUDITORIA_TRIGGER_PATTERNS);
+  const isTranslationRevisionDomain = hasAny(combined, [
+    /\/revisar-traducao\b/,
+    /\b(?:revisar-traducao|triage_legacy|align_legacy|voice_blind_audit|l10n_shards(?:[\\/]+shard_\d+)?|polished_locked_ids|diagnostico_v2|oral_flow_verdict|blind\s+(?:spoken\s+)?table-?read|monotonic\s+blind\s+a\/b\s+judge|juiz\s+cego\s+a\/b|leitura\s+(?:oral|em\s+voz\s+alta)\s+cega)\b/,
+    /\bauditoria\s+(?:d[eao]s?\s+|n[ao]s?\s+|em\s+)?(?:traduc(?:ao|oes)|localizacao|vozes|editorial|literaria|dialogos?|falas?|roteiro)\b/,
+  ]);
+  const isAuditoria =
+    !isAnaliseReview &&
+    hasAny(combined, AUDITORIA_TRIGGER_PATTERNS) &&
+    !(
+      isTranslationRevisionDomain &&
+      !hasAny(combined, [
+        /\/auditoria\b/,
+        /\b(?:ponytail-audit|full\s+repo(?:sitory)?\s+audit|todo\s+o\s+repositorio|whole\s+(?:repo|codebase)|entire\s+codebase\s+audit)\b/,
+        ...AUDITORIA_CRITICAL_PATTERNS.slice(1),
+      ])
+    );
   const perfOrHardAlgo = hasAny(combined, [
     /(?:\/desempenho\b|\b(?:desempenho|estudo\s+de\s+desempenho|conta\s+do\s+atraso|ficha\s+de\s+ataque|performance\s+(?:study|profiling|optimization|analysis)|cpu\/gpu|frametime|frame\s*pacing|profiling|bottleneck|hitches|branch-and-bound|dynamic\s+programming|hot-?path|simd|lock-?contention\s+profiling|algorithmic\s+speedup)\b)/,
   ]);
@@ -481,12 +496,14 @@ export function classifyTask(input = {}) {
   const archOrRedesign = hasAny(combined, [
     /\b(arquitetura|architecture|redesign|redesenh\w*|migrar\s+sistema|system\s+migration|rewrite\s+from\s+scratch|protocol\s+design)\b/,
   ]);
-  const deepAuditOrRootCause =
+  const edgeCaseSweep = hasAny(combined, [/\bedge[- ]cases?\b/]);
+  const deepAuditOrRootCauseNonEdge =
     workflowReviewOrPerf ||
     securityCrypto ||
     hasAny(combined, [
-      /\b(?:security\s+audit|deadlocks?|race\s+conditions?|data\s+races?|memory\s+corruption|use-?after-?free|undefined\s+behavior|segfaults?|root\s+cause|causa\s+raiz|heisenbugs?|subtle\s+bugs?|edge[- ]cases?|intermittent|intermitente)\b/,
+      /\b(?:security\s+audit|deadlocks?|race\s+conditions?|data\s+races?|memory\s+corruption|use-?after-?free|undefined\s+behavior|segfaults?|root\s+cause|causa\s+raiz|heisenbugs?|subtle\s+bugs?|intermittent|intermitente)\b/,
     ]);
+  const deepAuditOrRootCause = deepAuditOrRootCauseNonEdge || edgeCaseSweep;
 
   const readOnlyLookup = hasAny(combined, [
     /\b(listar|list\s+(?:all\s+)?files|show\s+(?:status|logs?|files?)|status|resumir|resuma|summarize|summary|grep|ripgrep|buscar|search|encontrar|locate|find\s+where|contar|count|check\s+if|verificar\s+se|checar\s+(?:se|porta)|tail|log\s+output|log\s+de\s+build|build\s+log|inspect\s+logs?|ler\s+(?:as\s+)?linhas|read\s+(?:the\s+)?lines|extract\s+snippet|extrair\s+trecho|git\s+(?:status|log|branch)|changelog|versao|version)\b/,
@@ -740,8 +757,14 @@ export function classifyTask(input = {}) {
   const hasBatchTranslationSignal =
     hasVwfShorten ||
     hasAny(combined, [
+      /\/revisar-traducao\b/,
+      /\b(?:revisar-traducao|triage_legacy|align_legacy|voice_blind_audit|l10n_shards(?:[\\/]+shard_\d+)?|polished_locked_ids|oral_flow_verdict|diagnostico_v2|polish_existing)\b/,
+      /\b(?:stage\s*3[ab]|etapa\s*3[ab]|blind\s+(?:spoken\s+)?table-?read|leitura\s+(?:oral|em\s+voz\s+alta)\s+cega|monotonic\s+blind\s+a\/b\s+judge|juiz\s+cego\s+a\/b)\b/,
+      /\b(?:anti-?voice-?bleed|voice[- ]bleed|voice_similarity_alerts|voice\s+contrast|contraste\s+de\s+vozes)\b/,
+      /\bauditoria\s+(?:d[eao]s?\s+|n[ao]s?\s+|em\s+)?(?:traduc(?:ao|oes)|localizacao|vozes|editorial|literaria|dialogos?|falas?|roteiro)\b/,
       /\b(?:analise\s+de\s+fidelidade|fidelity\s+analysis|rascunho\s+literario|literary\s+draft|localizador\s+literario)\b/,
-      /\b(?:revisao\s+(?:de\s+traducao|editorial|literaria|de\s+vozes)|(?:translation|editorial|literary)\s+review|consenso\s+de\s+traducao)\b/,
+      /\b(?:revisao\s+(?:de\s+traducao|editorial|literaria|de\s+vozes|de\s+traducao\s+legada)|(?:translation|editorial|literary)\s+(?:translation\s+)?(?:review|revision|polish)|legacy\s+translation\s+(?:review|revision|polish)|consenso\s+de\s+traducao)\b/,
+      /\b(?:revisar|polir|elevar|polish|revise|audit(?:ar)?)\s+(?:(?:o|os|a|as|the|this|legacy|translated)\s+){0,3}(?:traducao|traducoes|translat\w*|dialogos?|dialog(?:ue)?s?|falas?|roteiro|l10n_shards(?:[\\/]+shard_\d+)?|(?:translated|localiz\w*|traduzid\w*|l10n|dialogue)\s+(?:lines?|scenes?|shards?|scripts?|texts?|textos?|cenas?|linhas?)|game\s+(?:dialogue|script\s+(?:lines?|scenes?|texts?)|lines?|scenes?|texts?)|cenas?\s+(?:r[123]|traduzidas?|do\s+jogo))\b/,
       /\b(?:scene_submit_step)\b/,
       /\b(?:traduzir\s+(?:(?:o|os|a|as|todos?\s+os|todas?\s+as)\s+)?(?:dialogos?|cenas?|linhas?|textos?(?:\s+graficos?)?|script|roteiro|narrativa|falas?|menus?)|translate\s+(?:(?:the|all|these|those)\s+)?(?:dialog(?:ue)?s?|scenes?|lines?|texts?|script|narrative|cutscenes?))\b/,
       /\b(?:traducao\s+(?:literaria|(?:de|dos|das)\s+(?:dialogos?|cenas?|textos?|falas?|capitulos?)|grafica|do\s+jogo)|literary\s+(?:translation|localization)|localizacao\s+literaria)\b/,
@@ -752,12 +775,13 @@ export function classifyTask(input = {}) {
       /\bcjk\s*(?:->|→|=>)/,
     ]);
   const hasExplicitGlossaryAuthoring = hasAny(combined, [
-    /\b(?:biblia\s+de\s+localizacao|localization\s+bible|biblia_serie|biblia\.md|biblia\s+da\s+serie|series\s+bible|bible_sync)\b/,
-    /\b(?:glossary_upsert|glossary_promote_to_series|glossario_serie)\b/,
+    /\b(?:biblia_serie|glossary_upsert|glossary_promote_to_series|glossario_serie|bible_sync)\b/,
+    /\b(?:create|build|author|write|draft|update|edit|expand|add|sync|promote|establish|lock|bootstrap|complete|fill|gerar|gere|criar|crie|construir|construa|montar|monte|atualizar|atualize|editar|edite|expandir|expanda|adicionar|adicione|sincronizar|sincronize|promover|promova|travar|trave|definir|defina|completar|preencher)\s+(?:100%\s+(?:of|dos|das)\s+|the\s+|a\s+|o\s+|an\s+|all\s+|new\s+|living\s+|localization\s+|series\s+|recurring\s+|recorrentes\s+|novo\s+|vivo\s+|sua\s+|our\s+){0,4}(?:glossary|glossario(?:\.md)?|bible|biblia(?:\.md)?|biblia\s+de\s+localizacao|biblia\s+da\s+serie|localization\s+bible|series\s+bible|voice\s*profiles?)\b/,
   ]);
-  const hasGlossaryTerm = /\b(?:glossario|glossary)\b/.test(combined);
+  const hasGlossaryTerm = /\b(?:glossario(?:\.md)?|glossary|biblia(?:\.md)?|localization\s+bible|series\s+bible|biblia\s+de\s+localizacao|biblia\s+da\s+serie)\b/.test(combined);
   const hasCrossSceneVoiceReview = hasAny(combined, [
-    /\b(?:cross-?scene|passada\s+global|global\s+voice\s+pass|revisao\s+cross-?scene)\b/,
+    /\b(?:cross-?scene|passada\s+global|global\s+voice\s+pass|revisao\s+cross-?scene|voice_blind_audit|anti-?voice-?bleed|voice[- ]bleed|voice_similarity_alerts|voice\s+contrast|contraste\s+de\s+vozes)\b/,
+    /\bauditoria\s+(?:d[eao]s?\s+|n[ao]s?\s+|em\s+)?vozes\b/,
   ]);
   const hasLiteraryDomainContext =
     hasBatchTranslationSignal ||
@@ -767,11 +791,12 @@ export function classifyTask(input = {}) {
     hasAny(combined, [
       /\b(?:traduz\w*|traduc\w*|tradui\w*|translat\w*|localiz\w*|literari[ao]s?|literary|editorial|prosa|prose|versoes\s+literarias|scene_submit_step|scene_next)\b/,
     ]);
-  const step123InPrompt = /\b(?:passo|step)\s*[123]\b/.test(combined);
+  const step123InPrompt = /\b(?:(?:passo|step)\s*[123]|(?:stage|etapa)\s*3[ab]?)\b/.test(combined);
   const isStep123 =
     hasAny(combined, [
       /\b(?:passo|step)\s*[123]\s*(?:[:\-–(]|\b)\s*(?:analise\s+de\s+fidelidade|fidelidade|fidelity|rascunho\s+literario|literary\s+draft|localizador\s+literario|revisao\s+editorial|editorial|traduz|traducao|translat|localiz|cena|scene|dialog)/,
       /(?:fidelidade|fidelity|localizador\s+literario|literary\s+draft|revisao\s+editorial|editorial\s+review|gametrans|scene_submit_step|scene_next|traduzir|traducao|localizacao|translat|localization)[\s\S]{0,80}\b(?:passo|step)\s*[123]\b/,
+      /\b(?:stage|etapa)\s*3[ab]\b/,
     ]) ||
     (step123InPrompt && hasBatchTranslationSignal);
   const hasStep4OrTieBreaker =
@@ -782,16 +807,21 @@ export function classifyTask(input = {}) {
   const hasPoetryJokeOrPun =
     !isStep1Only &&
     hasAny(combined, [
-      /\b(?:poemas?|poemes?|poesia|poesie|poetry|poetic[ao]?s?|poetically|poeticamente|poetique|versos?|verses?|rimas?|rhymes?|rhyming|piadas?|jokes?|joking|chistes?|blagues?|trocadilhos?|puns?|punny|punning|word-?\s?play|double-?\s?entendres?|jogos?\s+de\s+palavras|juegos?\s+de\s+palabras|jeux?\s+de\s+mots?|jeu\s+de\s+mots?|duplos?\s+sentidos?|calembours?|shuangguan|kakekotoba|dajare|duilian|tanka|haiku|waka|kanshi|pansori|sijo|gikun|sonetos?|sonnets?|couplets?|limericks?|baladas?|ballads?|trovas?|homofon\w*|homophon\w*)\b/,
+      /\b(?:poemas?|poemes?|poesia|poesie|poetry|poetic[ao]?s?|poetically|poeticamente|poetique|versos?|verses?|rimas?|rhymes?|rhyming|piadas?|jokes?|joking|chistes?|blagues?|trocadilhos?|puns?|punny|punning|word-?\s?play|double-?\s?entendres?|jogos?\s+de\s+palavras|juegos?\s+de\s+palabras|jeux?\s+de\s+mots?|jeu\s+de\s+mots?|duplos?\s+sentidos?|calembours?|shuangguan|kakekotoba|dajare|duilian|tanka|haiku|waka|kanshi|pansori|sijo|gikun|sonetos?|sonnets?|couplets?|limericks?|baladas?|ballads?|trovas?|homofon\w*|homophon\w*|comedia|comedy|comedic|gags?)\b/,
+      /(?<!\b(?:bom|mau|mal|sem|estado\s+de|mudanca\s+de)\s+)\bhumor(?:istic[ao]s?)?\b/,
       /(?:駄洒落|だじゃれ|ダジャレ|掛詞|掛け詞|双関|双关|雙關|対聯|对联|對聯|俳句|短歌|和歌|川柳|落語)/,
     ]) &&
     hasLiteraryDomainContext;
   const hasKeySceneOrTieBreaker =
     hasStep4OrTieBreaker ||
     (hasCrossSceneVoiceReview && hasLiteraryDomainContext) ||
-    hasAny(combined, [/\babertura\s+literaria\b/]) ||
+    hasAny(combined, [
+      /\babertura\s+literaria\b/,
+      /\b(?:stage\s*3[ab]|etapa\s*3[ab]|blind\s+(?:spoken\s+)?table-?read|leitura\s+(?:oral|em\s+voz\s+alta)\s+cega|monotonic\s+blind\s+a\/b\s+judge|juiz\s+cego\s+a\/b|oral_flow_verdict)\b/,
+    ]) ||
     (hasAny(combined, [
-      /\b(?:cenas?-chave|cena-chave|key\s+scenes?|climax|opening\s+cutscene)\b/,
+      /\b(?:cenas?-chave|cena-chave|key\s+scenes?|personagens?-chave|key[- ]characters?|climax|opening\s+cutscene|a\/b\s+judge)\b/,
+      /\b(?:legacy\s+vs\.?\s+candidate|legado\s+vs\.?\s+(?:candidato|novo|polido))\b/,
     ]) &&
       hasLiteraryDomainContext);
   const hasExplicitTranslationAction =
@@ -808,7 +838,8 @@ export function classifyTask(input = {}) {
     archOrRedesign ||
     isoReinsert ||
     workflowReviewOrPerf ||
-    deepAuditOrRootCause ||
+    deepAuditOrRootCauseNonEdge ||
+    (edgeCaseSweep && !hasBatchTranslationSignal && !hasKeySceneOrTieBreaker) ||
     codeBuildOrRefactorIntent ||
     mechanicalGametransTool ||
     hasCodeFileSignal ||
@@ -840,11 +871,9 @@ export function classifyTask(input = {}) {
       !hasExplicitGlossaryAuthoring &&
       hasGlossaryTerm &&
       hasAny(combined, [
-        /\b(?:following|using|per|with|respecting|against|according\s+to|check(?:ing)?|consult(?:ing)?|match(?:ing)?|adher(?:e|ing)\s+to)\s+(?:the\s+|our\s+|this\s+|existing\s+|locked\s+|series\s+|project\s+){0,3}glossary\b/,
-        /\b(?:seguindo|usando|utilizando|conforme|respeitando|consultando|mantendo|com\s+base\s+no|de\s+acordo\s+com)\s+(?:o\s+|a\s+|nosso\s+|este\s+|existente\s+|atual\s+|travado\s+){0,3}glossario\b/,
-      ]) &&
-      !hasAny(combined, [
-        /\b(?:create|build|author|write|draft|update|edit|expand|add|sync|promote|establish|lock|bootstrap|gerar|gere|criar|crie|construir|construa|montar|monte|atualizar|atualize|editar|edite|expandir|expanda|adicionar|adicione|sincronizar|sincronize|promover|promova|travar|trave|definir|defina)\s+(?:the\s+|a\s+|o\s+|an\s+|new\s+|living\s+|localization\s+|series\s+|novo\s+|vivo\s+){0,3}(?:glossary|glossario|bible|biblia)\b/,
+        /\b(?:following|using|per|with|respecting|against|according\s+to|check(?:ing)?|consult(?:ing)?|match(?:ing)?|adher(?:e|ing)\s+to|confront(?:ing)?)\s+(?:the\s+|our\s+|this\s+|existing\s+|locked\s+|travado\s+|series\s+|project\s+|localization\s+){0,3}(?:(?:bible|biblia(?:\.md)?)\s+(?:and|e)\s+(?:the\s+|o\s+|locked\s+|travado\s+){0,2})?(?:glossary|glossario(?:\.md)?|bible|biblia(?:\.md)?)\b/,
+        /\b(?:seguindo|usando|utilizando|conforme|respeitando|consultando|mantendo|verificando|conferindo|checando|com\s+base\s+n[ao]|de\s+acordo\s+com|confront(?:o|ar)?\s+(?:com|contra))\s+(?:o\s+|a\s+|nosso\s+|este\s+|existente\s+|atual\s+|travad[oa]\s+){0,3}(?:(?:biblia(?:\.md)?|bible)\s+(?:e|and)\s+(?:o\s+|a\s+|locked\s+|travado\s+){0,2})?(?:glossario(?:\.md)?|glossary|biblia(?:\.md)?|bible)\b/,
+        /\b(?:(?:glossary|glossario(?:\.md)?)\s+(?:drift|drifts|fix|fixes|check|checks|alignment|enforcement|compliance)|(?:desvios?|correcoes?|alinhamento|conferencia|aderencia)(?:\s+\w+){0,2}\s+(?:de|do|no|ao|contra(?:\s+o)?)\s+(?:locked\s+|travado\s+)?(?:(?:voice\s*profiles?|biblia(?:\.md)?|bible)\s+(?:e|and)\s+(?:o\s+|a\s+|ao\s+|the\s+|locked\s+|travado\s+){0,2})?(?:glossario(?:\.md)?|glossary|biblia(?:\.md)?|bible)|alinhar\s+(?:ao|com\s+o)\s+(?:locked\s+|travado\s+)?(?:glossario(?:\.md)?|glossary))\b/,
       ]);
     const isBibleOrGlossary =
       /\b(?:glossary_upsert|glossary_promote_to_series|bible_sync)\b/.test(combined) ||
@@ -1103,7 +1132,6 @@ export function classifyTask(input = {}) {
   const rootCauseSubtleBug = hasAny(combined, [
     /\b(root\s+cause|causa\s+raiz|intermitente|intermittent|sem\s+pista|misterio|sutil|subtle\s+bugs?|heisenbugs?)\b/,
   ]);
-  const edgeCaseSweep = hasAny(combined, [/\bedge[- ]cases?\b/]);
   if (rootCauseSubtleBug || edgeCaseSweep) {
     if (typeName === 'research' && !activeCodeFixIntent) {
       score += 3;

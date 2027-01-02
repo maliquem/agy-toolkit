@@ -45,8 +45,7 @@ Achar o nome do arquivo no programa, ou trocar uma letra de uma fala na cópia e
 | imagens | `tex_*` ou skill `/ocr` | |
 | vídeos | `fmv_*` | |
 
-**Jogo já traduzido (revisão de legado):** rode `editorial(action="align_legacy")` → `editorial(action="triage_legacy")` antes da Bíblia e execute via `batch_run(mode="polish_existing")`.
-As Trilhas R1 (cirúrgica), R2 (juiz cego A/B monotônico) e R3 (retradução limpa ocultando sintaxe quebrada com diff `Legado vs. Novo`) ficam na skill `/traducao`.
+**Jogo já traduzido (revisão de legado):** use a skill **`/revisar-traducao`** (e Seção 4.5 de `/traducao`): rode `editorial(action="align_legacy")` → `editorial(action="triage_legacy")` antes da Bíblia (`bible_sync` 100% dos `VoiceProfile`s) e execute as 4 Fases (Fase 0 `DIAGNOSTICO_V2_COMPLETO.md` + `backup_v1/` SHA-256; Fase 1 Passe Especial de Comédia/Poesia/Personagens-Chave com `polished_locked_ids.json`; Fase 2 Correções Estruturais & Refluxo VWF `wrap_syntactic_dp`; Fase 3 Polimento A/B nas Trilhas R1/R2/R3 com Anti-Voice-Bleed e painel `Legado vs. Novo`). Em execução direta sem Batch API, autorize ondas de **4–8 subagentes simultâneos** (`Map -> Blind Judge -> Master Reduce`) em shards disjuntos `scratch/l10n_shards/shard_<NN>.json` antes do merge atômico na sessão mestre.
 
 Formatos que funcionaram (conferidos em 2026-12-23):
 

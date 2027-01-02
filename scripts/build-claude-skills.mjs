@@ -41,6 +41,22 @@ export const SKILLS = {
     ['**Entrega obrigatória com `agy-toolkit_windows`:**', '**Entrega obrigatória com atalho:**'],
     ATALHOS,
   ],
+  'revisar-traducao': [
+    ASK,
+    ATALHOS,
+    [/`invoke_subagent`/g, 'subagentes `Agent`'],
+    [
+      '(`TypeName: "research"`, `Workspace: "inherit"`, `Hydrogen High` para correlação de arquivos ou `Helium Medium` em triagem rápida 0-token)',
+      '(`subagent_type: "Explore"`, `model: "sonnet"` para correlação ou `haiku` em triagem rápida 0-token)',
+    ],
+    [
+      '- **`plan_queue` do Antigravity (recomendado para `2–3` jogos concorrentes):** ideal quando o escopo envolve **`~20–80` cenas `R2`/`R3`**, revisão de comédia/trocadilhos e diferenciação de voz em personagens-chave, rodando **1 chat Gemini dedicado por jogo** em paralelo.',
+      '- **Sessões paralelas no Claude (recomendado para `2–3` jogos concorrentes):** ideal quando o escopo envolve **`~20–80` cenas `R2`/`R3`**, revisão de comédia/trocadilhos e diferenciação de voz em personagens-chave, rodando **1 sessão dedicada por jogo** em paralelo.',
+    ],
+    ['(`TypeName: "self"`, `Workspace: "share"`)', '(subagentes `Agent` no lugar dos modelos Gemini: `gemini-helium-high` / `gemini-4-neon-high` → `sonnet`, `gemini-4-carbon-high` → `opus`, `gemini-4-hydrogen-high` → `haiku`/`sonnet`)'],
+    [/\(`TypeName: "research"`\)/g, '(`subagent_type: "Explore"`)'],
+    ['(../ocr/template_conferencia.html)', '(../../../skills/ocr/template_conferencia.html)'],
+  ],
   traducao: [
     ASK,
     ATALHOS,
@@ -53,6 +69,10 @@ export const SKILLS = {
       'use subagentes nativos (`invoke_subagent`) ou `run_workflow` seguindo',
       'use subagentes (`Agent`) no lugar dos modelos Gemini (`gemini-helium-medium` → `haiku`, `gemini-helium-high` / `gemini-4-neon-high` → `sonnet`, `gemini-4-carbon-high` → `opus`), seguindo',
     ],
+    ['(`skills/revisar-traducao/SKILL.md`)', '(`claude/skills/revisar-traducao/SKILL.md`)'],
+    ['shards disjuntos em `TypeName: "self"`, `Workspace: "share"` gravando', 'shards disjuntos (`Agent`) gravando'],
+    [/`TypeName: "research"`/g, '`subagent_type: "Explore"`'],
+    ['em execução direta no Antigravity sem Batch API', 'em execução direta no Claude sem Batch API'],
     ['via `run_workflow` (ou lotes assíncronos', 'via subagentes `Agent` em paralelo (ou lotes assíncronos'],
     SUB_HAIKU,
     ['com subagente `flash` (incluindo', 'com subagente `haiku` (incluindo'],
@@ -65,7 +85,7 @@ export const SKILLS = {
   ],
 };
 
-const FORBIDDEN = /invoke_subagent|run_workflow|ask_question|search_web|gemini_search_docs|agy-toolkit_|update_steps|`flash|TypeName|manage_subagents/;
+const FORBIDDEN = /invoke_subagent|run_workflow|ask_question|search_web|gemini_search_docs|agy-toolkit_|update_steps|`flash|TypeName|manage_subagents|plan_queue|Workspace:/;
 
 export function buildSkill(name) {
   let text = fs.readFileSync(path.join(ROOT, 'skills', name, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');

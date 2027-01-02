@@ -242,10 +242,10 @@ test('modernizacao skill and canonical specs are centralized and linked cleanly'
     assert.match(exMd, new RegExp(`\\*\\*${id}\\b`), `missing ${id} in canonical EXIGENCIAS.md`);
   }
   assert.match(exMd, /Split-Rate/i);
-  assert.match(json('plugin.json').description, /\b13 workflow skills\b/);
+  assert.match(json('plugin.json').description, /\b14 workflow skills\b/);
   const market = json('.claude-plugin/marketplace.json').plugins[0];
   assert.ok(market.skills.includes('./skills/modernizacao'), 'marketplace.json should include ./skills/modernizacao');
-  assert.match(market.description, /\b11 skills\b/);
+  assert.match(market.description, /\b12 skills\b/);
   const recompRecursos = fs.readFileSync(path.join(ROOT, 'skills/recomp/references/recursos.md'), 'utf8');
   assert.match(recompRecursos, /\.\.\/modernizacao\/scripts\/arte\.py/);
   assert.match(recompRecursos, /\.\.\/modernizacao\/references\/extracao\.md/);
